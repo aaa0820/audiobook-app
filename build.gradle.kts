@@ -9,9 +9,19 @@ plugins {
 
 // CI 诊断：注册 Kotlin 编译错误 problem matcher，失败时把失败原因链与
 // 单测报告以 ::error:: 注解打印（Actions 日志需登录，注解可公开查）。
-gradle.projectsLoaded {
-    println("::add-matcher::kotlin-matcher.json")
-    println("e: matcher-self-test")
+val ciErrorLog = mutableListOf<String>()
+try {
+    val lm = (gradle as org.gradle.api.internal.GradleInternal).services
+        .get(org.gradle.internal.logging.LoggingManagerInternal::class.java)
+    lm.addOutputEventListener { event ->
+        if (event is org.gradle.internal.logging.events.LogEvent &&
+            event.logLevel == org.gradle.internal.logging.LogLevel.ERROR
+        ) {
+            synchronized(ciErrorLog) { if (ciErrorLog.size < 80) ciErrorLog.add(event.message ?: "") }
+        }
+    }
+} catch (t: Throwable) {
+    println("::warning::ci log capture unavailable: ${t.message}")
 }
 gradle.buildFinished {
     val failure = this.failure ?: return@buildFinished
@@ -22,6 +32,9 @@ gradle.buildFinished {
         println("::error::BUILDFAIL ${e.javaClass.simpleName}: $msg")
         e = e.cause
         depth++
+    }
+    synchronized(ciErrorLog) {
+        ciErrorLog.forEach { println("::error::LOGERR " + it.replace("\n", " | ").take(900)) }
     }
     val reports = file("app/build/test-results")
     if (reports.exists()) {
