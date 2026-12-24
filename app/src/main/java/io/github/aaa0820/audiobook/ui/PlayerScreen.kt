@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Speed
@@ -100,7 +100,7 @@ private val SKIP_OPTIONS = listOf(0, 15, 30, 60)
  * 播放器页（用户 2026-12-24 两张喜马拉雅沉浸参考图量着做）：
  * 上半封面大图约屏高 45%（1080 大图），下沿渐变融入封面取色深底；
  * 下半依次章节标题大字单行原样、书名|标签副行+收藏标、字幕行（有才显示）、
- * 功能行纯图标（下载/倍速/跳过头尾/加入书架）、进度条两侧 ±15、
+ * 功能行纯图标五等距（下载/倍速徽标带框/跳过头尾/加入书架/更多）、进度条两侧 ±15、
  * 主控目录/上一集/大圆播放/下一集/定时。无弹幕/评论/在听/畅听条/商业卡。
  * 播完默认顺序连播，无连播模式入口。
  */
@@ -153,7 +153,10 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             .then(if (lowRes) Modifier.blur(40.dp) else Modifier),
                         onSuccess = { state ->
                             val d = state.result.drawable
-                            if (d.intrinsicWidth in 1 until 720) lowRes = true
+                            // 低清判定放宽（2026-12-24 真机大奉封面误触发内缩卡）：
+                            // 540/640 的源图全宽铺满只是略软，远好过内缩圆角卡；
+                            // 只有 <360 的真小图才走模糊底+清晰卡。
+                            if (d.intrinsicWidth in 1 until 360) lowRes = true
                         },
                     )
                     if (lowRes) {
@@ -191,7 +194,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         ),
                     ),
                 )
-                // 顶部只留收起左 / 更多右（无在听人数、无分享假入口）
+                // 顶部只留收起左（更多移进功能行末位，无在听人数、无分享假入口、不重复入口）
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -206,21 +209,13 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { panel = Panel.More }) {
-                        Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = "更多",
-                            tint = Color.White.copy(alpha = 0.95f),
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
                 }
             }
             // 下半：章节标题 / 书名|标签+收藏 / 字幕 / 功能行 / 进度 / 主控
             Column(
                 Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()
-                    .padding(horizontal = 22.dp)
-                    .padding(top = 6.dp, bottom = 26.dp),
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 10.dp, bottom = 40.dp),
             ) {
                 if (vm.playerError != null || vm.playerLoading) {
                     Text(
@@ -239,11 +234,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         .clickable { vm.openDetail(book) },
                 )
                 Spacer(Modifier.height(10.dp))
+                val subtitleLine = (listOf(book.title) + book.tags.ifEmpty {
+                    listOf(book.narrator).filter { it.isNotEmpty() }
+                }).joinToString("|")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        (listOf(book.title) + book.tags.ifEmpty {
-                            listOf(book.narrator).filter { it.isNotEmpty() }
-                        }).joinToString("|"),
+                        subtitleLine,
                         color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -262,6 +258,20 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
+                // 作者/演播行（照参考图第二行，真实数据；副行已含的演播不重复）
+                val creditLine = listOfNotNull(
+                    book.author.takeIf { it.isNotBlank() }?.let { "$it 著" },
+                    book.narrator.takeIf { it.isNotBlank() && !subtitleLine.contains(it) }
+                        ?.let { "$it 演播" },
+                ).joinToString(" · ")
+                if (creditLine.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        creditLine,
+                        color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 vm.currentSubtitle?.let { subtitle ->
                     Spacer(Modifier.height(18.dp))
                     Text(
@@ -271,9 +281,9 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                // 功能行纯图标（照参考图无小字）：下载 / 倍速 / 跳过头尾 / 加入书架
+                // 功能行纯图标五等距（照参考图无小字）：下载 / 倍速 / 跳过头尾 / 加入书架 / 更多
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -290,7 +300,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            Modifier.size(width = 34.dp, height = 30.dp)
+                            Modifier.size(width = 38.dp, height = 32.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(
                                     if (vm.player.speed != 1f) {
@@ -299,11 +309,16 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                         Color.Transparent
                                     },
                                 )
-                                .padding(1.dp),
+                                // 倍速徽标永远带框（照参考图 1.2 样式），1.0 也不只剩数字
+                                .border(
+                                    1.5.dp,
+                                    Color.White.copy(alpha = 0.85f),
+                                    RoundedCornerShape(9.dp),
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                trimSpeed(vm.player.speed),
+                                speedBadgeText(vm.player.speed),
                                 color = Color.White.copy(alpha = 0.92f),
                                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -325,8 +340,13 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         desc = if (inShelf) "已加书架" else "加入书架",
                         active = inShelf,
                     ) { vm.toggleShelf(book) }
+                    PlayerIconTool(
+                        icon = Icons.Rounded.MoreHoriz,
+                        desc = "更多",
+                        active = false,
+                    ) { panel = Panel.More }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(42.dp))
                 // 进度条两侧 ±15，时间在条下两端（照参考图）
                 val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
                     ?: chapter?.durationSec ?: 0
@@ -361,7 +381,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(44.dp))
                 // 主控：目录 / 上一集 / 大圆播放 / 下一集 / 定时
                 Row(
                     Modifier.fillMaxWidth(),
@@ -818,7 +838,7 @@ private fun SkipButton(
 }
 
 
-/** 功能行/主控纯图标（照参考图无小字）：48dp 触控、图标 28dp，开启态白底微亮 */
+/** 功能行/主控纯图标（照参考图无小字）：48dp 触控、图标 28dp；开启态不套圆底（真机反馈跳过图标套圆圈怪），只提亮 + 图标下小圆点。 */
 @Composable
 private fun PlayerIconTool(
     icon: ImageVector,
@@ -829,15 +849,20 @@ private fun PlayerIconTool(
 ) {
     Box(
         Modifier.size(48.dp).clip(CircleShape)
-            .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon, contentDescription = desc,
-            tint = Color.White.copy(alpha = 0.92f),
-            modifier = Modifier.size(size),
+            tint = Color.White.copy(alpha = if (active) 1f else 0.88f),
+            modifier = Modifier.size(size).offset(y = if (active) (-3).dp else 0.dp),
         )
+        if (active) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
+                    .size(4.dp).clip(CircleShape).background(Color.White),
+            )
+        }
     }
 }
 
@@ -936,6 +961,14 @@ private fun Chip(
 private fun trimSpeed(s: Float): String =
     if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()
 
+/** 倍速徽标文案：一位小数（1.0/1.2 照参考图），1.25 这类保留原值不四舍五入 */
+private fun speedBadgeText(s: Float): String =
+    if (kotlin.math.abs(s * 10 - kotlin.math.round(s * 10)) < 0.001f) {
+        String.format(java.util.Locale.US, "%.1f", s)
+    } else {
+        trimSpeed(s)
+    }
+
 /**
  * 封面升大图：喜马拉雅 xmcdn 图床带尺寸参数（columns/rows 或 _290x290），
  * 统一升到 1080，避免 290px 小图铺满全屏发糊；其他图床原样。
@@ -945,8 +978,9 @@ internal fun upgradeCoverUrl(url: String): String {
     var out = url
         .replace(Regex("columns=\\d+"), "columns=1080")
         .replace(Regex("rows=\\d+"), "rows=1080")
-        .replace(Regex("_(\\d+)x(\\d+)(?=\\.)"), "_1080x1080")
-        .replace(Regex("/(\\d+)x(\\d+)/"), "/1080x1080/")
+        .replace(Regex("([_/!\\-])(\\d+)x(\\d+)(?=[./])"), "$1" + "1080x1080")
+        .replace(Regex("([?&](?:w|width)=)\\d+"), "$1" + "1080")
+        .replace(Regex("([?&](?:h|height)=)\\d+"), "$1" + "1080")
     return out
 }
 
