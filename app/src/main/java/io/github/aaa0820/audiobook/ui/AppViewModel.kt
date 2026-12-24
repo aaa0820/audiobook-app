@@ -938,7 +938,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var aggLoading by mutableStateOf(false)
         private set
 
-    fun setSearchAllSources(all: Boolean) {
+    fun updateSearchAllSources(all: Boolean) {
         if (searchAllSources == all) return
         searchAllSources = all
         if (searchedKeyword.isNotEmpty()) search(searchedKeyword)

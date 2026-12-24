@@ -113,7 +113,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
                             .background(if (selected) Palette.Primary else Palette.Surface2)
-                            .clickable { vm.setSearchAllSources(all) }
+                            .clickable { vm.updateSearchAllSources(all) }
                             .padding(horizontal = 16.dp, vertical = 7.dp),
                     ) {
                         Text(
