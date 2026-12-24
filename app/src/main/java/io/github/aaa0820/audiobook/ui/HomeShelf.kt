@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -132,7 +134,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
  * 首页（照用户 2026-12-24 参考图简单干净版，数据接当前源 discover）：
  * 搜索胶囊（唯一搜索入口）-> 源分类页签横滑（选中下划线）->
  * 3 列封面网格（分类只留页签，宫格与页签重复已删；轮播图已按用户要求去掉）。
- * 无源/无分类时空状态引导去「我的 → 插件」导入，不显示假书。
+ * 无源/无分类时空状态引导去首页右上角插件图标导入，不显示假书。
  */
 @Composable
 fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
@@ -145,6 +147,51 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 176.dp),
     ) {
         item {
+            // 顶栏：左头像+等级徽章（点进等级页，成就在等级页内），右插件/设置图标
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val level = io.github.aaa0820.audiobook.data.Levels.of(vm.growth.total)
+                Row(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .clickable { vm.screen = Screen.Level }
+                        .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(vm.account.nickname, vm.account.avatarColor, level, 34.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            vm.account.nickname, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        )
+                        Text(
+                            "LV${level.lv} ${level.title}",
+                            color = Palette.Muted, fontSize = 11.5.sp, maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(999.dp))
+                        .clickable { vm.screen = Screen.Sources },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Extension, contentDescription = "插件",
+                        tint = Palette.Text, modifier = Modifier.size(22.dp),
+                    )
+                }
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(999.dp))
+                        .clickable { vm.screen = Screen.PlaybackSettings },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Settings, contentDescription = "设置",
+                        tint = Palette.Text, modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             SearchCapsule { vm.screen = Screen.Search }
             Spacer(Modifier.height(12.dp))
             if (source == null || categories.isEmpty()) {

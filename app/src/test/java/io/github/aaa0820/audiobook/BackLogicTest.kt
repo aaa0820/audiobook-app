@@ -21,8 +21,8 @@ class BackLogicTest {
             BackLogic.target(Screen.Player, Screen.Shelf, null, Screen.Shelf),
         )
         assertEquals(
-            Screen.Profile,
-            BackLogic.target(Screen.Player, Screen.Profile, null, null),
+            Screen.Home,
+            BackLogic.target(Screen.Player, Screen.Home, null, null),
         )
     }
 
@@ -43,7 +43,7 @@ class BackLogicTest {
     }
 
     @Test
-    fun searchAndProfileSubPages() {
+    fun searchAndSubPages() {
         assertEquals(
             Screen.Home,
             BackLogic.target(Screen.Search, Screen.Home, null, null),
@@ -57,12 +57,20 @@ class BackLogicTest {
             Screen.CategoryList,
             BackLogic.target(Screen.Detail, Screen.Home, Screen.CategoryList, null),
         )
+        // 插件/设置/等级回首页（我的页已删）；成就回等级；登录回插件
         for (sub in listOf(
-            Screen.Sources, Screen.PlaybackSettings,
-            Screen.Level, Screen.Achievement,
+            Screen.Sources, Screen.PlaybackSettings, Screen.Level,
         )) {
-            assertEquals(Screen.Profile, BackLogic.target(sub, Screen.Profile, null, null))
+            assertEquals(Screen.Home, BackLogic.target(sub, Screen.Home, null, null))
         }
+        assertEquals(
+            Screen.Level,
+            BackLogic.target(Screen.Achievement, Screen.Home, null, null),
+        )
+        assertEquals(
+            Screen.Sources,
+            BackLogic.target(Screen.SourceLogin, Screen.Home, null, null),
+        )
     }
 
     @Test
@@ -70,10 +78,6 @@ class BackLogicTest {
         assertEquals(
             Screen.Home,
             BackLogic.target(Screen.Shelf, Screen.Shelf, null, null),
-        )
-        assertEquals(
-            Screen.Home,
-            BackLogic.target(Screen.Profile, Screen.Profile, null, null),
         )
         // 首页返回 null = 双击退出
         assertNull(BackLogic.target(Screen.Home, Screen.Home, null, null))

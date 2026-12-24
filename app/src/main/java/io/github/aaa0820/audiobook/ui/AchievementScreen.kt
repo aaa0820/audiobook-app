@@ -99,6 +99,22 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                         color = Palette.Muted, fontSize = 12.5.sp,
                     )
                     Spacer(Modifier.height(16.dp))
+                    // 统计并入成就页（我的页已删）：今日/累计/连续真算自历史
+                    Row(Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(fmtListen(stats.todaySec), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("今日收听", color = Palette.Muted, fontSize = 12.sp)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(fmtListen(stats.totalSec), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("累计收听", color = Palette.Muted, fontSize = 12.sp)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("${stats.streakDays} 天", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("连续收听", color = Palette.Muted, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
                     HorizontalDivider(color = Palette.Outline)
                     Spacer(Modifier.height(14.dp))
                     Text("我的书架", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

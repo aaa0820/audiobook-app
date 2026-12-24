@@ -75,7 +75,7 @@ import java.time.LocalDate
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Profile, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
+enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
 
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
@@ -121,9 +121,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = BackLogic.target(screen, tab, detailOrigin, playerOrigin)
             ?: return false
         screen = target
-        if (target == Screen.Home || target == Screen.Shelf ||
-            target == Screen.Profile
-        ) {
+        if (target == Screen.Home || target == Screen.Shelf) {
             tab = target
         }
         return true
@@ -712,7 +710,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 去「我的 -> 插件」导入源（各页空状态引导共用） */
     fun goImportSource() {
-        tab = Screen.Profile
+        tab = Screen.Home
         screen = Screen.Sources
     }
 
@@ -942,7 +940,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadSearchPage(reset: Boolean) {
         val source = currentSource
         if (source == null) {
-            searchError = "还没添加源，先去「我的 → 插件」导入"
+            searchError = "还没添加源，先点首页右上角插件图标导入"
             return
         }
         searchJob?.cancel()

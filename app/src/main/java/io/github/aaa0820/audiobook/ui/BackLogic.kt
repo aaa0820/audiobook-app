@@ -8,7 +8,7 @@ package io.github.aaa0820.audiobook.ui
  *  - 播放器 -> 来处（详情进的回详情，迷你播放器进的回当时页面）
  *  - 详情 -> 来处列表（首页/书架/搜索/历史/成就，滚动位置保留）
  *  - 搜索 -> 首页
- *  - 我的子页（插件/设置/等级/成就）-> 我的
+ *  - 插件/设置/等级 -> 首页；成就 -> 等级
  *  - 书架/我的 -> 首页
  *  - 首页 -> null（双击退出，AppRoot 提示「再按一次退出」）
  */
@@ -23,9 +23,9 @@ object BackLogic {
         Screen.Detail -> detailOrigin?.takeIf { it != Screen.Detail } ?: tab
         Screen.Search, Screen.CategoryList -> Screen.Home
         Screen.SourceLogin -> Screen.Sources
-        Screen.Sources, Screen.PlaybackSettings,
-        Screen.Level, Screen.Achievement -> Screen.Profile
-        Screen.Shelf, Screen.Profile -> Screen.Home
+        Screen.Achievement -> Screen.Level
+        Screen.Sources, Screen.PlaybackSettings, Screen.Level -> Screen.Home
+        Screen.Shelf -> Screen.Home
         Screen.Home -> null
     }
 }

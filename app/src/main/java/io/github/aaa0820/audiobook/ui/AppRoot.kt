@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -69,8 +68,7 @@ import io.github.aaa0820.audiobook.data.fmtTime
 @Composable
 fun AppRoot(vm: AppViewModel) {
     val showChrome = vm.screen == Screen.Home || vm.screen == Screen.Shelf ||
-        vm.screen == Screen.Search || vm.screen == Screen.CategoryList ||
-        vm.screen == Screen.Profile
+        vm.screen == Screen.Search || vm.screen == Screen.CategoryList
     val hazeState = remember { HazeState() }
     // 系统返回键与界面返回按钮同一套逻辑（BackLogic）；首页双击退出
     val context = LocalContext.current
@@ -110,7 +108,6 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.CategoryList -> CategoryListScreen(vm, padding)
                 Screen.Detail -> DetailScreen(vm, padding)
                 Screen.Player -> PlayerScreen(vm, padding)
-                Screen.Profile -> ProfileScreen(vm, padding)
                 Screen.Sources -> SourcesScreen(vm, padding)
                 Screen.PlaybackSettings -> PlaybackSettingsScreen(vm, padding)
                 Screen.Level -> LevelScreen(vm, padding)
@@ -167,9 +164,6 @@ fun AppRoot(vm: AppViewModel) {
                     }
                     NavItem("书架", Icons.Rounded.MenuBook, vm.tab == Screen.Shelf) {
                         vm.selectTab(Screen.Shelf)
-                    }
-                    NavItem("我的", Icons.Rounded.Person, vm.tab == Screen.Profile) {
-                        vm.selectTab(Screen.Profile)
                     }
                 }
             }
