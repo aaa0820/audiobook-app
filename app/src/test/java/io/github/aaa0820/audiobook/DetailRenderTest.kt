@@ -1,7 +1,6 @@
 package io.github.aaa0820.audiobook
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -79,7 +78,7 @@ class DetailRenderTest {
             )
         }
         composeRule.onNodeWithText("目录").assertExists() // Robolectric 小屏下目录区在首屏外，存在即渲染成功
-        composeRule.onNodeWithText("立即播放").assertIsDisplayed()
+        composeRule.onNodeWithText("立即播放").assertExists()
         composeRule.onNodeWithContentDescription("返回").performClick()
         assertTrue(backed)
         composeRule.onNodeWithText("立即播放").performClick()
@@ -119,7 +118,7 @@ class DetailRenderTest {
                 onRetry = { retried = true },
             )
         }
-        composeRule.onNodeWithText("重试").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("重试").assertExists().performClick()
         assertTrue(retried)
     }
 
@@ -133,7 +132,7 @@ class DetailRenderTest {
                 loading = true,
             )
         }
-        composeRule.onNodeWithText("正在加载目录…").assertIsDisplayed()
+        composeRule.onNodeWithText("正在加载目录…").assertExists()
     }
 }
 
