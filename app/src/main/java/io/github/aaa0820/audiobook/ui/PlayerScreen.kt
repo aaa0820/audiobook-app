@@ -198,6 +198,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { panel = Panel.More }) {
+                        Icon(
+                            Icons.Rounded.MoreHoriz,
+                            contentDescription = "更多",
+                            tint = Color.White.copy(alpha = 0.95f),
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
                 }
             }
             // 下半：章节标题 / 书名|标签+收藏 / 字幕 / 功能行 / 进度 / 主控
@@ -243,7 +251,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Text(
                     chapter?.title ?: vm.playerChapterTitle
                         .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
-                    color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp,
                     modifier = Modifier.fillMaxWidth()
                         .clickable { vm.openDetail(book) },
@@ -255,7 +263,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         subtitleLine,
-                        color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp,
+                        color = Color.White.copy(alpha = 0.82f), fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -304,119 +313,80 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                // 功能行纯图标五等距（照参考图无小字）：下载 / 倍速 / 跳过头尾 / 加入书架 / 更多
+                // 功能行五入口带小字（照参考图）：定时 / 跳过头尾(开启橙色) / 倍速 / 目录 / 加入书架
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val downloaded = chapter != null && vm.isDownloaded(book.id, chapter.index)
-                    PlayerIconTool(
-                        icon = if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                        desc = if (downloaded) "已下载本集" else "下载本集",
-                        active = downloaded,
-                    ) { chapter?.let { vm.toggleDownload(book, it) } }
-                    // 倍速图标带当前值（参考图 1.2 样式），点开倍速弹层
-                    Box(
-                        Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                            .clickable { panel = Panel.Speed },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier.size(width = 38.dp, height = 32.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(
-                                    if (vm.player.speed != 1f) {
-                                        Color.White.copy(alpha = 0.16f)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                )
-                                // 倍速徽标永远带框（照参考图 1.2 样式），1.0 也不只剩数字
-                                .border(
-                                    1.5.dp,
-                                    Color.White.copy(alpha = 0.85f),
-                                    RoundedCornerShape(9.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                speedBadgeText(vm.player.speed),
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
+                    PlayerLabeledTool(
+                        icon = Icons.Rounded.Timer,
+                        label = if (vm.player.sleepMinutes > 0) fmtTime(vm.player.sleepRemainSec) else "定时",
+                        active = vm.player.sleepMinutes > 0,
+                    ) { panel = Panel.Sleep }
                     val skipOn = vm.settings.autoSkipIntro || vm.settings.autoSkipOutro
-                    PlayerIconTool(
+                    PlayerLabeledTool(
                         icon = Icons.Rounded.FastForward,
-                        desc = "跳过头尾",
+                        label = "跳过头尾",
                         active = skipOn,
+                        activeColor = PlayerOrange,
                     ) {
                         vm.setAutoSkipIntro(!skipOn)
                         vm.setAutoSkipOutro(!skipOn)
                     }
+                    PlayerLabeledTool(
+                        icon = Icons.Rounded.Speed,
+                        label = if (vm.player.speed != 1f) "倍速 ${speedBadgeText(vm.player.speed)}" else "倍速",
+                        active = vm.player.speed != 1f,
+                    ) { panel = Panel.Speed }
+                    PlayerLabeledTool(
+                        icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        label = "目录",
+                        active = false,
+                    ) { panel = Panel.Chapters }
                     val inShelf = vm.isInShelf(book.id)
-                    PlayerIconTool(
+                    PlayerLabeledTool(
                         icon = if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        desc = if (inShelf) "已加书架" else "加入书架",
+                        label = if (inShelf) "已加书架" else "加入书架",
                         active = inShelf,
                     ) { vm.toggleShelf(book) }
-                    PlayerIconTool(
-                        icon = Icons.Rounded.MoreHoriz,
-                        desc = "更多",
-                        active = false,
-                    ) { panel = Panel.More }
                 }
-                Spacer(Modifier.height(30.dp))
-                // 进度条两侧 ±15，时间在条下两端（照参考图）
+                Spacer(Modifier.height(26.dp))
+                // 进度条（照参考图整行，±15 移到底部主控两端）
                 val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
                     ?: chapter?.durationSec ?: 0
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Seek15Button(forward = false) {
-                        vm.seek((vm.player.positionSec - 15f).coerceAtLeast(0f))
-                    }
-                    Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                        ProgressBar(
-                            positionSec = vm.player.positionSec,
-                            durationSec = durationSec,
-                            onSeek = { vm.seek(it) },
+                Column(Modifier.fillMaxWidth()) {
+                    ProgressBar(
+                        positionSec = vm.player.positionSec,
+                        durationSec = durationSec,
+                        onSeek = { vm.seek(it) },
+                    )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                        Text(
+                            fmtTime(vm.player.positionSec),
+                            color = Color.White.copy(alpha = 0.82f), fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
                         )
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-                            Text(
-                                fmtTime(vm.player.positionSec),
-                                color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                fmtTime(durationSec),
-                                color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
-                    Seek15Button(forward = true) {
-                        vm.seek(
-                            (vm.player.positionSec + 15f)
-                                .coerceAtMost(durationSec.coerceAtLeast(0).toFloat()),
+                        Text(
+                            fmtTime(durationSec),
+                            color = Color.White.copy(alpha = 0.82f), fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                 }
-                Spacer(Modifier.height(34.dp))
-                // 主控：目录 / 上一集 / 大圆播放 / 下一集 / 定时
+                Spacer(Modifier.height(26.dp))
+                // 主控（照参考图）：后退15 / 上一集 / 橙色大圆播放 / 下一集 / 前进15
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlayerIconTool(
-                        icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        desc = "目录",
-                        active = false,
-                        size = 30.dp,
-                    ) { panel = Panel.Chapters }
+                    Seek15Button(forward = false) {
+                        vm.seek((vm.player.positionSec - 15f).coerceAtLeast(0f))
+                    }
                     SkipButton(
                         icon = Icons.Rounded.SkipPrevious, contentDescription = "上一集",
                         enabled = vm.player.chapterIndex > 0,
@@ -428,16 +398,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.SkipNext, contentDescription = "下一集",
                         enabled = nextChapter != null,
                     ) { vm.jumpChapter(1) }
-                    PlayerIconTool(
-                        icon = Icons.Rounded.Timer,
-                        desc = if (vm.player.sleepMinutes > 0) {
-                            "定时 ${fmtTime(vm.player.sleepRemainSec)}"
-                        } else {
-                            "定时"
-                        },
-                        active = vm.player.sleepMinutes > 0,
-                        size = 30.dp,
-                    ) { panel = Panel.Sleep }
+                    Seek15Button(forward = true) {
+                        vm.seek(
+                            (vm.player.positionSec + 15f)
+                                .coerceAtMost(durationSec.coerceAtLeast(0).toFloat()),
+                        )
+                    }
                 }
             }
         }
@@ -732,9 +698,7 @@ private fun ProgressBar(positionSec: Float, durationSec: Int, onSeek: (Float) ->
                     .shadow(3.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color.White)
-                    .padding(0.dp)
-                    .clip(CircleShape)
-                    .background(Color.White),
+                    .border(2.dp, PlayerOrange, CircleShape),
             )
         },
         track = {
@@ -760,19 +724,19 @@ private fun ProgressBar(positionSec: Float, durationSec: Int, onSeek: (Float) ->
 @Composable
 private fun Seek15Button(forward: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick),
+        Modifier.size(52.dp).clip(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             Icons.Rounded.Replay,
             contentDescription = if (forward) "前进15秒" else "后退15秒",
             tint = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(36.dp)
                 .graphicsLayer { if (forward) scaleX = -1f },
         )
         Text(
             "15",
-            color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp,
+            color = Color.White.copy(alpha = 0.95f), fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.offset(y = 2.dp),
             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -795,11 +759,11 @@ private fun PlayPauseButton(playing: Boolean, iconColor: Color, onClick: () -> U
         label = "playScale",
     )
     Box(
-        Modifier.size(84.dp)
+        Modifier.size(80.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(10.dp, CircleShape)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.16f))
+            .background(PlayerOrange)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(color = iconColor.copy(alpha = 0.14f)),
@@ -886,6 +850,32 @@ private fun PlayerIconTool(
                     .size(4.dp).clip(CircleShape).background(Color.White),
             )
         }
+    }
+}
+
+''/** 功能行带小字入口（照参考图）：图标 28dp + 小字 13sp 中等字重，开启态橙色。 */
+@Composable
+private fun PlayerLabeledTool(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    val tint = if (active) activeColor else Color.White.copy(alpha = 0.92f)
+    Column(
+        Modifier.width(64.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.height(5.dp))
+        Text(
+            label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
     }
 }
 
