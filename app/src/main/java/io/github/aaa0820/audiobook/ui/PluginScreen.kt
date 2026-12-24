@@ -1,0 +1,658 @@
+package io.github.aaa0820.audiobook.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.aaa0820.audiobook.data.fmtRelativeTime
+import io.github.aaa0820.audiobook.source.InstalledSource
+
+/**
+ * 插件管理页（照 MusicFree 截图）：顶栏返回 + 标题 + 「+」添加 +「⋮」更多；
+ * 列表行序号、插件名、版本·作者、能力标签、开关、› 展开详情
+ * （描述 / 设置项 / 设为当前源 / 更新 / 删除）。
+ * .yqp 源与 MusicFree 插件混排，能力标签按各自真实能力；当前源高亮。
+ * 软件不带内容，插件自己添加；订阅链接加密存本机，界面只显示域名。
+ */
+private enum class PluginInputMode { Subscription, SingleUrl }
+
+@Composable
+fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
+    var addMenuOpen by remember { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
+    var inputMode by remember { mutableStateOf<PluginInputMode?>(null) }
+    var inputText by remember { mutableStateOf("") }
+    var expandedKey by remember { mutableStateOf<String?>(null) }
+    var batchMode by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showSubscriptions by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<InstalledSource?>(null) }
+    var pendingBatchDelete by remember { mutableStateOf(false) }
+
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let { vm.importPluginFile(it) } }
+
+    LaunchedEffect(Unit) { vm.refreshSubscriptions() }
+
+    Column(Modifier.fillMaxSize().padding(padding)) {
+        // 顶栏：返回 + 插件管理 + 「+」+「⋮」
+        Row(
+            Modifier.fillMaxWidth().height(52.dp)
+                .padding(start = 8.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .clickable { vm.goBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.ArrowBackIosNew, contentDescription = "返回",
+                    tint = Palette.Text, modifier = Modifier.size(19.dp),
+                )
+            }
+            Text(
+                "插件管理", fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape)
+                        .clickable(enabled = !vm.importingPlugins) { addMenuOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Add, contentDescription = "添加插件",
+                        tint = if (vm.importingPlugins) Palette.Muted else Palette.Text,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = addMenuOpen,
+                    onDismissRequest = { addMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("订阅链接导入") },
+                        onClick = {
+                            addMenuOpen = false
+                            inputText = ""
+                            inputMode = PluginInputMode.Subscription
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("单个插件链接") },
+                        onClick = {
+                            addMenuOpen = false
+                            inputText = ""
+                            inputMode = PluginInputMode.SingleUrl
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("本地文件（.yqp/.js/.json）") },
+                        onClick = {
+                            addMenuOpen = false
+                            fileLauncher.launch(arrayOf("*/*"))
+                        },
+                    )
+                }
+            }
+            Box {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape)
+                        .clickable { moreMenuOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.MoreVert, contentDescription = "更多",
+                        tint = Palette.Text, modifier = Modifier.size(22.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = moreMenuOpen,
+                    onDismissRequest = { moreMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("更新插件") },
+                        enabled = !vm.importingPlugins,
+                        onClick = {
+                            moreMenuOpen = false
+                            vm.updatePlugins()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("同步订阅") },
+                        enabled = !vm.importingPlugins,
+                        onClick = {
+                            moreMenuOpen = false
+                            vm.syncSubscriptions()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("批量管理") },
+                        onClick = {
+                            moreMenuOpen = false
+                            batchMode = true
+                            selectedKeys = emptySet()
+                            expandedKey = null
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("订阅源管理") },
+                        onClick = {
+                            moreMenuOpen = false
+                            vm.refreshSubscriptions()
+                            showSubscriptions = true
+                        },
+                    )
+                }
+            }
+        }
+
+        if (vm.importingPlugins) {
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                color = Palette.Primary,
+            )
+        }
+        vm.importMessage?.let { message ->
+            Text(
+                message, color = Palette.Primary, fontSize = 12.5.sp,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+            )
+        }
+
+        if (batchMode) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "已选 ${selectedKeys.size} 个",
+                    fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                BatchAction("全选") {
+                    selectedKeys = vm.sources.map { it.key }.toSet()
+                }
+                BatchAction("启用", enabled = selectedKeys.isNotEmpty()) {
+                    vm.setSourcesEnabled(selectedKeys, true)
+                }
+                BatchAction("停用", enabled = selectedKeys.isNotEmpty()) {
+                    vm.setSourcesEnabled(selectedKeys, false)
+                }
+                BatchAction(
+                    "删除", enabled = selectedKeys.isNotEmpty(),
+                    color = Color(0xFFD64545),
+                ) { pendingBatchDelete = true }
+                BatchAction("完成") {
+                    batchMode = false
+                    selectedKeys = emptySet()
+                }
+            }
+            HorizontalDivider(color = Palette.Outline)
+        }
+
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 12.dp, end = 12.dp, top = 4.dp, bottom = 132.dp,
+            ),
+        ) {
+            if (vm.sources.isEmpty()) {
+                item {
+                    Column(Modifier.padding(horizontal = 6.dp, vertical = 28.dp)) {
+                        Text(
+                            "还没添加插件",
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "软件不带内容，插件自己添加。点右上角「+」：" +
+                                "粘贴订阅链接批量导入、粘贴单个插件链接，" +
+                                "或选择本地 .yqp / .js / .json 文件。" +
+                                "兼容元气听书 .yqp 与 MusicFree 插件。",
+                            color = Palette.Muted, fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+            itemsIndexed(
+                vm.sources,
+                key = { _, s -> s.key },
+                contentType = { _, _ -> "plugin" },
+            ) { index, source ->
+                PluginRow(
+                    vm = vm,
+                    index = index,
+                    source = source,
+                    isCurrent = vm.currentSource?.key == source.key,
+                    expanded = expandedKey == source.key,
+                    batchMode = batchMode,
+                    selected = source.key in selectedKeys,
+                    onRowClick = {
+                        if (batchMode) {
+                            selectedKeys = if (source.key in selectedKeys) {
+                                selectedKeys - source.key
+                            } else {
+                                selectedKeys + source.key
+                            }
+                        } else {
+                            expandedKey =
+                                if (expandedKey == source.key) null else source.key
+                        }
+                    },
+                    onDelete = { pendingDelete = source },
+                )
+                HorizontalDivider(color = Palette.Outline)
+            }
+            if (vm.sources.isNotEmpty()) {
+                item {
+                    Text(
+                        "共 ${vm.sources.size} 个插件 · 点行展开详情与设置，" +
+                            "当前源用于首页与搜索取书",
+                        color = Palette.Muted, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    // 订阅 / 单链接输入（链接只进导入逻辑，确认后清空输入框）
+    inputMode?.let { mode ->
+        AlertDialog(
+            onDismissRequest = { inputMode = null },
+            title = {
+                Text(
+                    if (mode == PluginInputMode.Subscription) {
+                        "订阅链接导入"
+                    } else {
+                        "单个插件链接"
+                    },
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        if (mode == PluginInputMode.Subscription) {
+                            "粘贴订阅链接，一次批量导入订阅里的全部插件。" +
+                                "链接加密保存在本机供同步，不显示完整链接。"
+                        } else {
+                            "粘贴单个插件 .js 链接导入。"
+                        },
+                        color = Palette.Muted, fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = { Text("https://…", fontSize = 13.sp) },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = inputText.isNotBlank() && !vm.importingPlugins,
+                    onClick = {
+                        val url = inputText.trim()
+                        inputText = ""
+                        inputMode = null
+                        if (mode == PluginInputMode.Subscription) {
+                            vm.importMusicFreeSubscription(url)
+                        } else {
+                            vm.importMusicFreeUrl(url)
+                        }
+                    },
+                ) { Text("导入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { inputMode = null }) { Text("取消") }
+            },
+        )
+    }
+
+    // 订阅源管理：只显示名称/域名/上次同步，不显示完整链接
+    if (showSubscriptions) {
+        AlertDialog(
+            onDismissRequest = { showSubscriptions = false },
+            title = { Text("订阅源管理") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (vm.subscriptions.isEmpty()) {
+                        Text(
+                            "还没有订阅。用「+ → 订阅链接导入」添加后，" +
+                                "这里可以同步或删除订阅。",
+                            color = Palette.Muted, fontSize = 13.sp,
+                        )
+                    }
+                    vm.subscriptions.forEach { sub ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    sub.name, fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    sub.host + if (sub.lastSyncAt > 0) {
+                                        " · 上次同步 ${fmtRelativeTime(sub.lastSyncAt)}"
+                                    } else {
+                                        " · 还没同步过"
+                                    },
+                                    color = Palette.Muted, fontSize = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                enabled = !vm.importingPlugins,
+                                onClick = {
+                                    showSubscriptions = false
+                                    vm.syncSubscription(sub.id)
+                                },
+                            ) { Text("同步") }
+                            TextButton(onClick = { vm.deleteSubscription(sub.id) }) {
+                                Text("删除", color = Color(0xFFD64545))
+                            }
+                        }
+                        HorizontalDivider(color = Palette.Outline)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "订阅链接加密保存在本机，只显示域名；" +
+                            "删除订阅不删已导入的插件。",
+                        color = Palette.Muted, fontSize = 12.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSubscriptions = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    pendingDelete?.let { source ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除插件") },
+            text = { Text("删除「${source.name}」？书架和历史里的书还在，插件删了就播不了。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    if (expandedKey == source.key) expandedKey = null
+                    vm.deleteSource(source.key)
+                }) { Text("删除", color = Color(0xFFD64545)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (pendingBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { pendingBatchDelete = false },
+            title = { Text("批量删除") },
+            text = { Text("删除选中的 ${selectedKeys.size} 个插件？书架和历史里的书还在。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingBatchDelete = false
+                    vm.deleteSources(selectedKeys)
+                    selectedKeys = emptySet()
+                    batchMode = false
+                }) { Text("删除", color = Color(0xFFD64545)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchDelete = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BatchAction(
+    label: String,
+    enabled: Boolean = true,
+    color: Color = Palette.Primary,
+    onClick: () -> Unit,
+) {
+    Text(
+        label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+        color = if (enabled) color else Palette.Muted,
+        modifier = Modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun PluginRow(
+    vm: AppViewModel,
+    index: Int,
+    source: InstalledSource,
+    isCurrent: Boolean,
+    expanded: Boolean,
+    batchMode: Boolean,
+    selected: Boolean,
+    onRowClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (isCurrent) Palette.PrimaryContainer else Color.Transparent,
+            )
+            .padding(horizontal = 6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onRowClick)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (batchMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onRowClick() },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = Palette.Primary,
+                    ),
+                    modifier = Modifier.size(36.dp),
+                )
+            } else {
+                Text(
+                    "${index + 1}",
+                    color = Palette.Muted, fontSize = 15.sp,
+                    modifier = Modifier.width(30.dp),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        source.name, fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isCurrent) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(Palette.Primary)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                "当前源", color = Color.White,
+                                fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    buildString {
+                        append(source.version)
+                        append(" · ")
+                        append(
+                            source.author?.takeIf { it.isNotBlank() }
+                                ?: if (source.format == "musicfree") {
+                                    "MusicFree 插件"
+                                } else {
+                                    ".yqp 源"
+                                },
+                        )
+                    },
+                    color = Palette.Muted, fontSize = 12.5.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (source.capabilities.isNotEmpty()) {
+                    Text(
+                        source.capabilities.joinToString(" · "),
+                        color = Palette.Muted, fontSize = 12.5.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Switch(
+                checked = source.enabled,
+                onCheckedChange = { vm.setSourceEnabled(source.key, it) },
+                colors = SwitchDefaults.colors(
+                    // 照 MusicFree 截图的橙色开关
+                    checkedTrackColor = Color(0xFFF97316),
+                    checkedThumbColor = Color.White,
+                ),
+            )
+            Icon(
+                if (expanded) {
+                    Icons.Rounded.KeyboardArrowDown
+                } else {
+                    Icons.Rounded.ChevronRight
+                },
+                contentDescription = if (expanded) "收起详情" else "展开详情",
+                tint = Palette.Muted, modifier = Modifier.size(20.dp),
+            )
+        }
+
+        if (expanded && !batchMode) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(start = 30.dp, end = 4.dp, bottom = 14.dp),
+            ) {
+                source.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                    Text(desc, color = Palette.Text2, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Text(
+                    if (source.format == "musicfree") {
+                        "MusicFree 插件 · ${source.version}" +
+                            (source.author?.let { " · $it" } ?: "")
+                    } else {
+                        "元气 .yqp 插件 · ${source.version}" +
+                            (source.author?.let { " · $it" } ?: "") +
+                            if (source.isJavascript) " · JS 模块" else " · 声明式"
+                    },
+                    color = Palette.Muted, fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                // 登录入口 + 设置项（MusicFree userVariables 复用同一表单）
+                SourceLoginAndSettings(vm, source)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isCurrent) {
+                        Text(
+                            "已是当前源", color = Palette.Muted,
+                            fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    } else {
+                        DetailAction("设为当前源") { vm.setCurrentSource(source.key) }
+                    }
+                    if (source.format == "musicfree" &&
+                        !source.srcUrl.isNullOrBlank()
+                    ) {
+                        DetailAction(
+                            if (vm.importingPlugins) "更新中…" else "更新",
+                            enabled = !vm.importingPlugins,
+                        ) { vm.updatePlugin(source.key) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    DetailAction("删除", color = Color(0xFFD64545), onClick = onDelete)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailAction(
+    label: String,
+    enabled: Boolean = true,
+    color: Color = Palette.Primary,
+    onClick: () -> Unit,
+) {
+    Text(
+        label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+        color = if (enabled) color else Palette.Muted,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}

@@ -58,7 +58,7 @@ import dev.chrisbanes.haze.hazeSource
  * 底栏磨砂（用户 2026-12-24 定，只底栏、其他页不加重毛玻璃）：内容层全屏延伸到
  * 底栏下方并注册为 Haze source，底栏独立圆角卡覆盖其上做背景模糊+高不透明底，胶囊白色悬浮其上方左侧，
  * 滚动时封面/文字在底栏下透出模糊；图标文字在模糊层之上绘制，对比不受影响，
- * 选中态仍风格色。各列表 contentPadding 底部留 176dp，滚到底最后一项不被底栏压住。
+ * 选中态仍风格色。各列表 contentPadding 底部留 232dp，滚到底最后一项不被底栏压住。
  * Haze 1.5.1：Android 12L(API 32)+ 真模糊，API 32 以下（含 minSdk 23）自动回退
  * 半透明 scrim（fallbackTint），不崩、不黑屏。
  */
@@ -115,7 +115,7 @@ fun AppRoot(vm: AppViewModel) {
         if (showChrome) {
             // 底栏分层（2026-12-24 用户真机：整块磨砂糊、书名透出）：底栏独立圆角卡，
             // 磨砂底 alpha 0.88 只透模糊不透文字，
-            // 细边框定界，选中态胶囊底。内容底部 padding 176dp 不被盖。
+            // 细边框定界，选中态胶囊底。内容底部 padding 232dp 不被盖。
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .navigationBarsPadding()

@@ -1,7 +1,9 @@
 # 听书（占位名）
 
 独立听书 App，只打安卓 arm64。软件不带内容，源由用户自己添加；
-源格式兼容元气听书 `.yqp` 插件，官方多源包和自写插件都能直接导入。
+源格式兼容元气听书 `.yqp` 插件（官方多源包和自写插件都能直接导入）与
+MusicFree 插件（订阅链接批量导入、单个 `.js` 链接、本地 `.js`/`.json` 文件；
+订阅链接加密存本机、不进备份，央视/百家讲坛/新闻联播类插件新装默认不启用）。
 
 ## 架构
 
@@ -26,7 +28,10 @@
   校验 format、模块引用、脚本存在与 512KB 上限；单元测试在
   `app/src/test/.../YqpParserTest.kt`，已用喜马拉雅非个人版与懒人个人版真包
   本机验证解析通过（个人包不进仓库）。
-- **存储**：Room 存书架/进度/源（`data/AppDatabase.kt`），DataStore 存全部设置
+- **存储**：Room 存书架/进度/源（`data/AppDatabase.kt`，DB v4，3→4 正式迁移
+  给 sources 加 format/capabilities/description/srcUrl，书架不丢；
+  MusicFree 脚本存 filesDir/musicfree/<platform>.js，订阅链接只进
+  SourceData 加密区），DataStore 存全部设置
   （`data/SettingsStore.kt`，改动即落盘、重启恢复）与假账号。
 - **打包**：GitHub Actions（`.github/workflows/build.yml`），push main /
   手动触发，版本号按 run_number 递增（1.0.<run> / 1000000+run），只打 arm64，
@@ -43,8 +48,10 @@
 我的（顶部假账号卡：头像带等级头像框、昵称可改（铅笔弹层改昵称+头像色）、
 LV 等级称号徽章、成长值进度条，点进等级页；收听统计一行三栏
 今日/累计/连续真算自历史；播放历史/插件/收听成就/设置各一个入口，
-无重复入口。子页全屏带返回：播放历史列表点一条断点续播；插件页导入 .yqp、
-源列表启停/删除、点源设当前源；设置页五组全真生效（用户 2026-12-24 定，
+无重复入口。子页全屏带返回：播放历史列表点一条断点续播；插件管理页（照 MusicFree：顶栏 +/⋮、序号/版本·作者/能力标签/开关、
+点行展开描述/设置项/设当前源/更新/删除，.yqp 与 MusicFree 混排；
+「+」订阅链接/单个链接/本地文件三选一，「⋮」更新插件/同步订阅/
+批量管理/订阅源管理）导入 .yqp 与 MusicFree 插件；设置页五组全真生效（用户 2026-12-24 定，
 `ui/ProfileScreen.kt` PlaybackSettingsScreen，全部持久化 DataStore）：
 播放（默认倍速、续播回退 关/3/5/10 秒——断点续听与暂停 5 秒以上再播时
 真回退、跳片头手动秒数、定时结束淡出——最后 30 秒音量按剩余比例渐小
@@ -61,7 +68,7 @@ audiobook-backup/v1，导入格式不对报错不半恢复，单测 BackupTest �
 关于（检查更新真入口逻辑 data/UpdateCheck.kt：拉版本文件 JSON 真比
 版本，仓库未建、更新源未配置时如实提示「更新源未配置」不假装最新，
 第二阶段填 UPDATE_FEED_URL 接 Release；版本号读 PackageManager 真值、
-源格式说明 .yqp））；
+源格式说明 .yqp + MusicFree））；
 子页：搜索；详情（照用户参考图喜马拉雅风简单干净版：封面动态取色压深头图（ui/CoverColor.kt：有 coverUrl 时 Coil 位图 + AndroidX Palette 提取主色，mock 用每书 coverColor、不同书不同色；压深保白字对比，换书 600ms 平滑过渡；目录下划线/立即播放/正在播放点缀同跟封面色）、
 左封面右书名+主播、标签胶囊、简介可展开、白底圆角上沿目录区只留「目录」、
 连载状态+共N集+倒序切换、章节行日期/时长/下载状态、底部固定

@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.aaa0820.audiobook.source.InstalledSource
+import io.github.aaa0820.audiobook.source.hostOfUrl
+import io.github.aaa0820.audiobook.source.subscriptionIdOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +34,14 @@ private val Context.sourceDataStore by preferencesDataStore(name = "source_data"
  * 不写日志。secret 与 Cookie 用 Android Keystore AES-GCM 加密后落盘。
  * 内存缓存供源引擎同步读取（ctx.settings/account、CookieJar），init 时载入。
  */
+/** 订阅源的公开视图：不含完整链接（可能带密钥），界面只显示名称/域名/同步时间 */
+data class MusicFreeSubscription(
+    val id: String,
+    val name: String,
+    val host: String,
+    val lastSyncAt: Long,
+)
+
 object SourceData {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -44,6 +54,15 @@ object SourceData {
     private val accountNicknames = mutableMapOf<String, String>()
     // 允许音频请求带 Cookie 的域名（x-rumi login.applyTo 含 audio 时登记）
     private val audioCookieDomains = mutableSetOf<String>()
+    // MusicFree 订阅：id -> (名称, 完整链接, 上次同步时间)；链接只在内存与加密区，
+    // 不进 Room、不进备份、不写日志、不进界面（界面只拿 MusicFreeSubscription）
+    private data class StoredSubscription(
+        var name: String,
+        val url: String,
+        var lastSyncAt: Long,
+    )
+
+    private val subscriptionsById = mutableMapOf<String, StoredSubscription>()
 
     @Synchronized
     fun init(context: Context) {
@@ -52,6 +71,10 @@ object SourceData {
         val prefs = runBlocking {
             context.applicationContext.sourceDataStore.data.first()
         }
+        // 订阅链接（mfsub|<id> 加密）与元信息（mfsubmeta|<id> 明文 JSON，
+        // 只含名称/域名/同步时间）分开存，载入时按 id 合并
+        val subUrls = mutableMapOf<String, String>()
+        val subMetas = mutableMapOf<String, JSONObject>()
         prefs.asMap().forEach { (key, value) ->
             val name = key.name
             val text = value as? String ?: return@forEach
@@ -91,10 +114,29 @@ object SourceData {
                     if (list.isNotEmpty()) cookiesByDomain[domain] = list
                 }
                 name.startsWith("acct|") -> accountNicknames[name.removePrefix("acct|")] = text
+                name.startsWith("mfsubmeta|") -> {
+                    runCatching { JSONObject(text) }.getOrNull()?.let {
+                        subMetas[name.removePrefix("mfsubmeta|")] = it
+                    }
+                }
+                name.startsWith("mfsub|") -> {
+                    SecretBox.decrypt(text)?.let {
+                        subUrls[name.removePrefix("mfsub|")] = it
+                    }
+                }
                 name == "audioCookieDomains" -> {
                     audioCookieDomains += text.split(',').filter { it.isNotEmpty() }
                 }
             }
+        }
+        subUrls.forEach { (id, url) ->
+            val meta = subMetas[id]
+            subscriptionsById[id] = StoredSubscription(
+                name = meta?.optString("name")?.takeIf { it.isNotEmpty() }
+                    ?: hostOfUrl(url),
+                url = url,
+                lastSyncAt = meta?.optLong("lastSyncAt") ?: 0L,
+            )
         }
         pruneExpiredCookies()
     }
@@ -222,6 +264,72 @@ object SourceData {
     private fun pruneExpiredCookies() {
         val now = System.currentTimeMillis()
         cookiesByDomain.values.forEach { list -> list.removeAll { it.expiresAt <= now } }
+    }
+
+    /* ---------------- MusicFree 订阅（链接加密存，不进备份） ---------------- */
+
+    @Synchronized
+    fun subscriptions(): List<MusicFreeSubscription> =
+        subscriptionsById.entries
+            .map { (id, sub) ->
+                MusicFreeSubscription(
+                    id = id,
+                    name = sub.name,
+                    host = hostOfUrl(sub.url),
+                    lastSyncAt = sub.lastSyncAt,
+                )
+            }
+            .sortedByDescending { it.lastSyncAt }
+
+    /**
+     * 保存订阅链接（SecretBox 加密落盘）。同链接重复保存只更新名称/同步时间。
+     * 加密失败返回 null 且不落明文。返回订阅 id。
+     */
+    @Synchronized
+    fun saveSubscription(url: String, name: String? = null, syncedAt: Long = 0L): String? {
+        val clean = url.trim()
+        if (clean.isEmpty()) return null
+        val id = subscriptionIdOf(clean)
+        val encrypted = SecretBox.encrypt(clean) ?: return null
+        val existing = subscriptionsById[id]
+        val stored = StoredSubscription(
+            name = name?.takeIf { it.isNotEmpty() } ?: existing?.name ?: hostOfUrl(clean),
+            url = clean,
+            lastSyncAt = maxOf(syncedAt, existing?.lastSyncAt ?: 0L),
+        )
+        subscriptionsById[id] = stored
+        persist("mfsub|$id", encrypted)
+        persistSubscriptionMeta(id, stored)
+        return id
+    }
+
+    /** 取完整订阅链接（仅同步时内部用，不展示、不记录） */
+    @Synchronized
+    fun subscriptionUrl(id: String): String? = subscriptionsById[id]?.url
+
+    @Synchronized
+    fun touchSubscription(id: String, syncedAt: Long) {
+        val stored = subscriptionsById[id] ?: return
+        stored.lastSyncAt = syncedAt
+        persistSubscriptionMeta(id, stored)
+    }
+
+    @Synchronized
+    fun deleteSubscription(id: String) {
+        subscriptionsById.remove(id)
+        persist("mfsub|$id", null)
+        persist("mfsubmeta|$id", null)
+    }
+
+    private fun persistSubscriptionMeta(id: String, stored: StoredSubscription) {
+        persist(
+            "mfsubmeta|$id",
+            JSONObject()
+                .put("name", stored.name)
+                .put("host", hostOfUrl(stored.url))
+                .put("lastSyncAt", stored.lastSyncAt)
+                .toString(),
+        )
     }
 
     private fun persistCookies(domain: String) {

@@ -32,6 +32,7 @@ import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.HistoryEntity
 import io.github.aaa0820.audiobook.data.PlaybackSettings
+import io.github.aaa0820.audiobook.data.MusicFreeSubscription
 import io.github.aaa0820.audiobook.data.SettingsStore
 import io.github.aaa0820.audiobook.data.SourceData
 import io.github.aaa0820.audiobook.data.ShelfEntity
@@ -63,6 +64,18 @@ import io.github.aaa0820.audiobook.player.SkipDetection
 import io.github.aaa0820.audiobook.source.DiscoverCategory
 import io.github.aaa0820.audiobook.source.HomeSection
 import io.github.aaa0820.audiobook.source.InstalledSource
+import io.github.aaa0820.audiobook.source.MusicFreeEngine
+import io.github.aaa0820.audiobook.source.PluginFileKind
+import io.github.aaa0820.audiobook.source.RumiExtensions
+import io.github.aaa0820.audiobook.source.SubscriptionPlugin
+import io.github.aaa0820.audiobook.source.decodeUserVariables
+import io.github.aaa0820.audiobook.source.encodeUserVariables
+import io.github.aaa0820.audiobook.source.isDefaultDisabledPlugin
+import io.github.aaa0820.audiobook.source.parseSubscriptionJson
+import io.github.aaa0820.audiobook.source.safeMusicFreeFileName
+import io.github.aaa0820.audiobook.source.sniffPluginFile
+import io.github.aaa0820.audiobook.source.subscriptionIdOf
+import io.github.aaa0820.audiobook.source.yqpCapabilities
 import io.github.aaa0820.audiobook.source.QuickJsSourceEngine
 import io.github.aaa0820.audiobook.source.SourceEngine
 import io.github.aaa0820.audiobook.source.YqpManifest
@@ -386,6 +399,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var importMessage by mutableStateOf<String?>(null)
         private set
 
+    /** 插件导入/更新/同步进行中（批量时防重复点，界面禁用入口并显示进度） */
+    var importingPlugins by mutableStateOf(false)
+        private set
+
+    /** 已保存的 MusicFree 订阅（只有名称/域名/同步时间，完整链接在 SourceData 加密区） */
+    val subscriptions = mutableStateListOf<MusicFreeSubscription>()
+
+    fun refreshSubscriptions() {
+        subscriptions.clear()
+        subscriptions.addAll(SourceData.subscriptions())
+    }
+
+    init {
+        refreshSubscriptions()
+    }
+
     /** 当前源 key（Room sources.isCurrent 持久化，重启恢复） */
     var currentSourceKey by mutableStateOf<String?>(null)
         private set
@@ -422,13 +451,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 包文件丢失/损坏时退回占位源（列表里还能启停/删除，取书时报错提示重导入）。
      */
     private fun restoreSource(entity: SourceEntity): InstalledSource {
+        if (entity.format == "musicfree") return restoreMusicFreeSource(entity)
         val fromPackage = parsedPackageCache[entity.packagePath]
             ?: runCatching {
                 val bytes = File(entity.packagePath).readBytes()
                 YqpParser.toInstalledSources(YqpParser.parse(bytes), entity.packagePath)
             }.getOrNull()?.also { parsedPackageCache[entity.packagePath] = it }
         val match = fromPackage?.firstOrNull { it.key == entity.key }
-        if (match != null) return match.copy(enabled = entity.enabled)
+        if (match != null) {
+            return match.copy(
+                enabled = entity.enabled,
+                format = entity.format,
+                capabilities = yqpCapabilities(
+                    match.isJavascript, match.module.categories.isNotEmpty(),
+                ),
+                description = entity.description ?: match.manifest.description,
+                srcUrl = entity.srcUrl,
+            )
+        }
         return InstalledSource(
             key = entity.key,
             pluginId = entity.pluginId,
@@ -441,7 +481,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             packagePath = entity.packagePath,
             manifest = YqpManifest(
                 id = entity.pluginId, name = entity.name, version = entity.version,
-                versionCode = null, author = entity.author, description = null,
+                versionCode = null, author = entity.author,
+                description = entity.description,
                 homepage = null, testKeyword = null, enabledByDefault = entity.enabled,
                 updateManifestUrl = null, modules = emptyList(),
                 rawJson = entity.manifestJson,
@@ -454,6 +495,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rawJson = entity.moduleJson,
             ),
             scriptPath = entity.scriptPath,
+            format = entity.format,
+            capabilities = entity.capabilities.split(',')
+                .filter { it.isNotEmpty() }
+                .ifEmpty { yqpCapabilities(entity.runtime == "javascript", false) },
+            description = entity.description,
+            srcUrl = entity.srcUrl,
+        )
+    }
+
+    /**
+     * MusicFree 源恢复：不重跑 probe（贵），capabilities/description/srcUrl
+     * 取实体列，userVariables 从 moduleJson（JSON 数组）重建 settings，
+     * manifest/module 合成（有推荐能力才给「推荐」分类；allowedHttpHosts
+     * 放行由运行时处理）。脚本本体在 packagePath（filesDir/musicfree/*.js）。
+     */
+    private fun restoreMusicFreeSource(entity: SourceEntity): InstalledSource {
+        val capabilities = entity.capabilities.split(',').filter { it.isNotEmpty() }
+        val userVariables = decodeUserVariables(entity.moduleJson)
+        return InstalledSource(
+            key = entity.key,
+            pluginId = entity.pluginId,
+            moduleId = entity.moduleId,
+            name = entity.name,
+            version = entity.version,
+            author = entity.author,
+            isJavascript = true,
+            enabled = entity.enabled,
+            packagePath = entity.packagePath,
+            scriptPath = null,
+            manifest = YqpManifest(
+                id = entity.pluginId, name = entity.name, version = entity.version,
+                versionCode = null, author = entity.author,
+                description = entity.description,
+                homepage = entity.srcUrl, testKeyword = null,
+                enabledByDefault = entity.enabled,
+                updateManifestUrl = entity.srcUrl,
+                modules = listOf(entity.moduleId),
+                rawJson = entity.manifestJson,
+            ),
+            module = YqpModule(
+                id = entity.moduleId, name = entity.name, baseUrl = null,
+                headers = emptyMap(), isJavascript = true,
+                script = null, scriptTimeoutMs = 90_000,
+                categories = if ("推荐" in capabilities) {
+                    listOf(DiscoverCategory("recommend", "推荐"))
+                } else {
+                    emptyList()
+                },
+                loginUrl = null, allowedHttpHosts = emptyList(),
+                rawJson = entity.moduleJson,
+                extensions = RumiExtensions(settings = userVariables),
+            ),
+            format = "musicfree",
+            capabilities = capabilities,
+            description = entity.description,
+            srcUrl = entity.srcUrl,
         )
     }
 
@@ -463,6 +560,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * （同 key 覆盖更新版本/脚本，保留原 enabled 与当前源标记）。
      */
     fun importYqp(uri: Uri) {
+        if (importingPlugins) return
+        importingPlugins = true
+        importMessage = "正在导入插件…"
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -497,6 +597,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 scriptPath = s.scriptPath,
                                 manifestJson = s.manifest.rawJson,
                                 moduleJson = s.module.rawJson,
+                                format = "yqp",
+                                capabilities = yqpCapabilities(
+                                    s.isJavascript, s.module.categories.isNotEmpty(),
+                                ).joinToString(","),
+                                description = s.manifest.description,
+                                srcUrl = s.manifest.updateManifestUrl,
                                 installedAt = old?.installedAt ?: now,
                                 updatedAt = now,
                             ),
@@ -513,6 +619,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     installed
                 }
             }
+            importingPlugins = false
             result.onSuccess { installed ->
                 // 导入/更新源：失效该源旧地址与章节缓存，否则更新后仍拿旧坏地址播
                 installed.forEach { s ->
@@ -546,26 +653,526 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteSource(key: String) {
+        invalidateSourceCaches(key)
+        viewModelScope.launch { withContext(Dispatchers.IO) { deleteSourceInternal(key) } }
+    }
+
+    private fun invalidateSourceCaches(key: String) {
         prefetchManager.invalidateResolvedForSource(key)
         chaptersCache.keys.removeAll { it.startsWith("$key|") }
+    }
+
+    /** 批量管理：多选启停 */
+    fun setSourcesEnabled(keys: Collection<String>, enabled: Boolean) {
+        keys.forEach { key ->
+            val i = sources.indexOfFirst { it.key == key }
+            if (i >= 0) sources[i] = sources[i].copy(enabled = enabled)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            keys.forEach { db.sourceDao().setEnabled(it, enabled) }
+        }
+        maybeReloadHome()
+    }
+
+    /** 批量管理：多选删除 */
+    fun deleteSources(keys: Collection<String>) {
+        keys.forEach { invalidateSourceCaches(it) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                val entity = db.sourceDao().get(key) ?: return@withContext
-                db.sourceDao().delete(key)
-                // 该包再无其他源引用时删包文件
-                if (db.sourceDao().countByPackage(entity.packagePath) == 0) {
-                    runCatching { File(entity.packagePath).delete() }
-                    parsedPackageCache.remove(entity.packagePath)
+            withContext(Dispatchers.IO) { keys.forEach { deleteSourceInternal(it) } }
+        }
+    }
+
+    private suspend fun deleteSourceInternal(key: String) {
+        val entity = db.sourceDao().get(key) ?: return
+        db.sourceDao().delete(key)
+        // 该文件再无其他源引用时删文件（.yqp 包多源共用；MusicFree .js 一源一文件）
+        if (db.sourceDao().countByPackage(entity.packagePath) == 0) {
+            runCatching { File(entity.packagePath).delete() }
+            if (entity.format != "musicfree") {
+                parsedPackageCache.remove(entity.packagePath)
+            }
+        }
+        // 删的是当前源：顺延第一个启用的源为当前源
+        if (entity.isCurrent) {
+            val remaining = db.sourceDao().getAll()
+            val next = remaining.firstOrNull { it.enabled }
+                ?: remaining.firstOrNull()
+            next?.let { db.sourceDao().setCurrent(it.key) }
+        }
+    }
+
+    // ---- MusicFree 插件（订阅 / 单链接 / 本地 .js·.json，运行时见 MusicFreeEngine）----
+
+    private val pluginHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    /** 导入类任务统一入口：防重复点、进度/结果走 importMessage、失败转中文 */
+    private fun runPluginTask(startMessage: String, block: suspend () -> String) {
+        if (importingPlugins) return
+        importingPlugins = true
+        importMessage = startMessage
+        viewModelScope.launch {
+            try {
+                importMessage = withContext(Dispatchers.IO) { block() }
+            } catch (e: Exception) {
+                importMessage = "操作失败：${pluginErrorText(e)}"
+            } finally {
+                importingPlugins = false
+                refreshSubscriptions()
+            }
+        }
+    }
+
+    /** 导入失败文案：中文原样，英文/网络异常翻成人话，不透传英文、不带链接 */
+    private fun pluginErrorText(e: Throwable): String {
+        val msg = e.message?.takeIf { it.isNotBlank() }
+        return when {
+            e is java.net.UnknownHostException -> "网络不通，检查网络后重试"
+            e is java.net.SocketTimeoutException -> "请求超时，稍后重试"
+            e is javax.net.ssl.SSLException -> "链接安全校验失败，检查链接后重试"
+            msg == null -> "请求失败，稍后重试"
+            // 异常信息可能带完整链接（订阅链接含密钥），一律不透传
+            msg.contains("http://") || msg.contains("https://") ->
+                "请求失败，检查网络或链接后重试"
+            msg.any { it.code in 0x4E00..0x9FFF } -> msg
+            msg.contains("403") -> "站点拒绝访问（403），检查链接后重试"
+            msg.contains("404") -> "找不到内容（404），链接可能已失效"
+            else -> "请求失败，检查网络或链接后重试"
+        }
+    }
+
+    /**
+     * 同步下载文本（IO 线程调用）：移动端 UA、限大小、失败抛中文错。
+     * 报错不带完整链接（订阅链接可能含密钥）。
+     */
+    private fun downloadPluginText(url: String, maxBytes: Int = 4 * 1024 * 1024): String {
+        val clean = url.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            throw IllegalArgumentException("链接不对，要以 http:// 或 https:// 开头")
+        }
+        val request = okhttp3.Request.Builder()
+            .url(clean)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+            )
+            .header("Accept", "*/*")
+            .build()
+        pluginHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException(
+                    "下载失败（HTTP ${response.code}），检查链接后重试",
+                )
+            }
+            val body = response.body
+                ?: throw IllegalStateException("下载内容为空，检查链接后重试")
+            val bytes = body.byteStream().use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    if (out.size() > maxBytes) {
+                        throw IllegalStateException("下载内容太大，不像插件文件")
+                    }
                 }
-                // 删的是当前源：顺延第一个启用的源为当前源
-                if (entity.isCurrent) {
-                    val remaining = db.sourceDao().getAll()
-                    val next = remaining.firstOrNull { it.enabled }
-                        ?: remaining.firstOrNull()
-                    next?.let { db.sourceDao().setCurrent(it.key) }
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) {
+                throw IllegalStateException("下载内容为空，检查链接后重试")
+            }
+            return String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        }
+    }
+
+    private data class MusicFreeInstallResult(
+        val key: String,
+        val name: String,
+        val enabled: Boolean,
+        val isUpdate: Boolean,
+    )
+
+    /**
+     * 安装一个 MusicFree 插件脚本（IO 线程）：probe 探测元信息 -> 落盘
+     * filesDir/musicfree/<platform 安全文件名>.js -> Room upsert。
+     * 同 platform 覆盖更新，保留 enabled/isCurrent；新装按偏好默认关
+     * 央视/百家/新闻联播。fallbackSrcUrl 只在插件没声明 srcUrl 且链接
+     * 不带查询参数时存（带参数的链接可能含密钥，不进 Room 明文）。
+     */
+    private suspend fun installMusicFreeScript(
+        script: String,
+        fallbackSrcUrl: String?,
+        displayNameHint: String?,
+        expectedPlatform: String? = null,
+    ): MusicFreeInstallResult {
+        val meta = MusicFreeEngine.probe(script)
+        val platform = meta.platform.trim()
+        if (platform.isEmpty()) {
+            throw IllegalStateException("插件没声明 platform，无法导入")
+        }
+        if (expectedPlatform != null && platform != expectedPlatform) {
+            throw IllegalStateException("更新的插件与原插件不一致，已跳过")
+        }
+        val app = getApplication<Application>()
+        val dir = File(app.filesDir, "musicfree").apply { mkdirs() }
+        val file = File(dir, "${safeMusicFreeFileName(platform)}.js")
+        file.writeText(script, Charsets.UTF_8)
+        val key = "musicfree/$platform"
+        val old = db.sourceDao().get(key)
+        val enabled = old?.enabled
+            ?: !isDefaultDisabledPlugin(displayNameHint ?: platform, platform)
+        val now = System.currentTimeMillis()
+        val srcUrl = meta.srcUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackSrcUrl?.trim()?.takeIf {
+                it.isNotEmpty() && !it.contains('?')
+            }
+            ?: old?.srcUrl
+        val metaJson = org.json.JSONObject()
+            .put("platform", platform)
+            .put("version", meta.version)
+            .put("author", meta.author ?: org.json.JSONObject.NULL)
+            .put("description", meta.description ?: org.json.JSONObject.NULL)
+            .put("srcUrl", srcUrl ?: org.json.JSONObject.NULL)
+            .put(
+                "capabilities",
+                org.json.JSONArray(meta.capabilities),
+            )
+            .put(
+                "supportedSearchType",
+                org.json.JSONArray(meta.supportedSearchType ?: emptyList<String>()),
+            )
+            .put(
+                "defaultSearchType",
+                meta.defaultSearchType ?: org.json.JSONObject.NULL,
+            )
+            .toString()
+        db.sourceDao().upsert(
+            SourceEntity(
+                key = key,
+                pluginId = platform,
+                moduleId = platform,
+                name = platform,
+                version = meta.version?.takeIf { it.isNotBlank() } ?: "未知版本",
+                author = meta.author?.takeIf { it.isNotBlank() },
+                runtime = "javascript",
+                enabled = enabled,
+                isCurrent = old?.isCurrent ?: false,
+                packagePath = file.absolutePath,
+                scriptPath = null,
+                manifestJson = metaJson,
+                moduleJson = encodeUserVariables(meta.userVariables),
+                format = "musicfree",
+                capabilities = meta.capabilities.joinToString(","),
+                description = meta.description?.takeIf { it.isNotBlank() },
+                srcUrl = srcUrl,
+                installedAt = old?.installedAt ?: now,
+                updatedAt = now,
+            ),
+        )
+        return MusicFreeInstallResult(
+            key = key, name = platform, enabled = enabled, isUpdate = old != null,
+        )
+    }
+
+    /** 批量安装后收尾：失效缓存、没当前源时选第一个启用源（主线程调用） */
+    private suspend fun finishPluginInstalls(results: List<MusicFreeInstallResult>) {
+        results.forEach { invalidateSourceCaches(it.key) }
+        if (playerBook?.sourceKey in results.map { it.key }.toSet()) {
+            mediaKeyLoaded = null
+        }
+        val all = db.sourceDao().getAll()
+        if (all.none { it.isCurrent }) {
+            // 只把启用中的插件设为当前源（默认关的央视类不抢当前源）
+            results.firstOrNull { it.enabled }
+                ?.let { db.sourceDao().setCurrent(it.key) }
+        }
+    }
+
+    private data class BatchInstallOutcome(
+        val successes: List<MusicFreeInstallResult>,
+        /** 失败名单：插件名（原因） */
+        val failures: List<String>,
+    )
+
+    /** 逐个下载+安装订阅里的插件，单失败不拖垮整批（IO 线程） */
+    private suspend fun installSubscriptionPlugins(
+        plugins: List<SubscriptionPlugin>,
+        progressLabel: String,
+    ): BatchInstallOutcome {
+        val successes = mutableListOf<MusicFreeInstallResult>()
+        val failures = mutableListOf<String>()
+        plugins.forEachIndexed { index, plugin ->
+            importMessage = "$progressLabel（${index + 1}/${plugins.size}）：${plugin.name}"
+            try {
+                val script = downloadPluginText(plugin.url)
+                successes += installMusicFreeScript(
+                    script = script,
+                    fallbackSrcUrl = plugin.url,
+                    displayNameHint = plugin.name,
+                )
+            } catch (e: Exception) {
+                failures += "${plugin.name}（${pluginErrorText(e)}）"
+            }
+        }
+        return BatchInstallOutcome(successes, failures)
+    }
+
+    private fun batchResultText(
+        action: String,
+        outcome: BatchInstallOutcome,
+    ): String = buildString {
+        append("$action完成：成功 ${outcome.successes.size} 个")
+        if (outcome.failures.isNotEmpty()) {
+            append("，失败 ${outcome.failures.size} 个")
+        }
+        val disabled = outcome.successes.filter { !it.enabled }
+        if (disabled.isNotEmpty()) {
+            append("；默认未启用：${disabled.joinToString("、") { it.name }}")
+        }
+        if (outcome.failures.isNotEmpty()) {
+            append("；失败名单：${outcome.failures.joinToString("、")}")
+        }
+    }
+
+    /**
+     * 订阅链接批量导入：下载订阅 JSON -> 逐个下载 .js 安装 -> 报数。
+     * 订阅链接加密保存（SourceData）供同步，不进 Room/日志/界面。
+     */
+    fun importMusicFreeSubscription(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) {
+            importMessage = "先粘贴订阅链接"
+            return
+        }
+        runPluginTask("正在下载订阅…") {
+            val plugins = parseSubscriptionJson(downloadPluginText(clean))
+            // 先加密保存再批量装：中途失败也能在订阅源管理里同步重试
+            SourceData.saveSubscription(clean)
+            val outcome = installSubscriptionPlugins(plugins, "正在导入插件")
+            SourceData.touchSubscription(
+                subscriptionIdOf(clean), System.currentTimeMillis(),
+            )
+            withContext(Dispatchers.Main) { finishPluginInstalls(outcome.successes) }
+            batchResultText("订阅导入", outcome)
+        }
+    }
+
+    /** 单个插件 .js 链接导入 */
+    fun importMusicFreeUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) {
+            importMessage = "先粘贴插件链接"
+            return
+        }
+        runPluginTask("正在下载插件…") {
+            val script = downloadPluginText(clean)
+            val result = installMusicFreeScript(
+                script = script, fallbackSrcUrl = clean, displayNameHint = null,
+            )
+            withContext(Dispatchers.Main) { finishPluginInstalls(listOf(result)) }
+            if (result.isUpdate) {
+                "已更新插件：${result.name}"
+            } else {
+                "已导入插件：${result.name}" +
+                    if (result.enabled) "" else "（默认未启用，可在列表里打开）"
+            }
+        }
+    }
+
+    /** 本地文件入口：按扩展名/内容嗅探分流 .yqp / .js / .json 订阅 */
+    fun importPluginFile(uri: Uri) {
+        if (importingPlugins) return
+        viewModelScope.launch {
+            val kind = withContext(Dispatchers.IO) {
+                runCatching {
+                    val app = getApplication<Application>()
+                    val head = app.contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(8192)
+                        val read = input.read(buffer)
+                        if (read <= 0) ByteArray(0) else buffer.copyOf(read)
+                    } ?: ByteArray(0)
+                    sniffPluginFile(displayNameOf(uri), head)
+                }.getOrDefault(PluginFileKind.Unknown)
+            }
+            when (kind) {
+                PluginFileKind.Yqp -> importYqp(uri)
+                PluginFileKind.MusicFreeJs, PluginFileKind.SubscriptionJson ->
+                    importMusicFreeFile(uri)
+                PluginFileKind.Unknown ->
+                    importMessage = "认不出这个文件，只支持 .yqp / .js / .json 订阅文件"
+            }
+        }
+    }
+
+    /** 本地 MusicFree 文件：.js 单插件；.json 订阅文件按订阅批量（插件仍下载） */
+    fun importMusicFreeFile(uri: Uri) {
+        runPluginTask("正在读取文件…") {
+            val app = getApplication<Application>()
+            val bytes = app.contentResolver.openInputStream(uri)?.readBytes()
+                ?: throw IllegalArgumentException("读不到文件")
+            if (bytes.size > 4 * 1024 * 1024) {
+                throw IllegalStateException("文件太大，不像插件文件")
+            }
+            val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+            when (sniffPluginFile(displayNameOf(uri), bytes)) {
+                PluginFileKind.SubscriptionJson -> {
+                    val plugins = parseSubscriptionJson(text)
+                    val outcome = installSubscriptionPlugins(plugins, "正在导入插件")
+                    withContext(Dispatchers.Main) {
+                        finishPluginInstalls(outcome.successes)
+                    }
+                    batchResultText("订阅文件导入", outcome)
+                }
+                else -> {
+                    val result = installMusicFreeScript(
+                        script = text, fallbackSrcUrl = null, displayNameHint = null,
+                    )
+                    withContext(Dispatchers.Main) { finishPluginInstalls(listOf(result)) }
+                    if (result.isUpdate) {
+                        "已更新插件：${result.name}"
+                    } else {
+                        "已导入插件：${result.name}" +
+                            if (result.enabled) "" else "（默认未启用，可在列表里打开）"
+                    }
                 }
             }
         }
+    }
+
+    private fun displayNameOf(uri: Uri): String? {
+        val app = getApplication<Application>()
+        return runCatching {
+            app.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment
+    }
+
+    /** 更新全部有 srcUrl 的 MusicFree 插件（逐个重拉，报数） */
+    fun updatePlugins() {
+        val targets = sources.filter {
+            it.format == "musicfree" && !it.srcUrl.isNullOrBlank()
+        }
+        if (targets.isEmpty()) {
+            importMessage = "没有可更新的插件（插件没声明更新地址）"
+            return
+        }
+        runPluginTask("正在更新插件…") {
+            val successes = mutableListOf<MusicFreeInstallResult>()
+            val failures = mutableListOf<String>()
+            targets.forEachIndexed { index, source ->
+                importMessage =
+                    "正在更新插件（${index + 1}/${targets.size}）：${source.name}"
+                try {
+                    val script = downloadPluginText(source.srcUrl!!)
+                    successes += installMusicFreeScript(
+                        script = script,
+                        fallbackSrcUrl = source.srcUrl,
+                        displayNameHint = source.name,
+                        expectedPlatform = source.pluginId,
+                    )
+                } catch (e: Exception) {
+                    failures += "${source.name}（${pluginErrorText(e)}）"
+                }
+            }
+            withContext(Dispatchers.Main) { finishPluginInstalls(successes) }
+            batchResultText("插件更新", BatchInstallOutcome(successes, failures))
+        }
+    }
+
+    /** 更新单个插件（详情区「更新」） */
+    fun updatePlugin(key: String) {
+        val source = sourceByKey(key) ?: return
+        val srcUrl = source.srcUrl?.takeIf { it.isNotBlank() }
+        if (source.format != "musicfree" || srcUrl == null) {
+            importMessage = "这个插件没声明更新地址，无法更新"
+            return
+        }
+        runPluginTask("正在更新插件：${source.name}…") {
+            val script = downloadPluginText(srcUrl)
+            val result = installMusicFreeScript(
+                script = script,
+                fallbackSrcUrl = srcUrl,
+                displayNameHint = source.name,
+                expectedPlatform = source.pluginId,
+            )
+            withContext(Dispatchers.Main) { finishPluginInstalls(listOf(result)) }
+            "已更新插件：${result.name}"
+        }
+    }
+
+    /** 同步全部订阅（逐个重拉订阅并批量更新插件，报数） */
+    fun syncSubscriptions() {
+        val subs = SourceData.subscriptions()
+        if (subs.isEmpty()) {
+            importMessage = "还没有订阅，先用订阅链接导入一次"
+            return
+        }
+        runPluginTask("正在同步订阅…") {
+            var successCount = 0
+            val failures = mutableListOf<String>()
+            val allSuccesses = mutableListOf<MusicFreeInstallResult>()
+            subs.forEachIndexed { index, sub ->
+                try {
+                    val outcome = syncOneSubscription(
+                        sub.id, "正在同步订阅（${index + 1}/${subs.size}）",
+                    )
+                    successCount += outcome.successes.size
+                    allSuccesses += outcome.successes
+                    failures += outcome.failures
+                } catch (e: Exception) {
+                    failures += "${sub.host}（${pluginErrorText(e)}）"
+                }
+            }
+            withContext(Dispatchers.Main) { finishPluginInstalls(allSuccesses) }
+            buildString {
+                append("订阅同步完成：成功 $successCount 个")
+                if (failures.isNotEmpty()) {
+                    append("，失败 ${failures.size} 个；失败名单：")
+                    append(failures.joinToString("、"))
+                }
+            }
+        }
+    }
+
+    /** 同步单个订阅（订阅源管理页） */
+    fun syncSubscription(id: String) {
+        runPluginTask("正在同步订阅…") {
+            val outcome = syncOneSubscription(id, "正在同步订阅")
+            withContext(Dispatchers.Main) { finishPluginInstalls(outcome.successes) }
+            batchResultText("订阅同步", outcome)
+        }
+    }
+
+    private suspend fun syncOneSubscription(
+        id: String,
+        progressLabel: String,
+    ): BatchInstallOutcome {
+        val url = SourceData.subscriptionUrl(id)
+            ?: throw IllegalStateException("订阅链接读不出来，删掉重新导入一次")
+        val plugins = parseSubscriptionJson(downloadPluginText(url))
+        val outcome = installSubscriptionPlugins(plugins, progressLabel)
+        SourceData.touchSubscription(id, System.currentTimeMillis())
+        return outcome
+    }
+
+    /** 删除订阅（只删订阅记录，已导入的插件保留） */
+    fun deleteSubscription(id: String) {
+        SourceData.deleteSubscription(id)
+        refreshSubscriptions()
+        importMessage = "已删除订阅（已导入的插件还在）"
     }
 
     // ---- 源登录 / 源设置项（x-rumi）----

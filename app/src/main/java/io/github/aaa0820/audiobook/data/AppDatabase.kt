@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -10,6 +11,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -95,8 +98,19 @@ data class SourceEntity(
     val packagePath: String,
     /** JS 脚本在包内的路径（声明式为 null）；重启时由包重新 parse 也能重建，此处存一份备查/兜底 */
     val scriptPath: String?,
+    /** yqp 时为 manifest 原文；musicfree 时为 Meta JSON（platform/version/author/…） */
     val manifestJson: String,
+    /** yqp 时为 module 原文；musicfree 时为 userVariables JSON 数组 */
     val moduleJson: String,
+    /** yqp（元气 .yqp）/ musicfree（MusicFree 插件 .js） */
+    @ColumnInfo(defaultValue = "'yqp'")
+    val format: String = "yqp",
+    /** 能力标签，逗号分隔（搜索,播放,歌词,…），插件管理页展示 */
+    @ColumnInfo(defaultValue = "''")
+    val capabilities: String = "",
+    val description: String? = null,
+    /** 插件自带更新地址（MusicFree srcUrl）；订阅链接含密钥，绝不存这里（见 SourceData 加密区） */
+    val srcUrl: String? = null,
     val installedAt: Long,
     val updatedAt: Long,
 )
@@ -193,7 +207,7 @@ interface SourceDao {
         ShelfEntity::class, HistoryEntity::class,
         SourceEntity::class, SkipCacheEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -203,6 +217,20 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun skipCacheDao(): SkipCacheDao
 
     companion object {
+        /** v3 -> v4：sources 加 MusicFree 字段，旧行默认 yqp */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE sources ADD COLUMN format TEXT NOT NULL DEFAULT 'yqp'",
+                )
+                db.execSQL(
+                    "ALTER TABLE sources ADD COLUMN capabilities TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL("ALTER TABLE sources ADD COLUMN description TEXT")
+                db.execSQL("ALTER TABLE sources ADD COLUMN srcUrl TEXT")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -212,8 +240,9 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "audiobook.db",
             )
-                // 第一阶段 DB 从未实例化、用户数据为零，破坏迁移可接受；
-                // 后续版本若有真实用户数据需改写正式 Migration。
+                // 3->4 正式迁移（sources 加 format/capabilities/description/srcUrl），
+                // 书架/历史/源原样保留；fallback 只兜更早版本（无迁移路径时才破坏重建）。
+                .addMigrations(MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }

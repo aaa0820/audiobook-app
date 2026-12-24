@@ -43,6 +43,7 @@ class QuickJsSourceEngine : SourceEngine {
     private val scriptCache = ConcurrentHashMap<String, String>()
 
     override suspend fun search(source: InstalledSource, keyword: String, page: Int): List<Book> {
+        if (source.format == "musicfree") return MusicFreeEngine.search(source, keyword, page)
         if (!source.isJavascript) {
             return withSourceTimeout(source, "search") {
                 withContext(jsDispatcher) { DeclarativeInterpreter.search(source, keyword, page) }
@@ -53,6 +54,7 @@ class QuickJsSourceEngine : SourceEngine {
     }
 
     override suspend fun discover(source: InstalledSource, categoryId: String, page: Int): List<Book> {
+        if (source.format == "musicfree") return MusicFreeEngine.discover(source, categoryId, page)
         if (!source.isJavascript) {
             return withSourceTimeout(source, "discover") {
                 withContext(jsDispatcher) { DeclarativeInterpreter.discover(source, categoryId, page) }
@@ -63,6 +65,7 @@ class QuickJsSourceEngine : SourceEngine {
     }
 
     override suspend fun details(source: InstalledSource, book: Book): BookDetail {
+        if (source.format == "musicfree") return MusicFreeEngine.details(source, book)
         if (!source.isJavascript) {
             return withSourceTimeout(source, "details") {
                 withContext(jsDispatcher) { DeclarativeInterpreter.details(source, book) }
@@ -73,6 +76,7 @@ class QuickJsSourceEngine : SourceEngine {
     }
 
     override suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
+        if (source.format == "musicfree") return MusicFreeEngine.resolveAudio(source, book, chapter)
         if (!source.isJavascript) {
             return withSourceTimeout(source, "resolveAudio") {
                 withContext(jsDispatcher) { DeclarativeInterpreter.resolveAudio(source, book, chapter) }
@@ -83,6 +87,7 @@ class QuickJsSourceEngine : SourceEngine {
     }
 
     override suspend fun subtitles(source: InstalledSource, book: Book, chapter: Chapter): List<SubtitleLine> {
+        if (source.format == "musicfree") return MusicFreeEngine.subtitles(source, book, chapter)
         if (!source.isJavascript) return emptyList()
         val json = callJs(
             source,

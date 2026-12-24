@@ -56,104 +56,6 @@ import io.github.aaa0820.audiobook.data.ThemeMode
 import io.github.aaa0820.audiobook.data.fmtListen
 
 /**
- * 插件（源管理）子页（首页右上角入口）：导入 .yqp、源列表启停/删除、点源设为当前源。
- * 软件不带内容，源自己添加；同 id 导入覆盖更新（YqpParser 真解析）。
- */
-@Composable
-fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let { vm.importYqp(it) } }
-
-    LazyColumn(
-        Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp),
-    ) {
-        item {
-            SubPageHead("插件", onBack = { vm.goBack() })
-            Text(
-                "兼容元气听书 .yqp 插件，单源包和多源包都能导入。点源设为当前源，首页与搜索按当前源取书。",
-                color = Palette.Muted, fontSize = 12.5.sp,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-            if (vm.sources.isEmpty()) {
-                Text(
-                    "还没添加源。软件不带内容，导入插件包后就能搜书。",
-                    color = Palette.Muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 14.dp),
-                )
-            }
-        }
-        items(vm.sources.size, key = { vm.sources[it].key }, contentType = { "source" }) { i ->
-            val s = vm.sources[i]
-            val isCurrent = vm.currentSource?.key == s.key
-            Row(
-                Modifier.fillMaxWidth().clickable { vm.setCurrentSource(s.key) }
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        if (isCurrent) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier.clip(RoundedCornerShape(999.dp))
-                                    .background(Palette.PrimaryContainer)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    "当前源", color = Palette.Primary,
-                                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        "v${s.version} · ${if (s.isJavascript) "JS 模块" else "声明式"}" +
-                            (s.author?.let { " · $it" } ?: ""),
-                        color = Palette.Muted, fontSize = 12.sp,
-                    )
-                }
-                Switch(
-                    checked = s.enabled,
-                    onCheckedChange = { vm.setSourceEnabled(s.key, it) },
-                    colors = SwitchDefaults.colors(checkedTrackColor = Palette.Primary),
-                )
-                Box(
-                    Modifier.size(38.dp).clip(CircleShape)
-                        .clickable { vm.deleteSource(s.key) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.DeleteOutline, contentDescription = "删除源",
-                        tint = Palette.Muted, modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
-            SourceLoginAndSettings(vm, s)
-            HorizontalDivider(color = Palette.Outline)
-        }
-        item {
-            Row(
-                Modifier.fillMaxWidth().clickable { importLauncher.launch(arrayOf("*/*")) }
-                    .padding(vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("导入插件包", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("选择 .yqp 文件", color = Palette.Muted, fontSize = 12.sp)
-                }
-                Text("导入", color = Palette.Primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            }
-            vm.importMessage?.let {
-                Text(it, color = Palette.Primary, fontSize = 12.5.sp)
-            }
-        }
-    }
-}
-
-/**
  * 设置子页（用户 2026-12-24 定全套）：播放 / 下载缓存 / 外观 / 数据 / 关于
  * 五组，全部真生效并持久化 DataStore，无假开关。简单干净：细线分组。
  */
@@ -295,9 +197,12 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             }
             HorizontalDivider(color = Palette.Outline)
             Text(
-                "软件不带内容，源由用户自己添加，兼容元气听书 .yqp 插件" +
-                    "（单源包和多源包都能导入，入口在首页右上角插件图标）。" +
-                    "账号与等级只存本机，不联网。",
+                "软件不带内容，插件由用户自己添加，兼容元气听书 .yqp 插件" +
+                    "（单源包和多源包都能导入）与 MusicFree 插件" +
+                    "（订阅链接批量导入、单个 .js 链接、本地 .js/.json 文件），" +
+                    "入口在首页右上角插件图标的插件管理页。" +
+                    "账号与等级只存本机，不联网。" +
+                    "vivo 原子随身听：OriginOS 7 打开原子随身听二级页，右上角设置→个性化设置→更多设置→音源应用管理→全部应用，勾选本应用并开启原子岛/锁屏/通知中心显示。",
                 color = Palette.Muted, fontSize = 12.5.sp,
                 modifier = Modifier.padding(vertical = 12.dp),
             )
@@ -408,9 +313,10 @@ private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, o
 private fun trim(s: Float): String =
     if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()
 
-/** 源登录入口 + 设置项表单（x-rumi P2/P3；无声明的源不显示，官方包不受影响） */
+/** 源登录入口 + 设置项表单（x-rumi P2/P3；MusicFree userVariables 复用；
+ * 无声明的源不显示，官方包不受影响）。插件管理页在 PluginScreen.kt。 */
 @Composable
-private fun SourceLoginAndSettings(
+internal fun SourceLoginAndSettings(
     vm: AppViewModel,
     source: io.github.aaa0820.audiobook.source.InstalledSource,
 ) {

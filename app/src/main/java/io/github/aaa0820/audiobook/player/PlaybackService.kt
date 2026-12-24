@@ -2,22 +2,31 @@ package io.github.aaa0820.audiobook.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
+import androidx.media3.session.BitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import java.net.HttpURLConnection
+import java.net.URL
 import io.github.aaa0820.audiobook.R
 import io.github.aaa0820.audiobook.MainActivity
 import io.github.aaa0820.audiobook.data.SettingsStore
@@ -68,8 +77,9 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaSession.Builder(this, ChapterForwardingPlayer(player) { chapterJumpHandler })
             .setSessionActivity(openApp)
+            .setBitmapLoader(ArtworkBitmapLoader())
             .setCallback(SessionCallback())
             // 通知栏/锁屏控键：后退15 / 上一集 / 播放暂停(系统) / 下一集 / 前进15。
             // 单集队列里默认上一集/下一集命令不可用（截图只剩两个键即此因），
@@ -116,13 +126,13 @@ class PlaybackService : MediaSessionService() {
         CommandButton.Builder()
             .setDisplayName("上一集")
             .setIconResId(R.drawable.ic_notif_prev)
-            .setSessionCommand(SessionCommand(ACTION_PREV_CHAPTER, Bundle.EMPTY))
+            .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
             .setSlots(CommandButton.SLOT_BACK)
             .build(),
         CommandButton.Builder()
             .setDisplayName("下一集")
             .setIconResId(R.drawable.ic_notif_next)
-            .setSessionCommand(SessionCommand(ACTION_NEXT_CHAPTER, Bundle.EMPTY))
+            .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
             .setSlots(CommandButton.SLOT_FORWARD)
             .build(),
         CommandButton.Builder()
@@ -225,10 +235,88 @@ class PlaybackService : MediaSessionService() {
                         .setTitle(displayTitle)
                         .setDisplayTitle(displayTitle)
                         .setAlbumTitle(cleanBookTitle(bookTitle))
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+                        .setIsPlayable(true)
                         .apply { coverUrl?.let { setArtworkUri(android.net.Uri.parse(it)) } }
                         .build(),
                 )
                 .build()
         }
+    }
+}
+
+
+/**
+ * vivo 原子随身听/原子岛/锁屏等系统控键只发标准 MediaSession 命令
+ * （seekToNext/Previous），不认自定义 SessionCommand。单集队列下标准命令
+ * 默认不可用，系统面只剩播放暂停。故转发层声明上下集命令可用，
+ * 并把标准上下集路由到章节跳转（解析同集直链），与通知栏/耳机一致。
+ */
+private class ChapterForwardingPlayer(
+    player: Player,
+    private val handler: () -> ((Int) -> Unit)?,
+) : ForwardingPlayer(player) {
+    override fun getAvailableCommands(): Player.Commands =
+        super.getAvailableCommands().buildUpon()
+            .addAll(
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            )
+            .build()
+
+    override fun seekToNext() = jump(1) { super.seekToNext() }
+    override fun seekToNextMediaItem() = jump(1) { super.seekToNextMediaItem() }
+    override fun seekToPrevious() = jump(-1) { super.seekToPrevious() }
+    override fun seekToPreviousMediaItem() = jump(-1) { super.seekToPreviousMediaItem() }
+
+    private inline fun jump(delta: Int, fallback: () -> Unit) {
+        val h = handler()
+        if (h != null) h(delta) else fallback()
+    }
+}
+
+/**
+ * 系统面（原子随身听/锁屏/通知）封面加载：默认加载器不带 UA/Referer，
+ * 防盗链图床直接拒、系统面只剩占位。带移动 UA + 图床根 Referer 拉图，
+ * 解码缩放至 512px 内，避免大图撑爆通知。
+ */
+@UnstableApi
+private class ArtworkBitmapLoader : BitmapLoader {
+    override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        val future = SettableFuture.create<Bitmap>()
+        Thread {
+            try {
+                val conn = URL(uri.toString()).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 8_000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+                )
+                conn.setRequestProperty("Accept", "image/*")
+                uri.scheme?.let { scheme ->
+                    uri.host?.let { host -> conn.setRequestProperty("Referer", "$scheme://$host/") }
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                ) ?: throw IllegalStateException("封面解码失败")
+                future.set(bmp)
+            } catch (e: Exception) {
+                future.setException(e)
+            }
+        }.start()
+        return future
     }
 }
