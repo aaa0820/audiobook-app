@@ -72,7 +72,7 @@ fun ProfileScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.profileListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 132.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 176.dp),
     ) {
         item {
             // 账号卡：点头像/昵称/等级区进等级页，铅笔改昵称与头像色

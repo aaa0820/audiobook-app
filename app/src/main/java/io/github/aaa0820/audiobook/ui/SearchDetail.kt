@@ -74,7 +74,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.searchListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 132.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 176.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import io.github.aaa0820.audiobook.data.Book
-import io.github.aaa0820.audiobook.data.fmtPlays
 import io.github.aaa0820.audiobook.data.fmtRelativeTime
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.toBook
@@ -64,7 +63,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.shelfListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 132.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 176.dp),
     ) {
         item {
             Text("书架", style = MaterialTheme.typography.headlineSmall)
@@ -161,7 +160,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
 /**
  * 首页（照用户 2026-12-24 参考图简单干净版，数据接当前源 discover）：
  * 搜索胶囊（唯一搜索入口）-> 源分类页签横滑（选中下划线）-> 大横幅轮播
- * （discover 前几条）-> 分类宫格 4列x2行（点按切分类）-> 3 列封面网格。
+ * （discover 前几条）-> 3 列封面网格（分类只留页签，宫格与页签重复已删）。
  * 无源/无分类时空状态引导去「我的 → 插件」导入，不显示假书。
  */
 @Composable
@@ -172,7 +171,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.homeListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 132.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 176.dp),
     ) {
         item {
             SearchCapsule { vm.screen = Screen.Search }
@@ -217,37 +216,11 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 Spacer(Modifier.height(14.dp))
                 if (list.isNotEmpty()) {
                     HomeBanner(vm, list.take(3))
-                    Spacer(Modifier.height(16.dp))
-                }
-                // 分类宫格 4列x2行白卡按钮（取前 8 个分类，点按切分类）
-                categories.take(8).chunked(4).forEach { rowItems ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rowItems.forEach { cat ->
-                            val active = cat.id == vm.homeCategory?.id
-                            Box(
-                                Modifier.weight(1f).height(46.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) Palette.PrimaryContainer else Palette.Surface)
-                                    .clickable { vm.selectHomeCategory(cat) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    cat.name,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (active) Palette.Primary else Palette.Text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                    }
                     Spacer(Modifier.height(10.dp))
                 }
                 // 区块标题行 + 查看全部（回到第一个分类）
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                    Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -335,21 +308,6 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                                 lineHeight = 18.sp,
                                 modifier = Modifier.height(36.dp),
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Palette.Muted,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    fmtPlays(book).ifEmpty { book.updated },
-                                    color = Palette.Muted,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
                     }
                     repeat(3 - rowBooks.size) { Spacer(Modifier.weight(1f)) }
@@ -469,21 +427,9 @@ private fun HomeBanner(vm: AppViewModel, banners: List<Book>) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            "${fmtPlays(book)}播放 · ${book.updated}",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 12.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (book.updated.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(book.updated, color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

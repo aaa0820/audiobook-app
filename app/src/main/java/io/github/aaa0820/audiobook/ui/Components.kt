@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import io.github.aaa0820.audiobook.data.Book
-import io.github.aaa0820.audiobook.data.fmtPlays
 
 /** 封面：有真实封面图用 Coil 加载；原型纯色占位 + 书名，无渐变 */
 @Composable
@@ -117,7 +116,7 @@ fun BookRow(book: Book, leading: String? = null, onClick: () -> Unit) {
             Text(book.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
             Text("${book.author} · ${book.narrator} 演播", color = Palette.Muted, fontSize = 12.sp, maxLines = 1)
-            Text("${book.updated} · ${fmtPlays(book)}播放", color = Palette.Muted, fontSize = 12.sp, maxLines = 1)
+            if (book.updated.isNotEmpty()) Text(book.updated, color = Palette.Muted, fontSize = 12.sp, maxLines = 1)
         }
     }
 }
