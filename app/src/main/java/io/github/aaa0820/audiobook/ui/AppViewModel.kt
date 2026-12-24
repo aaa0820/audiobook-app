@@ -65,6 +65,7 @@ import io.github.aaa0820.audiobook.source.YqpManifest
 import io.github.aaa0820.audiobook.source.YqpModule
 import io.github.aaa0820.audiobook.source.YqpParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -235,6 +236,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var settingsLoaded = false
 
     init {
+        viewModelScope.launch {
+            settingsStore.searchHistory.collect { saved ->
+                if (searchHistory.toList() != saved) {
+                    searchHistory.clear(); searchHistory.addAll(saved)
+                }
+            }
+        }
         viewModelScope.launch {
             settingsStore.settings.collect { loaded ->
                 settings = loaded
@@ -809,7 +817,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     homeBooks.clear(); homeBooks.addAll(books)
                 } else {
                     val known = homeBooks.map { it.id }.toSet()
-                    val fresh = books.filter { it.id !in known }
+                    val fresh = ranked.filter { it.id !in known }
                     homeBooks.addAll(fresh)
                     if (fresh.isEmpty()) homeEndReached = true
                 }
@@ -923,13 +931,98 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var searchPage = 0
     private var searchJob: Job? = null
 
+    /** 聚合搜索：true=全部启用源并发搜（按源分组），false=只搜当前源 */
+    var searchAllSources by mutableStateOf(false)
+        private set
+    val aggGroups = mutableStateListOf<AggSearchGroup>()
+    var aggLoading by mutableStateOf(false)
+        private set
+
+    fun setSearchAllSources(all: Boolean) {
+        if (searchAllSources == all) return
+        searchAllSources = all
+        if (searchedKeyword.isNotEmpty()) search(searchedKeyword)
+    }
+
+    // 搜索历史（本地 DataStore，最多 20 条，可删）
+    val searchHistory = mutableStateListOf<String>()
+
+    fun removeSearchHistory(word: String) {
+        searchHistory.remove(word)
+        viewModelScope.launch { settingsStore.saveSearchHistory(searchHistory.toList()) }
+    }
+
+    fun clearSearchHistory() {
+        searchHistory.clear()
+        viewModelScope.launch { settingsStore.saveSearchHistory(emptyList()) }
+    }
+
     fun search(keyword: String) {
         val kw = keyword.trim()
         if (kw.isEmpty()) return
         searchedKeyword = kw
+        searchHistory.remove(kw)
+        searchHistory.add(0, kw)
+        while (searchHistory.size > 20) searchHistory.removeAt(searchHistory.lastIndex)
+        viewModelScope.launch { settingsStore.saveSearchHistory(searchHistory.toList()) }
         searchPage = 0
         searchEndReached = false
-        loadSearchPage(reset = true)
+        if (searchAllSources) searchAll(kw) else loadSearchPage(reset = true)
+    }
+
+    /**
+     * 聚合搜索：所有启用源并发搜第一页，按源分组出结果；
+     * 单源 30 秒超时、失败只在该组显示失败，不拖垮整页；
+     * 书名/作者/演播者命中关键词的排前面（源接口只搜书名的如实返回，
+     * 本地按作者字段排序，不假装源支持作者搜）。
+     */
+    private fun searchAll(kw: String) {
+        val enabled = sources.filter { it.enabled }
+        searchJob?.cancel()
+        aggGroups.clear()
+        aggGroups.addAll(enabled.map {
+            AggSearchGroup(it.key, it.name, emptyList(), null, loading = true)
+        })
+        if (enabled.isEmpty()) {
+            searchError = "还没添加源，先点首页右上角插件图标导入"
+            return
+        }
+        searchError = null
+        aggLoading = true
+        searchJob = viewModelScope.launch {
+            kotlinx.coroutines.coroutineScope {
+                enabled.map { source ->
+                    async {
+                        val result = try {
+                            val books = kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                                engine.search(source, kw, 1)
+                            } ?: throw IllegalStateException("这个源搜超时了")
+                            Result.success(rankByKeyword(books, kw))
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            Result.failure(t)
+                        }
+                        if (searchedKeyword != kw || !searchAllSources) return@async
+                        val i = aggGroups.indexOfFirst { it.sourceKey == source.key }
+                        if (i >= 0) {
+                            aggGroups[i] = result.fold(
+                                onSuccess = { books ->
+                                    books.forEach { bookCache[it.id] = it }
+                                    aggGroups[i].copy(books = books, loading = false)
+                                },
+                                onFailure = {
+                                    aggGroups[i].copy(
+                                        error = friendlyError(it), loading = false,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+            if (searchedKeyword == kw) aggLoading = false
+        }
     }
 
     fun loadMoreSearch() {
@@ -955,12 +1048,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             result.onSuccess { books ->
-                books.forEach { bookCache[it.id] = it }
+                val ranked = rankByKeyword(books, kw)
+                ranked.forEach { bookCache[it.id] = it }
                 if (reset) {
-                    searchResults.clear(); searchResults.addAll(books)
+                    searchResults.clear(); searchResults.addAll(ranked)
                 } else {
                     val known = searchResults.map { it.id }.toSet()
-                    val fresh = books.filter { it.id !in known }
+                    val fresh = ranked.filter { it.id !in known }
                     searchResults.addAll(fresh)
                     if (fresh.isEmpty()) searchEndReached = true
                 }
@@ -1913,4 +2007,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         controller.release()
         super.onCleared()
     }
+}
+
+
+/** 聚合搜索按源分组：单源失败只在组内显示，不拖垮整页 */
+data class AggSearchGroup(
+    val sourceKey: String,
+    val sourceName: String,
+    val books: List<Book>,
+    val error: String?,
+    val loading: Boolean = false,
+)
+
+/**
+ * 关键词同时匹配书名和作者：书名/作者命中排最前、演播者命中次之，
+ * 其余保持源返回顺序（稳定排序）。不丢弃任何结果——源接口只搜书名时
+ * 如实返回它的结果，本地只做排序不假装。
+ */
+fun rankByKeyword(books: List<Book>, keyword: String): List<Book> {
+    val kw = keyword.trim()
+    if (kw.isEmpty()) return books
+    fun score(b: Book): Int = when {
+        b.title.contains(kw, ignoreCase = true) -> 3
+        b.author.contains(kw, ignoreCase = true) -> 3
+        b.narrator.contains(kw, ignoreCase = true) -> 2
+        else -> 0
+    }
+    return books.withIndex()
+        .sortedWith(compareByDescending<IndexedValue<Book>> { score(it.value) }
+            .thenBy { it.index })
+        .map { it.value }
 }

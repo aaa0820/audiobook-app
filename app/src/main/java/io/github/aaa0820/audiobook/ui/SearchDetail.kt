@@ -105,6 +105,26 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                     modifier = Modifier.clickable { vm.search(keyword) }.padding(4.dp),
                 )
             }
+            // 聚合搜索切换：当前源 / 全部源（并发搜所有启用源，按源分组）
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(false to "当前源", true to "全部源").forEach { (all, label) ->
+                    val selected = vm.searchAllSources == all
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) Palette.Primary else Palette.Surface2)
+                            .clickable { vm.setSearchAllSources(all) }
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            if (all) "$label · ${vm.sources.count { it.enabled }} 个" else label,
+                            color = if (selected) Color.White else Palette.Text2,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
             if (vm.currentSource == null) {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 40.dp),
@@ -129,6 +149,39 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
             }
         }
         if (vm.currentSource != null && !searched) {
+            if (vm.searchHistory.isNotEmpty()) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SectionHead("搜索历史") }
+                        Text(
+                            "清空", color = Palette.Muted, fontSize = 12.5.sp,
+                            modifier = Modifier.clickable { vm.clearSearchHistory() }
+                                .padding(4.dp),
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        vm.searchHistory.forEach { w ->
+                            Row(
+                                Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(Palette.Surface2)
+                                    .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    w, fontSize = 13.sp, color = Palette.Text2,
+                                    modifier = Modifier.clickable { keyword = w; vm.search(w) },
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "✕", fontSize = 11.sp, color = Palette.Muted,
+                                    modifier = Modifier.clickable { vm.removeSearchHistory(w) }
+                                        .padding(4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 SectionHead("热门搜索")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -144,6 +197,53 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
             }
             items(vm.homeBooks.take(5), key = { it.id }) { book ->
                 BookRow(book) { vm.openDetail(book) }
+            }
+        } else if (vm.currentSource != null && vm.searchAllSources) {
+            item {
+                SectionHead(
+                    "“${vm.searchedKeyword}”的结果 · 全部源",
+                    if (vm.aggLoading) "搜索中…" else "${vm.aggGroups.sumOf { it.books.size }} 本",
+                )
+            }
+            vm.aggGroups.forEach { group ->
+                item(key = "agg-head-${group.sourceKey}") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            group.sourceName, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        when {
+                            group.loading -> Text(
+                                "搜索中…", color = Palette.Muted, fontSize = 12.sp,
+                            )
+                            group.error != null -> Text(
+                                "这个源搜失败", color = Palette.Muted, fontSize = 12.sp,
+                            )
+                            else -> Text(
+                                "${group.books.size} 本",
+                                color = Palette.Muted, fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    if (group.error != null) {
+                        Text(
+                            group.error, color = Palette.Muted, fontSize = 12.5.sp,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    } else if (!group.loading && group.books.isEmpty()) {
+                        Text(
+                            "没搜到", color = Palette.Muted, fontSize = 12.5.sp,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                }
+                items(group.books, key = { "agg-${it.id}" }) { book ->
+                    BookRow(book) { vm.openDetail(book) }
+                }
             }
         } else if (vm.currentSource != null) {
             item {
@@ -186,7 +286,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 results.isEmpty() && !vm.searchLoading -> item {
                     Text(
-                        "没搜到，换个关键词，或去「我的」里检查源是否启用。",
+                        "没搜到，换个关键词，或切换到全部源试试。",
                         color = Palette.Muted, fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 40.dp),
                     )

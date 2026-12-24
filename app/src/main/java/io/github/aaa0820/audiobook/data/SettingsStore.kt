@@ -61,6 +61,7 @@ class SettingsStore(private val context: Context) {
         val cacheLimitMb = intPreferencesKey("cache_limit_mb")
         val themeMode = stringPreferencesKey("theme_mode")
         val miniCollapsed = booleanPreferencesKey("mini_collapsed")
+        val searchHistory = stringPreferencesKey("search_history")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -112,5 +113,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun update(transform: (PlaybackSettings) -> PlaybackSettings) {
         context.dataStore.edit { p -> p.write(transform(p.toSettings())) }
+    }
+
+    /** 搜索历史（本地存，最多 20 条，换行分隔；可删单条/清空） */
+    val searchHistory: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.searchHistory]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+    }
+
+    suspend fun saveSearchHistory(list: List<String>) {
+        context.dataStore.edit { it[Keys.searchHistory] = list.take(20).joinToString("\n") }
     }
 }
