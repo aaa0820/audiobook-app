@@ -4,7 +4,7 @@ plugins {
     id("com.android.application") version "8.7.2" apply false
     id("org.jetbrains.kotlin.android") version "2.4.21" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
-    id("com.google.devtools.ksp") version "2.3.16" apply false
+    id("com.google.devtools.ksp") version "2.3.14" apply false
 }
 
 // CI 诊断：注册 Kotlin 编译错误 problem matcher，失败时把失败原因链与
