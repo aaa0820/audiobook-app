@@ -33,7 +33,7 @@ import java.util.zip.ZipFile
  *  - 沙箱：除 __hostCall 外不暴露文件/反射/系统；脚本只从已导入 .yqp 包内按
  *    scriptPath 读取，512KB 上限运行时再查一次，解析结果按包路径+修改时间缓存
  *
- * 错误映射中文：脚本抛错带源名+入口+原始 message（截断 300 字）；
+ * 错误映射中文：入口名映射中文、脚本英文错误不透传（见 SourceErrorText）；
  * HTTP 非 2xx 不直接抛（脚本自己判断），连接失败抛中文（见 SourceHttp）。
  */
 class QuickJsSourceEngine : SourceEngine {
@@ -102,7 +102,9 @@ class QuickJsSourceEngine : SourceEngine {
     ): T {
         val totalMs = timeoutBudgetMs(entry)
         return withTimeoutOrNull(totalMs) { block() }
-            ?: throw IllegalStateException("源「${source.name}」$entry 超时（${totalMs}ms）")
+            ?: throw IllegalStateException(
+                SourceErrorText.timeoutMessage(source.name, entry, totalMs),
+            )
     }
 
     /** 入口总预算：details 多页抓章最慢给 180s，其余 90s（联调实测见类注释） */
@@ -157,7 +159,9 @@ class QuickJsSourceEngine : SourceEngine {
         }
         if (result == MISSING_ENTRY) {
             if (missingEntryAsEmpty) return ""
-            throw IllegalStateException("源「${source.name}」不支持 $entry（脚本没有 $entry 入口）")
+            throw IllegalStateException(
+                "源「${source.name}」不支持${SourceErrorText.entryLabel(entry)}",
+            )
         }
         return result
     }
@@ -168,12 +172,12 @@ class QuickJsSourceEngine : SourceEngine {
             raw.contains("timeout", ignoreCase = true)
         ) {
             return IllegalStateException(
-                "源「${source.name}」$entry 脚本超时（${timeoutBudgetMs(entry)}ms）",
+                SourceErrorText.timeoutMessage(source.name, entry, timeoutBudgetMs(entry)),
                 e,
             )
         }
         return IllegalStateException(
-            "源「${source.name}」$entry 执行失败：${raw.take(300)}",
+            SourceErrorText.scriptErrorMessage(source.name, entry, raw),
             e,
         )
     }
@@ -318,13 +322,16 @@ class QuickJsSourceEngine : SourceEngine {
                     ),
                 )
                 "log" -> "{}"
-                else -> throw IllegalStateException("源调用了不支持的宿主能力：$name")
+                else -> throw IllegalStateException("源调用了不支持的功能")
             }
         } catch (e: IllegalStateException) {
             throw e
         } catch (e: Exception) {
+            // 中文提示（如网络失败）保留，英文技术信息不透传
+            val msg = e.message?.trim().orEmpty()
             throw IllegalStateException(
-                "宿主能力 $name 执行失败：${(e.message ?: e.javaClass.simpleName).take(200)}",
+                if (msg.any { it in '一'..'鿿' }) msg.take(200)
+                else "源请求处理失败，换个源或稍后再试",
                 e,
             )
         }
@@ -355,7 +362,7 @@ class QuickJsSourceEngine : SourceEngine {
             throw e
         } catch (e: Exception) {
             throw IllegalStateException(
-                "源「${source.name}」脚本读取失败：${e.message ?: e.javaClass.simpleName}",
+                "源「${source.name}」脚本读取失败，重新导入试试",
                 e,
             )
         }
@@ -374,7 +381,7 @@ class QuickJsSourceEngine : SourceEngine {
             YqpParser.parse(packageFile.readBytes())
         } catch (e: Exception) {
             throw IllegalStateException(
-                "源「${source.name}」包解析失败：${e.message ?: e.javaClass.simpleName}",
+                "源「${source.name}」包解析失败，重新导入试试",
                 e,
             )
         }
@@ -383,7 +390,7 @@ class QuickJsSourceEngine : SourceEngine {
             for (parsedModule in plugin.modules) {
                 if (parsedModule.module.id == source.moduleId) {
                     return parsedModule.scriptPath
-                        ?: throw IllegalStateException("源「${source.name}」不是 JS 模块")
+                        ?: throw IllegalStateException("源「${source.name}」模块类型不对")
                 }
             }
         }

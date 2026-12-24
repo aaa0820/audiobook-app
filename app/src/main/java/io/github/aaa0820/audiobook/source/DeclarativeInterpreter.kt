@@ -29,9 +29,9 @@ object DeclarativeInterpreter {
     fun search(source: InstalledSource, keyword: String, page: Int): List<Book> {
         val module = moduleJson(source)
         val section = module.optJSONObject("search")
-            ?: throw IllegalStateException("源「${source.name}」没有 search 配置")
+            ?: throw IllegalStateException("源「${source.name}」不支持搜索")
         val request = section.optJSONObject("request")
-            ?: throw IllegalStateException("源「${source.name}」search 缺 request")
+            ?: throw IllegalStateException("源「${source.name}」搜索配置不完整")
         val vars = baseVars(source, keyword = keyword, page = page)
         val response = executeRequest(source, request, vars)
         return mapSectionBooks(source, section, response)
@@ -40,7 +40,7 @@ object DeclarativeInterpreter {
     fun discover(source: InstalledSource, categoryId: String, page: Int): List<Book> {
         val module = moduleJson(source)
         val section = module.optJSONObject("discover")
-            ?: throw IllegalStateException("源「${source.name}」没有 discover 配置")
+            ?: throw IllegalStateException("源「${source.name}」不支持发现")
         val categories = section.optJSONArray("categories") ?: JSONArray()
         var category: JSONObject? = null
         for (i in 0 until categories.length()) {
@@ -53,7 +53,7 @@ object DeclarativeInterpreter {
         val found = category
             ?: throw IllegalStateException("源「${source.name}」没有分类「$categoryId」")
         val request = found.optJSONObject("request")
-            ?: throw IllegalStateException("源「${source.name}」分类「$categoryId」缺 request")
+            ?: throw IllegalStateException("源「${source.name}」分类「$categoryId」配置不完整")
         val vars = baseVars(source, page = page, categoryId = categoryId)
         val response = executeRequest(source, request, vars)
         // 映射优先分类自带，其次 discover 段共用
@@ -64,9 +64,9 @@ object DeclarativeInterpreter {
     fun details(source: InstalledSource, book: Book): BookDetail {
         val module = moduleJson(source)
         val section = module.optJSONObject("details")
-            ?: throw IllegalStateException("源「${source.name}」没有 details 配置")
+            ?: throw IllegalStateException("源「${source.name}」不支持详情")
         val request = section.optJSONObject("request")
-            ?: throw IllegalStateException("源「${source.name}」details 缺 request")
+            ?: throw IllegalStateException("源「${source.name}」详情配置不完整")
         val vars = baseVars(source, bookUrl = book.bookUrl)
         val response = executeRequest(source, request, vars)
         val resolveBase = response.finalUrl.ifEmpty { source.module.baseUrl }
@@ -76,13 +76,13 @@ object DeclarativeInterpreter {
         section.optJSONObject("html")?.let { mapping ->
             return mapHtmlDetail(source.key, source.name, resolveBase, book, mapping, response.body)
         }
-        throw IllegalStateException("源「${source.name}」details 缺 json/html 映射")
+        throw IllegalStateException("源「${source.name}」详情数据格式不对")
     }
 
     fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
         val module = moduleJson(source)
         val audio = module.optJSONObject("audio")
-            ?: throw IllegalStateException("源「${source.name}」没有 audio 配置")
+            ?: throw IllegalStateException("源「${source.name}」不支持播放")
         val vars = baseVars(source, bookUrl = book.bookUrl, chapterUrl = chapter.url)
         val steps = audio.optJSONArray("steps")
         if (steps != null) {
@@ -96,7 +96,7 @@ object DeclarativeInterpreter {
         }
         val urlTemplate = audio.optString("url")
         if (urlTemplate.isEmpty()) {
-            throw IllegalStateException("源「${source.name}」audio 缺 url")
+            throw IllegalStateException("源「${source.name}」播放配置不完整")
         }
         var url = renderTemplate(urlTemplate, vars).trim()
         if (url.isEmpty()) throw IllegalStateException("源没有返回播放地址")
@@ -119,7 +119,7 @@ object DeclarativeInterpreter {
     private fun moduleJson(source: InstalledSource): JSONObject = try {
         JSONObject(source.module.rawJson)
     } catch (e: Exception) {
-        throw IllegalStateException("源「${source.name}」模块配置解析失败：${e.message}")
+        throw IllegalStateException("源「${source.name}」配置损坏，重新导入试试", e)
     }
 
     private fun baseVars(
@@ -168,7 +168,7 @@ object DeclarativeInterpreter {
         section.optJSONObject("html")?.let { mapping ->
             return mapHtmlBooks(source.key, source.name, resolveBase, mapping, response.body)
         }
-        throw IllegalStateException("源「${source.name}」缺 json/html 映射")
+        throw IllegalStateException("源「${source.name}」数据格式不对")
     }
 
     /* ---------------- 模板 ---------------- */
@@ -275,7 +275,7 @@ object DeclarativeInterpreter {
         body: String,
     ): BookDetail {
         val root = SourceMapping.parseJsonValue(body)
-            ?: throw IllegalStateException("源详情返回格式不对（不是 JSON）")
+            ?: throw IllegalStateException("源详情返回格式不对")
         fun rootField(field: String): String {
             val path = mapping.optString(field)
             if (path.isEmpty()) return ""

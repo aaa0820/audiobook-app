@@ -86,16 +86,16 @@ class SyncHttpBridge(
     private fun resolveUrl(url: String): String {
         if (url.startsWith("http://") || url.startsWith("https://")) return url
         if (url.startsWith("//")) return "https:$url"
-        val base = module.baseUrl ?: throw IllegalArgumentException("源请求相对地址但模块没配 baseUrl：$url")
+        val base = module.baseUrl ?: throw IllegalArgumentException("源请求地址不完整：$url")
         return base.toHttpUrlOrNull()?.resolve(url)?.toString()
-            ?: throw IllegalArgumentException("源请求地址拼不出来：$base + $url")
+            ?: throw IllegalArgumentException("源请求地址拼不出来：$url")
     }
 
     private fun checkAllowed(url: String) {
         if (url.startsWith("https://")) return
         val host = url.toHttpUrlOrNull()?.host ?: throw IllegalArgumentException("源请求地址无效：$url")
         if (host !in module.allowedHttpHosts) {
-            throw IllegalArgumentException("明文 HTTP 不在源白名单内：$host（模块 allowedHttpHosts 未包含）")
+            throw IllegalArgumentException("该源未允许明文连接：$host")
         }
     }
 
@@ -151,7 +151,7 @@ object SourceHttp {
 
     fun executeOptions(module: YqpModule, options: JSONObject): SyncHttpResponse {
         val url = options.optString("url").trim()
-        if (url.isEmpty()) throw IllegalStateException("源请求缺 url")
+        if (url.isEmpty()) throw IllegalStateException("源请求缺地址")
         val method = options.optString("method").ifEmpty { "GET" }.uppercase()
 
         val query = mutableMapOf<String, String>()
@@ -199,10 +199,8 @@ object SourceHttp {
         return try {
             SyncHttpBridge(module).request(method, url, query, body, contentType, headers)
         } catch (e: IOException) {
-            throw IllegalStateException(
-                "网络请求失败：${hostOf(url)}（${e.message ?: e.javaClass.simpleName}）",
-                e,
-            )
+            // IOException 原文是英文技术信息，按类型映射中文，不透传
+            throw IllegalStateException(SourceErrorText.networkMessage(hostOf(url), e), e)
         } catch (e: IllegalArgumentException) {
             // 白名单/地址无效等，桥里已是中文，统一成 IllegalStateException 给 UI
             throw IllegalStateException(e.message ?: "源请求地址无效：$url", e)
