@@ -1,0 +1,1 @@
+{"problemMatcher":[{"owner":"kotlin-compile","pattern":[{"column":3,"file":1,"line":2,"message":4,"regexp":"^e: file://(.+\\.kt):(\\d+):(\\d+)\\s+(.*)$"}]},{"owner":"kotlin-compile-plain","pattern":[{"column":3,"file":1,"line":2,"message":4,"regexp":"^e: (.+\\.kt):\\s*\\((\\d+),\\s*(\\d+)\\):\\s*(.*)$"}]}]}

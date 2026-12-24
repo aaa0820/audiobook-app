@@ -6,3 +6,30 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
     id("com.google.devtools.ksp") version "2.0.21-1.0.28" apply false
 }
+
+// CI 诊断：注册 Kotlin 编译错误 problem matcher，失败时把失败原因链与
+// 单测报告以 ::error:: 注解打印（Actions 日志需登录，注解可公开查）。
+gradle.projectsLoaded {
+    println("::add-matcher::kotlin-matcher.json")
+}
+gradle.buildFinished {
+    val failure = this.failure ?: return@buildFinished
+    var e: Throwable? = failure
+    var depth = 0
+    while (e != null && depth < 8) {
+        val msg = (e.message ?: "").replace("\n", " | ").take(900)
+        println("::error::BUILDFAIL ${e.javaClass.simpleName}: $msg")
+        e = e.cause
+        depth++
+    }
+    val reports = file("app/build/test-results")
+    if (reports.exists()) {
+        reports.walkTopDown().filter { it.extension == "xml" }.forEach { f ->
+            val text = f.readText()
+            Regex("""<(?:failure|error) message="([^"]*)"""").findAll(text).forEach { m ->
+                val msg = m.groupValues[1].replace("\n", " | ").take(900)
+                println("::error::TESTFAIL ${f.name}: $msg")
+            }
+        }
+    }
+}
