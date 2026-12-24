@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Robolectric compose 测试需要 ComponentActivity 可解析（ui-test-manifest 只进 debug 变体，
+     testReleaseUnitTest 清单里没有）；只在单测清单声明，不进正式包 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>
+</manifest>
