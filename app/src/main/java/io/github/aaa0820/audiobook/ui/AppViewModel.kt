@@ -929,7 +929,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         action: String,
         outcome: BatchInstallOutcome,
     ): String = buildString {
-        append("$action完成：成功 ${outcome.successes.size} 个")
+        append("${action}完成：成功 ${outcome.successes.size} 个")
         if (outcome.failures.isNotEmpty()) {
             append("，失败 ${outcome.failures.size} 个")
         }
