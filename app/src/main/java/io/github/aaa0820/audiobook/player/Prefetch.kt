@@ -186,11 +186,17 @@ object PrefetchCache {
                 val request = chain.request()
                 val headers = headersByUrl[request.url.toString()]
                     ?: headersByHost[request.url.host]
-                if (headers.isNullOrEmpty()) {
+                // 登录 Cookie：applyTo 含 audio 的源，音频请求对匹配域名带 Cookie
+                val cookie = io.github.aaa0820.audiobook.data.SourceData
+                    .audioCookieHeader(request.url.host)
+                if (headers.isNullOrEmpty() && cookie == null) {
                     chain.proceed(request)
                 } else {
                     val builder = request.newBuilder()
-                    headers.forEach { (k, v) -> builder.header(k, v) }
+                    headers?.forEach { (k, v) -> builder.header(k, v) }
+                    if (cookie != null && request.header("Cookie") == null) {
+                        builder.header("Cookie", cookie)
+                    }
                     chain.proceed(builder.build())
                 }
             }

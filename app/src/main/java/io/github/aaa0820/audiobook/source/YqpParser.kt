@@ -174,6 +174,129 @@ object YqpParser {
             loginUrl = o.optJSONObject("login")?.optString("url")?.ifEmpty { null },
             allowedHttpHosts = allowedHosts,
             rawJson = text,
+            login = parseLogin(o),
+            extensions = parseExtensions(o),
+        )
+    }
+
+    private fun parseLogin(o: JSONObject): LoginDecl? {
+        val login = o.optJSONObject("login") ?: return null
+        val url = login.optString("url").ifEmpty { return null }
+        val domains = mutableListOf<String>()
+        login.optJSONArray("cookieDomains")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).ifEmpty { null }?.let { domains += it }
+        }
+        return LoginDecl(
+            url = url,
+            alternateUrl = login.optString("alternateUrl").ifEmpty { null },
+            cookieDomains = domains,
+            checkUrl = login.optString("checkUrl").ifEmpty { null },
+            checkJsonPath = login.optString("checkJsonPath").ifEmpty { null },
+            checkJsonValue = login.optString("checkJsonValue").ifEmpty { null },
+            nicknameJsonPath = login.optString("nicknameJsonPath").ifEmpty { null },
+            required = login.optBoolean("required", false),
+            description = login.optString("description").ifEmpty { null },
+        )
+    }
+
+    /** x-rumi 扩展解析：未知字段忽略，version 高于支持时取能识别的子集 */
+    private fun parseExtensions(o: JSONObject): RumiExtensions? {
+        val x = o.optJSONObject("x-rumi") ?: return null
+        val sections = mutableListOf<HomeSection>()
+        x.optJSONObject("home")?.optJSONArray("sections")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val sec = arr.optJSONObject(i) ?: continue
+                val id = sec.optString("id")
+                val title = sec.optString("title")
+                if (id.isEmpty() || title.isEmpty()) continue
+                val style = sec.optString("style", "grid")
+                val tabs = mutableListOf<SectionTab>()
+                sec.optJSONArray("tabs")?.let { tabArr ->
+                    for (j in 0 until tabArr.length()) {
+                        val t = tabArr.optJSONObject(j) ?: continue
+                        val cid = t.optString("categoryId")
+                        if (cid.isNotEmpty()) {
+                            tabs += SectionTab(t.optString("title").ifEmpty { cid }, cid)
+                        }
+                    }
+                }
+                val defaultLimit = when (style) { "list" -> 5; "rank" -> 10; else -> 9 }
+                var moreCategoryId: String? = null
+                var moreTitle: String? = null
+                var moreFollowsTab = false
+                when (val more = sec.opt("more")) {
+                    is Boolean -> if (more) {
+                        moreFollowsTab = tabs.isNotEmpty()
+                        moreCategoryId = sec.optString("categoryId").ifEmpty { null }
+                    }
+                    is JSONObject -> {
+                        moreCategoryId = more.optString("categoryId").ifEmpty { null }
+                        moreTitle = more.optString("title").ifEmpty { null }
+                    }
+                }
+                sections += HomeSection(
+                    id = id,
+                    title = title,
+                    style = style,
+                    categoryId = sec.optString("categoryId").ifEmpty { null },
+                    tabs = tabs,
+                    limit = sec.optInt("limit", defaultLimit).coerceIn(1, 60),
+                    moreCategoryId = moreCategoryId,
+                    moreTitle = moreTitle,
+                    moreFollowsTab = moreFollowsTab,
+                )
+            }
+        }
+        val sort = x.optJSONObject("sort")
+        val sortCategories = mutableMapOf<String, String>()
+        sort?.optJSONObject("categories")?.let { cats ->
+            cats.keys().forEach { k -> sortCategories[k] = cats.optString(k) }
+        }
+        val loginX = x.optJSONObject("login")
+        val applyTo = mutableListOf<String>()
+        loginX?.optJSONArray("applyTo")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).ifEmpty { null }?.let { applyTo += it }
+        }
+        val settings = mutableListOf<SourceSetting>()
+        x.optJSONArray("settings")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val key = item.optString("key")
+                if (key.isEmpty()) continue
+                val options = mutableListOf<Pair<String, String>>()
+                item.optJSONArray("options")?.let { optArr ->
+                    for (j in 0 until optArr.length()) {
+                        val opt = optArr.optJSONObject(j) ?: continue
+                        val value = opt.optString("value")
+                        if (value.isNotEmpty()) {
+                            options += value to opt.optString("title").ifEmpty { value }
+                        }
+                    }
+                }
+                settings += SourceSetting(
+                    key = key,
+                    title = item.optString("title").ifEmpty { key },
+                    type = item.optString("type", "text"),
+                    options = options,
+                    defaultValue = if (item.has("default")) {
+                        item.opt("default")?.takeIf { it != JSONObject.NULL }?.toString()
+                    } else {
+                        null
+                    },
+                    secret = item.optBoolean("secret", false),
+                    placeholder = item.optString("placeholder").ifEmpty { null },
+                    description = item.optString("description").ifEmpty { null },
+                )
+            }
+        }
+        return RumiExtensions(
+            version = x.optInt("version", 1),
+            sections = sections,
+            sortDefault = sort?.optString("default")?.ifEmpty { null },
+            sortCategories = sortCategories,
+            loginPersist = loginX?.optBoolean("persist", true) ?: true,
+            loginApplyTo = applyTo.ifEmpty { listOf("source") },
+            settings = settings,
         )
     }
 }

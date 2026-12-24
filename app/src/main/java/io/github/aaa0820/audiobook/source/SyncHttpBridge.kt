@@ -1,6 +1,5 @@
 package io.github.aaa0820.audiobook.source
 
-import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -113,27 +112,18 @@ class SyncHttpBridge(
             check(!isMain) { "源同步网络不能在主线程执行，调用方须切到 IO 线程" }
         }
 
-        /** 全源共享一个 client：连接池复用，Cookie 按域隔离存储 */
-        private val cookieStore = mutableMapOf<String, MutableList<Cookie>>()
+        /** 全源共享一个 client：连接池复用，Cookie 按域持久化（SourceData 加密落盘，
+         *  网页登录回填的 Cookie 重启后仍在，源请求自动带） */
         val sharedClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .cookieJar(object : CookieJar {
-                override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                    synchronized(cookieStore) {
-                        val list = cookieStore.getOrPut(url.host) { mutableListOf() }
-                        cookies.forEach { c ->
-                            list.removeAll { it.name == c.name }
-                            list.add(c)
-                        }
-                    }
+                override fun saveFromResponse(url: HttpUrl, cookies: List<okhttp3.Cookie>) {
+                    io.github.aaa0820.audiobook.data.SourceData.saveCookies(cookies)
                 }
 
-                override fun loadForRequest(url: HttpUrl): List<Cookie> =
-                    synchronized(cookieStore) {
-                        cookieStore[url.host]?.filter { it.expiresAt > System.currentTimeMillis() }
-                            ?: emptyList()
-                    }
+                override fun loadForRequest(url: HttpUrl): List<okhttp3.Cookie> =
+                    io.github.aaa0820.audiobook.data.SourceData.cookiesFor(url)
             })
             .build()
     }

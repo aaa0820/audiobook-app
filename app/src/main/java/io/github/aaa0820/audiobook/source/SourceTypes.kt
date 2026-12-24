@@ -22,6 +22,69 @@ data class YqpManifest(
 
 data class DiscoverCategory(val id: String, val name: String)
 
+/** x-rumi 扩展（FORMAT.md）：兼容元气 .yqp 之上新增，官方包无此字段不受影响 */
+data class RumiExtensions(
+    val version: Int = 1,
+    val sections: List<HomeSection> = emptyList(),
+    /** 分类排序声明：default + 按分类覆盖（plays/hot/newest/rating/default） */
+    val sortDefault: String? = null,
+    val sortCategories: Map<String, String> = emptyMap(),
+    val loginPersist: Boolean = true,
+    /** 登录 Cookie 应用范围：source / audio */
+    val loginApplyTo: List<String> = listOf("source"),
+    val settings: List<SourceSetting> = emptyList(),
+) {
+    fun sortLabel(categoryId: String): String? = when (sortCategories[categoryId] ?: sortDefault) {
+        "plays" -> "按播放量"
+        "hot" -> "按热门"
+        "newest" -> "按最新"
+        "rating" -> "按评分"
+        else -> null
+    }
+}
+
+data class HomeSection(
+    val id: String,
+    val title: String,
+    /** grid / list / rank / banner（banner 本 App 不渲染） */
+    val style: String,
+    val categoryId: String? = null,
+    val tabs: List<SectionTab> = emptyList(),
+    val limit: Int = 9,
+    /** 查看全部目标分类；null=不显示，categoryId 与当前 tab 相同时 title 可空 */
+    val moreCategoryId: String? = null,
+    val moreTitle: String? = null,
+    /** more:true 时查看全部跟随当前 tab */
+    val moreFollowsTab: Boolean = false,
+)
+
+data class SectionTab(val title: String, val categoryId: String)
+
+data class SourceSetting(
+    val key: String,
+    val title: String,
+    /** text / password / switch / select */
+    val type: String,
+    val options: List<Pair<String, String>> = emptyList(),
+    val defaultValue: String? = null,
+    val secret: Boolean = false,
+    val placeholder: String? = null,
+    val description: String? = null,
+)
+
+/** 元气格式 login 声明（官方模块在用，x-rumi 只补 persist/applyTo） */
+data class LoginDecl(
+    val url: String,
+    val alternateUrl: String? = null,
+    val cookieDomains: List<String> = emptyList(),
+    val checkUrl: String? = null,
+    val checkJsonPath: String? = null,
+    val checkJsonValue: String? = null,
+    val nicknameJsonPath: String? = null,
+    val required: Boolean = false,
+    val description: String? = null,
+)
+
 data class YqpModule(
     val id: String,
     val name: String,
@@ -35,6 +98,8 @@ data class YqpModule(
     val loginUrl: String?,
     val allowedHttpHosts: List<String>,
     val rawJson: String,
+    val login: LoginDecl? = null,
+    val extensions: RumiExtensions? = null,
 )
 
 data class ParsedPlugin(

@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
@@ -336,6 +337,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
             }
+            SourceLoginAndSettings(vm, s)
             HorizontalDivider(color = Palette.Outline)
         }
         item {
@@ -611,3 +613,145 @@ private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, o
 
 private fun trim(s: Float): String =
     if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()
+
+/** 源登录入口 + 设置项表单（x-rumi P2/P3；无声明的源不显示，官方包不受影响） */
+@Composable
+private fun SourceLoginAndSettings(
+    vm: AppViewModel,
+    source: io.github.aaa0820.audiobook.source.InstalledSource,
+) {
+    val login = source.module.login
+    val settings = source.module.extensions?.settings.orEmpty()
+    if (login == null && settings.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 10.dp)) {
+        if (login != null) {
+            val nickname = vm.sourceAccounts[source.key]
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (nickname != null) {
+                            "已登录" + if (nickname.isNotEmpty()) " · $nickname" else ""
+                        } else {
+                            "未登录"
+                        },
+                        fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                    )
+                    login.description?.let {
+                        Text(it, color = Palette.Muted, fontSize = 12.sp)
+                    }
+                }
+                if (nickname != null) {
+                    Text(
+                        "退出登录",
+                        color = Palette.Muted, fontSize = 13.sp,
+                        modifier = Modifier.clickable { vm.logoutSource(source) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                } else {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Palette.Primary)
+                            .clickable { vm.openSourceLogin(source) }
+                            .padding(horizontal = 18.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            "登录", color = Color.White,
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+        settings.forEach { setting ->
+            val value = vm.sourceSettingValues["${source.key}|${setting.key}"] ?: ""
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(setting.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        setting.description?.let {
+                            Text(it, color = Palette.Muted, fontSize = 12.sp)
+                        }
+                    }
+                    if (setting.type == "switch") {
+                        Switch(
+                            checked = value == "true",
+                            onCheckedChange = {
+                                vm.setSourceSetting(source, setting.key, it.toString())
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = Palette.Primary,
+                            ),
+                        )
+                    }
+                }
+                when (setting.type) {
+                    "text", "password" -> {
+                        var text by remember(source.key, setting.key, value) {
+                            mutableStateOf(value)
+                        }
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            placeholder = {
+                                Text(setting.placeholder ?: setting.title, fontSize = 13.sp)
+                            },
+                            visualTransformation = if (setting.type == "password") {
+                                PasswordVisualTransformation()
+                            } else {
+                                androidx.compose.ui.text.input.VisualTransformation.None
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        )
+                        if (text != value) {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "保存",
+                                    color = Palette.Primary, fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { vm.setSourceSetting(source, setting.key, text) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    "select" -> Row(
+                        Modifier.padding(top = 6.dp),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement
+                            .spacedBy(8.dp),
+                    ) {
+                        setting.options.forEach { (optionValue, optionTitle) ->
+                            val active = value == optionValue
+                            Box(
+                                Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (active) Palette.Primary else Palette.Surface2,
+                                    )
+                                    .clickable {
+                                        vm.setSourceSetting(source, setting.key, optionValue)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    optionTitle,
+                                    color = if (active) Color.White else Palette.Text,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

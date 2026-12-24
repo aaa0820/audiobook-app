@@ -188,6 +188,7 @@ object SourceMapping {
                 if (tag.isNotEmpty()) tags += tag
             }
         }
+        val x = o.optJSONObject("x")
         return Book(
             id = "$sourceKey|$bookUrl",
             title = cleanText(firstString(o, "title", "name")).ifEmpty { "未命名" },
@@ -195,20 +196,28 @@ object SourceMapping {
             narrator = cleanText(firstString(o, "narrator", "announcer", "anchor")),
             sourceName = sourceName,
             category = cleanText(firstString(o, "category")),
-            chapterCount = parseCount(o.opt("chapterCount")),
+            chapterCount = parseCount(x?.opt("chapterCount") ?: o.opt("chapterCount")),
             coverColor = DEFAULT_COVER_COLOR,
             coverUrl = cover.ifEmpty { null }?.let { resolveUrl(it, baseUrl) },
             intro = cleanText(firstString(o, "description", "intro", "abstract", "desc")),
             plays = firstString(o, "plays", "playCount"),
-            playsCount = parseCountLong(o.opt("playsCount")),
-            rating = firstString(o, "rating", "score"),
-            updated = firstString(o, "updated", "status"),
+            playsCount = parseCountLong(x?.opt("plays") ?: o.opt("playsCount")),
+            rating = x?.let { valueToString(it.opt("rating")) }?.ifEmpty { null }
+                ?: firstString(o, "rating", "score"),
+            updated = when (x?.optString("status")) {
+                "finished" -> "已完结"
+                "serial" -> "连载中"
+                else -> firstString(o, "updated", "status")
+            },
             tags = tags,
             sourceKey = sourceKey,
             bookUrl = bookUrl,
             urlAsIs = optBooleanFlexible(o, "urlAsIs"),
+            paidState = x?.optString("paid")?.takeIf { it in PAID_STATES } ?: "",
         )
     }
+
+    private val PAID_STATES = setOf("free", "paid", "vip", "vipFree")
 
     /** search/discover 返回 JSON 字符串 -> 书目列表（数组或 {items/books/list/data:[...]}） */
     fun mapBookList(sourceKey: String, sourceName: String, baseUrl: String?, json: String): List<Book> {
@@ -269,15 +278,22 @@ object SourceMapping {
         val chapters = mutableListOf<Chapter>()
         for (i in 0 until chaptersArr.length()) {
             val c = chaptersArr.optJSONObject(i) ?: continue
+            val cx = c.optJSONObject("x")
+            val rawTitle = cleanText(firstString(c, "title", "name"))
             chapters += Chapter(
                 index = i,
-                title = cleanText(firstString(c, "title", "name")),
+                title = rawTitle,
                 durationSec = parseDurationSec(
-                    c.opt("duration") ?: c.opt("durationSec") ?: c.opt("length"),
+                    cx?.opt("durationSec") ?: c.opt("duration")
+                        ?: c.opt("durationSec") ?: c.opt("length"),
                 ),
                 url = firstString(c, "url", "chapterUrl", "id"),
                 urlAsIs = optBooleanFlexible(c, "urlAsIs"),
-                publishedAt = firstString(c, "publishedAt", "date", "pubDate", "updateTime"),
+                publishedAt = cx?.optString("publishedAt")?.ifEmpty { null }
+                    ?: firstString(c, "publishedAt", "date", "pubDate", "updateTime"),
+                paid = cx?.let { optBooleanFlexible(it, "paid") }
+                    ?: rawTitle.contains("（付费）"),
+                vip = cx?.let { optBooleanFlexible(it, "vip") } ?: false,
             )
         }
         val desc = o.optString("chapterOrder") == "desc" ||
@@ -294,6 +310,8 @@ object SourceMapping {
             description = cleanText(firstString(o, "description", "intro", "abstract", "desc")),
             chapters = chapters,
             chapterOrderDesc = desc,
+            paidState = o.optJSONObject("x")?.optString("paid")
+                ?.takeIf { it in PAID_STATES } ?: "",
         )
     }
 
@@ -313,6 +331,7 @@ object SourceMapping {
         description: String,
         chapters: List<Chapter>,
         chapterOrderDesc: Boolean,
+        paidState: String = "",
     ): BookDetail {
         val seen = mutableSetOf<String>()
         val deduped = mutableListOf<Chapter>()
@@ -341,6 +360,7 @@ object SourceMapping {
             coverUrl = resolvedCover,
             intro = description.ifEmpty { original.intro },
             sourceKey = effectiveSourceKey,
+            paidState = paidState.ifEmpty { original.paidState },
         )
         return BookDetail(book = book, chapters = deduped, chapterOrderDesc = chapterOrderDesc)
     }

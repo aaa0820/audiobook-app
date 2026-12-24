@@ -136,7 +136,11 @@ object DeclarativeInterpreter {
         "bookUrl" to bookUrl,
         "chapterUrl" to chapterUrl,
         "baseUrl" to (source.module.baseUrl ?: ""),
-    )
+    ).apply {
+        // x-rumi 设置项模板变量：${settings.<key>}
+        io.github.aaa0820.audiobook.data.SourceData.settingsFor(source)
+            .forEach { (key, value) -> put("settings.$key", value.toString()) }
+    }
 
     private fun executeRequest(
         source: InstalledSource,

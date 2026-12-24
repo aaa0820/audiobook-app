@@ -33,6 +33,7 @@ import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.HistoryEntity
 import io.github.aaa0820.audiobook.data.PlaybackSettings
 import io.github.aaa0820.audiobook.data.SettingsStore
+import io.github.aaa0820.audiobook.data.SourceData
 import io.github.aaa0820.audiobook.data.ShelfEntity
 import io.github.aaa0820.audiobook.data.SkipCacheEntity
 import io.github.aaa0820.audiobook.data.SourceEntity
@@ -56,6 +57,7 @@ import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.player.SkipAnalyzer
 import io.github.aaa0820.audiobook.player.SkipDetection
 import io.github.aaa0820.audiobook.source.DiscoverCategory
+import io.github.aaa0820.audiobook.source.HomeSection
 import io.github.aaa0820.audiobook.source.InstalledSource
 import io.github.aaa0820.audiobook.source.QuickJsSourceEngine
 import io.github.aaa0820.audiobook.source.SourceEngine
@@ -73,7 +75,7 @@ import java.time.LocalDate
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Profile, Sources, PlaybackSettings, Level, Achievement }
+enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Profile, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
 
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
@@ -125,6 +127,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             tab = target
         }
         return true
+    }
+
+    init {
+        SourceData.init(app)
     }
 
     private val db = AppDatabase.get(app)
@@ -392,6 +398,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     entities.map { entity -> restoreSource(entity) }
                 }
                 sources.clear(); sources.addAll(restored)
+                restored.forEach { refreshSourceAccount(it) }
                 currentSourceKey = entities.firstOrNull { it.isCurrent }?.key
                     ?: currentSourceKey?.takeIf { key -> entities.any { it.key == key } }
                 maybeReloadHome()
@@ -551,6 +558,158 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- 源登录 / 源设置项（x-rumi）----
+    /** 登录态展示：sourceKey -> 昵称（空串=已登录无昵称），无 key=未登录 */
+    val sourceAccounts = mutableStateMapOf<String, String>()
+    var loginSourceKey by mutableStateOf<String?>(null)
+        private set
+    var loginMessage by mutableStateOf<String?>(null)
+        private set
+    /** 设置项当前值展示：sourceKey|settingKey -> value */
+    val sourceSettingValues = mutableStateMapOf<String, String>()
+
+    init {
+        sources.forEach { refreshSourceAccount(it) }
+    }
+
+    fun refreshSourceAccount(source: InstalledSource) {
+        val (loggedIn, nickname) = SourceData.accountFor(source.key)
+        if (loggedIn) {
+            sourceAccounts[source.key] = nickname ?: ""
+        } else {
+            sourceAccounts.remove(source.key)
+        }
+        source.module.extensions?.settings?.forEach { setting ->
+            val value = SourceData.settingValue(source.key, setting.key)
+                ?: setting.defaultValue ?: ""
+            sourceSettingValues["${source.key}|${setting.key}"] = value
+        }
+    }
+
+    fun openSourceLogin(source: InstalledSource) {
+        loginSourceKey = source.key
+        loginMessage = null
+        screen = Screen.SourceLogin
+    }
+
+    /**
+     * 网页登录完成：从 WebView CookieManager 按声明域名提取 Cookie 落盘，
+     * checkUrl 校验登录态取昵称；无 checkUrl 时有 Cookie 即视为已登录。
+     */
+    fun finishSourceLogin() {
+        val source = loginSourceKey?.let { sourceByKey(it) } ?: return
+        val login = source.module.login ?: return
+        val domains = login.cookieDomains.ifEmpty {
+            listOfNotNull(
+                runCatching { java.net.URI(login.url).host }.getOrNull(),
+            )
+        }
+        val cookieManager = android.webkit.CookieManager.getInstance()
+        cookieManager.flush()
+        val cookies = mutableListOf<okhttp3.Cookie>()
+        domains.forEach { domain ->
+            val host = domain.removePrefix(".")
+            listOf("https://$host/", "https://www.$host/", login.url).distinct()
+                .forEach { url ->
+                    cookieManager.getCookie(url)?.split(';')?.forEach { pair ->
+                        val name = pair.substringBefore('=').trim()
+                        val value = pair.substringAfter('=', "").trim()
+                        if (name.isNotEmpty()) {
+                            runCatching {
+                                cookies += okhttp3.Cookie.Builder()
+                                    .name(name).value(value)
+                                    .domain(host).path("/")
+                                    .expiresAt(System.currentTimeMillis() + 180L * 24 * 3600 * 1000)
+                                    .build()
+                            }
+                        }
+                    }
+                }
+        }
+        if (cookies.isEmpty()) {
+            loginMessage = "还没检测到登录状态，在页面里登录后再点完成"
+            return
+        }
+        SourceData.saveCookies(cookies)
+        if (source.module.extensions?.loginApplyTo?.contains("audio") == true) {
+            SourceData.registerAudioCookieDomains(domains)
+        }
+        viewModelScope.launch {
+            val nickname = withContext(Dispatchers.IO) { checkSourceLogin(source) }
+            if (nickname == null && login.checkUrl != null) {
+                SourceData.setAccount(source.key, null)
+                loginMessage = "登录校验没通过，再登录一次试试"
+                refreshSourceAccount(source)
+                return@launch
+            }
+            SourceData.setAccount(source.key, nickname ?: "")
+            refreshSourceAccount(source)
+            // 登录态变化：失效该源地址缓存，付费集重新取址
+            prefetchManager.invalidateResolvedForSource(source.key)
+            chaptersCache.keys.removeAll { it.startsWith("${source.key}|") }
+            loginMessage = null
+            screen = Screen.Sources
+            maybeReloadHomeForce()
+        }
+    }
+
+    /** checkUrl 校验：返回昵称（可空串），校验失败返回 null；无 checkUrl 返回空串 */
+    private fun checkSourceLogin(source: InstalledSource): String? {
+        val login = source.module.login ?: return null
+        val checkUrl = login.checkUrl ?: return ""
+        return runCatching {
+            val response = io.github.aaa0820.audiobook.source.SourceHttp.executeOptions(
+                source.module,
+                org.json.JSONObject().put("url", checkUrl),
+            )
+            if (response.status >= 400) return null
+            val json = org.json.JSONObject(response.body)
+            val checkPath = login.checkJsonPath
+            if (checkPath != null) {
+                val value = io.github.aaa0820.audiobook.source.SourceMapping
+                    .jsonPath(json, checkPath)
+                val text = io.github.aaa0820.audiobook.source.SourceMapping
+                    .valueToString(value)
+                val expected = login.checkJsonValue
+                if (expected != null) {
+                    if (text != expected) return null
+                } else if (text.isEmpty() || text == "0" || text == "false") {
+                    return null
+                }
+            }
+            login.nicknameJsonPath?.let { path ->
+                io.github.aaa0820.audiobook.source.SourceMapping.valueToString(
+                    io.github.aaa0820.audiobook.source.SourceMapping.jsonPath(json, path),
+                )
+            } ?: ""
+        }.getOrNull()
+    }
+
+    fun logoutSource(source: InstalledSource) {
+        val domains = source.module.login?.cookieDomains ?: emptyList()
+        SourceData.clearCookiesFor(domains)
+        SourceData.setAccount(source.key, null)
+        // WebView 侧 Cookie 一并清，免得下次打开还是登录态
+        val cookieManager = android.webkit.CookieManager.getInstance()
+        domains.forEach { domain ->
+            val host = domain.removePrefix(".")
+            cookieManager.setCookie("https://$host/", "expires=Thu, 01 Jan 1970 00:00:00 GMT")
+        }
+        cookieManager.flush()
+        prefetchManager.invalidateResolvedForSource(source.key)
+        refreshSourceAccount(source)
+    }
+
+    fun setSourceSetting(source: InstalledSource, key: String, value: String) {
+        SourceData.setSetting(source, key, value)
+        sourceSettingValues["${source.key}|$key"] = value
+    }
+
+    private fun maybeReloadHomeForce() {
+        homeSourceStamp = null
+        maybeReloadHome()
+    }
+
     /** 去「我的 -> 插件」导入源（各页空状态引导共用） */
     fun goImportSource() {
         tab = Screen.Profile
@@ -601,7 +760,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         homeError = null
         homeEndReached = false
         homePage = 0
-        if (source != null && homeCategory != null) loadHomePage(reset = true)
+        loadHomeSections(source)
+        if (source != null && homeCategory != null && homeSections.isEmpty()) {
+            loadHomePage(reset = true)
+        }
     }
 
     fun selectHomeCategory(category: DiscoverCategory) {
@@ -663,6 +825,90 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             homeLoadingMore = false
         }
     }
+
+    // ---- 首页分区（x-rumi sections；无声明走上面页签逻辑不变）----
+    class SectionState(val section: HomeSection) {
+        var tabIndex by mutableStateOf(0)
+        val books = mutableStateListOf<Book>()
+        var loading by mutableStateOf(false)
+        var error by mutableStateOf<String?>(null)
+        val categoryId: String?
+            get() = section.tabs.getOrNull(tabIndex)?.categoryId ?: section.categoryId
+    }
+
+    val homeSections = mutableStateListOf<SectionState>()
+    private var sectionJobs = mutableMapOf<String, Job>()
+
+    private fun loadHomeSections(source: InstalledSource?) {
+        sectionJobs.values.forEach { it.cancel() }
+        sectionJobs.clear()
+        homeSections.clear()
+        // banner 按用户偏好不渲染（轮播图已去掉）
+        val declared = source?.module?.extensions?.sections
+            ?.filter { it.style != "banner" } ?: emptyList()
+        if (source == null || declared.isEmpty()) return
+        declared.forEach { section ->
+            val state = SectionState(section)
+            homeSections += state
+            loadSection(source, state)
+        }
+    }
+
+    private fun loadSection(source: InstalledSource, state: SectionState) {
+        val categoryId = state.categoryId ?: return
+        sectionJobs[state.section.id]?.cancel()
+        state.loading = true
+        state.error = null
+        sectionJobs[state.section.id] = viewModelScope.launch {
+            val result = runCatching { engine.discover(source, categoryId, 1) }
+            if (currentSource?.key != source.key || state.categoryId != categoryId) {
+                state.loading = false
+                return@launch
+            }
+            result.onSuccess { books ->
+                books.forEach { bookCache[it.id] = it }
+                state.books.clear()
+                state.books.addAll(books.take(state.section.limit))
+            }.onFailure {
+                state.error = friendlyError(it)
+            }
+            state.loading = false
+        }
+    }
+
+    fun selectSectionTab(state: SectionState, index: Int) {
+        if (state.tabIndex == index && state.books.isNotEmpty()) return
+        state.tabIndex = index
+        state.books.clear()
+        currentSource?.let { loadSection(it, state) }
+    }
+
+    fun retrySection(state: SectionState) {
+        currentSource?.let { loadSection(it, state) }
+    }
+
+    /** 分区「查看全部」：进对应分类全部列表（分页 discover，返回回来处） */
+    fun openSectionMore(state: SectionState) {
+        val section = state.section
+        val categoryId = when {
+            section.moreFollowsTab -> state.categoryId
+            else -> section.moreCategoryId ?: state.categoryId
+        } ?: return
+        val title = section.moreTitle
+            ?: section.tabs.getOrNull(state.tabIndex)?.title
+            ?: homeCategories.firstOrNull { it.id == categoryId }?.name
+            ?: section.title
+        homeCategory = DiscoverCategory(categoryId, title)
+        loadHomePage(reset = true)
+        screen = Screen.CategoryList
+    }
+
+    /** 当前分类排序小字（x-rumi sort 声明；未声明不显示） */
+    val homeSortLabel: String?
+        get() {
+            val category = homeCategory ?: return null
+            return currentSource?.module?.extensions?.sortLabel(category.id)
+        }
 
     // ---- 搜索（当前源 search 分页）----
     val searchResults = mutableStateListOf<Book>()

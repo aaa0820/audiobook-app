@@ -26,6 +26,8 @@ data class Book(
     val bookUrl: String = "",
     /** bookUrl 是内部编码而非网址时为 true，不当网址解析 */
     val urlAsIs: Boolean = false,
+    /** 付费状态（x-rumi 结构化）：free/paid/vip/vipFree，空=源未声明 */
+    val paidState: String = "",
 ) {
     val finished: Boolean get() = updated == "已完结"
 }
@@ -39,6 +41,10 @@ data class Chapter(
     val urlAsIs: Boolean = false,
     /** 章节发布日期文案，如 2024年3月26日；源未提供时为空 */
     val publishedAt: String = "",
+    /** 付费集（x.paid 结构化，旧源回退标题「（付费）」后缀识别） */
+    val paid: Boolean = false,
+    /** 会员集（x.vip） */
+    val vip: Boolean = false,
 )
 
 data class ShelfItem(

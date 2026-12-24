@@ -4,6 +4,7 @@ import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.function
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
+import io.github.aaa0820.audiobook.data.SourceData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,7 +48,7 @@ class QuickJsSourceEngine : SourceEngine {
                 withContext(jsDispatcher) { DeclarativeInterpreter.search(source, keyword, page) }
             }
         }
-        val json = callJs(source, "search", ctxFields(keyword = keyword, page = page))
+        val json = callJs(source, "search", ctxFields(source, keyword = keyword, page = page))
         return SourceMapping.mapBookList(source.key, source.name, source.module.baseUrl, json)
     }
 
@@ -57,7 +58,7 @@ class QuickJsSourceEngine : SourceEngine {
                 withContext(jsDispatcher) { DeclarativeInterpreter.discover(source, categoryId, page) }
             }
         }
-        val json = callJs(source, "discover", ctxFields(categoryId = categoryId, page = page))
+        val json = callJs(source, "discover", ctxFields(source, categoryId = categoryId, page = page))
         return SourceMapping.mapBookList(source.key, source.name, source.module.baseUrl, json)
     }
 
@@ -67,7 +68,7 @@ class QuickJsSourceEngine : SourceEngine {
                 withContext(jsDispatcher) { DeclarativeInterpreter.details(source, book) }
             }
         }
-        val json = callJs(source, "details", ctxFields(book = book))
+        val json = callJs(source, "details", ctxFields(source, book = book))
         return SourceMapping.mapDetails(source.key, source.name, source.module.baseUrl, book, json)
     }
 
@@ -77,7 +78,7 @@ class QuickJsSourceEngine : SourceEngine {
                 withContext(jsDispatcher) { DeclarativeInterpreter.resolveAudio(source, book, chapter) }
             }
         }
-        val json = callJs(source, "resolveAudio", ctxFields(book = book, chapter = chapter))
+        val json = callJs(source, "resolveAudio", ctxFields(source, book = book, chapter = chapter))
         return SourceMapping.mapAudio(source.module.baseUrl, json)
     }
 
@@ -86,7 +87,7 @@ class QuickJsSourceEngine : SourceEngine {
         val json = callJs(
             source,
             "subtitles",
-            ctxFields(book = book, chapter = chapter),
+            ctxFields(source, book = book, chapter = chapter),
             missingEntryAsEmpty = true,
         )
         if (json.isEmpty()) return emptyList()
@@ -230,6 +231,7 @@ class QuickJsSourceEngine : SourceEngine {
 
     /** ctx 字段：book 必须存在不判空（官方喜马拉雅直接用 ctx.book.title） */
     private fun ctxFields(
+        source: InstalledSource,
         keyword: String = "",
         page: Int = 1,
         categoryId: String = "",
@@ -252,6 +254,14 @@ class QuickJsSourceEngine : SourceEngine {
                     .put("cover", book?.coverUrl ?: "")
                     .put("description", book?.intro ?: ""),
             )
+        // x-rumi ctx 扩展：host/settings/account（源在元气宿主须判空）
+        val (loggedIn, nickname) = SourceData.accountFor(source.key)
+        fields.put("host", JSONObject().put("name", "rumi").put("extensions", 1))
+        fields.put("settings", JSONObject(SourceData.settingsFor(source)))
+        fields.put(
+            "account",
+            JSONObject().put("loggedIn", loggedIn).put("nickname", nickname ?: ""),
+        )
         if (chapter != null) {
             fields.put(
                 "chapter",

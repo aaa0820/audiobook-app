@@ -22,6 +22,7 @@ object BackLogic {
         Screen.Player -> playerOrigin?.takeIf { it != Screen.Player } ?: tab
         Screen.Detail -> detailOrigin?.takeIf { it != Screen.Detail } ?: tab
         Screen.Search, Screen.CategoryList -> Screen.Home
+        Screen.SourceLogin -> Screen.Sources
         Screen.Sources, Screen.PlaybackSettings,
         Screen.Level, Screen.Achievement -> Screen.Profile
         Screen.Shelf, Screen.Profile -> Screen.Home

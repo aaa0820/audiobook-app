@@ -157,6 +157,8 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     },
                     onImport = { vm.goImportSource() },
                 )
+            } else if (vm.homeSections.isNotEmpty()) {
+                // x-rumi 分区源：搜索胶囊下直接分区渲染，不再叠分类页签
             } else {
                 // 分类页签横滑一行，选中下划线风格色
                 Row(
@@ -211,7 +213,12 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        if (source != null && categories.isNotEmpty()) {
+        if (source != null && vm.homeSections.isNotEmpty()) {
+            items(vm.homeSections, key = { it.section.id }) { state ->
+                HomeSectionBlock(vm, state)
+            }
+        }
+        if (source != null && categories.isNotEmpty() && vm.homeSections.isEmpty()) {
             when {
                 vm.homeLoading && list.isEmpty() -> item {
                     Column(
@@ -370,6 +377,10 @@ fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
+                vm.homeSortLabel?.let { label ->
+                    Spacer(Modifier.width(8.dp))
+                    Text(label, color = Palette.Muted, fontSize = 12.sp)
+                }
             }
             Spacer(Modifier.height(14.dp))
         }
@@ -465,6 +476,156 @@ fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** x-rumi 首页分区：标题行（tabs 切换 + 查看全部）+ grid/list/rank 渲染；失败分区内重试 */
+@Composable
+private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState) {
+    val section = state.section
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(section.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (section.tabs.isNotEmpty()) {
+                Spacer(Modifier.width(16.dp))
+                section.tabs.forEachIndexed { index, tab ->
+                    val active = state.tabIndex == index
+                    Text(
+                        tab.title,
+                        fontSize = 14.sp,
+                        color = if (active) Palette.Primary else Palette.Muted,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.clickable { vm.selectSectionTab(state, index) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (section.moreCategoryId != null || section.moreFollowsTab) {
+                Row(
+                    Modifier.clickable { vm.openSectionMore(state) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("查看全部", color = Palette.Muted, fontSize = 12.5.sp)
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = Palette.Muted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        when {
+            state.loading && state.books.isEmpty() -> Row(
+                Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(color = Palette.Primary, modifier = Modifier.size(22.dp))
+            }
+            state.error != null && state.books.isEmpty() -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    state.error ?: "取书失败",
+                    color = Palette.Muted, fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "重试",
+                    color = Palette.Primary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { vm.retrySection(state) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+            state.books.isEmpty() -> Text(
+                "这个分区暂时没有书",
+                color = Palette.Muted, fontSize = 13.sp,
+            )
+            section.style == "rank" -> state.books.forEachIndexed { index, book ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { vm.openDetail(book) }
+                        .padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${index + 1}",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (index < 3) Palette.Primary else Palette.Muted,
+                        modifier = Modifier.width(30.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                    Cover(book, 44.dp, 44.dp, titleSize = 12)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            book.title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = listOf(book.narrator, book.author)
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        if (sub.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                sub, color = Palette.Muted, fontSize = 12.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            section.style == "list" -> state.books.forEach { book ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { vm.openDetail(book) }
+                        .padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Cover(book, 56.dp, 56.dp, titleSize = 13)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            book.title, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = listOf(book.narrator, book.author)
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        if (sub.isNotEmpty()) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                sub, color = Palette.Muted, fontSize = 12.5.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            else -> state.books.chunked(3).forEach { rowBooks ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rowBooks.forEach { book ->
+                        Column(Modifier.weight(1f).clickable { vm.openDetail(book) }) {
+                            Cover(
+                                book, 0.dp, 0.dp, titleSize = 15,
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                            )
+                            Spacer(Modifier.height(7.dp))
+                            Text(
+                                book.title,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.height(36.dp),
+                            )
+                        }
+                    }
+                    repeat(3 - rowBooks.size) { Spacer(Modifier.weight(1f)) }
+                }
+                Spacer(Modifier.height(14.dp))
             }
         }
     }

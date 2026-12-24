@@ -3,6 +3,7 @@ package io.github.aaa0820.audiobook.ui
 import androidx.compose.foundation.background
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.LibraryAdd
@@ -317,7 +318,10 @@ fun DetailContent(
     val baseColor = rememberCoverBaseColor(book)
     val headerColor = darkenForContrast(baseColor, 0.42f)
     val accentColor = darkenForContrast(baseColor, 0.18f)
-    val tags = book.tags.filter { it.isNotBlank() }
+    val paidTag = when (book.paidState) {
+        "paid" -> "付费"; "vip" -> "会员"; "vipFree" -> "会员免费"; "free" -> "免费"; else -> null
+    }
+    val tags = (listOfNotNull(paidTag) + book.tags).filter { it.isNotBlank() }.distinct()
         .ifEmpty { listOf(book.category).filter { it.isNotBlank() } }
 
     Box(Modifier.fillMaxSize().padding(padding).background(headerColor)) {
@@ -635,14 +639,29 @@ private fun ChapterRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                chapter.title,
+                chapter.title.removeSuffix("（付费）"),
                 fontSize = 15.sp,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                 color = if (current) accentColor else Palette.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            if (chapter.paid || chapter.vip) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    Icons.Rounded.Lock, contentDescription = if (chapter.vip) "会员集" else "付费集",
+                    tint = Palette.Muted, modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    if (chapter.vip) "会员" else "付费",
+                    color = Palette.Muted, fontSize = 11.5.sp,
+                )
+            }
+            }
             Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (chapter.publishedAt.isNotEmpty()) {
