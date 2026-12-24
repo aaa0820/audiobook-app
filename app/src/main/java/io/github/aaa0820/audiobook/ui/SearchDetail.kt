@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import io.github.aaa0820.audiobook.player.PrefetchState
 import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.cleanBookIntro
 import io.github.aaa0820.audiobook.data.Chapter
 import androidx.compose.foundation.layout.offset
 import io.github.aaa0820.audiobook.data.fmtTime
@@ -78,7 +79,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.searchListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 224.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 232.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -197,7 +198,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 if (vm.homeBooks.isNotEmpty()) SectionHead("大家都在听")
             }
-            items(vm.homeBooks.take(6).chunked(3)) { rowBooks ->
+            items(vm.homeBooks.take(6).chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
                 BookGridRow(rowBooks) { vm.openDetail(it) }
             }
         } else if (vm.currentSource != null && vm.searchAllSources) {
@@ -563,7 +564,7 @@ fun DetailContent(
                     Text("简介", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        book.intro.ifEmpty { "暂无简介" },
+                        cleanBookIntro(book.intro).ifEmpty { "暂无简介" },
                         color = Color.White.copy(alpha = 0.88f),
                         fontSize = 14.sp,
                         lineHeight = 22.sp,

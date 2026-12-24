@@ -79,22 +79,6 @@ fun rememberCoverBaseColor(book: Book): Color {
 }
 
 /** 点缀色：封面主色略压深，白底上可读（目录下划线、立即播放按钮、正在播放字） */
-@Composable
-fun rememberCoverAccent(book: Book): Color = rememberCoverColor(book, darkenAmount = 0.18f)
-
-/**
- * 向白色插值提亮：从已动画的封面主色派生同色系浅色（播放器弹层开关/选中态），
- * 与背景同源、换书时随背景一起平滑过渡，不再单独取色以免两处过渡不一致。
- */
-internal fun lighten(color: Color, amount: Float): Color {
-    val f = amount.coerceIn(0f, 1f)
-    return Color(
-        red = color.red + (1f - color.red) * f,
-        green = color.green + (1f - color.green) * f,
-        blue = color.blue + (1f - color.blue) * f,
-        alpha = color.alpha,
-    )
-}
 
 private fun extractColor(bitmap: Bitmap): Color? {
     val palette = AndroidPalette.from(bitmap).maximumColorCount(16).generate()

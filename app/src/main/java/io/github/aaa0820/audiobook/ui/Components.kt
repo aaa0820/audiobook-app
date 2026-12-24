@@ -144,34 +144,6 @@ internal fun bookSubLine(author: String, narrator: String): String =
     ).joinToString(" · ")
 
 /** 书目行：封面 + 书名 + 一行信息，靠留白和细线分层，不堆卡片 */
-@Composable
-fun BookRow(book: Book, leading: String? = null, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) {
-            Text(
-                leading,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (leading.toIntOrNull()?.let { it <= 3 } == true) Palette.Primary else Palette.Muted,
-                modifier = Modifier.width(30.dp),
-            )
-        }
-        Cover(book, 48.dp, 64.dp, titleSize = 10)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(book.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(3.dp))
-            val sub = bookSubLine(book.author, book.narrator)
-            if (sub.isNotEmpty()) {
-                Text(sub, color = Palette.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (book.updated.isNotEmpty()) Text(book.updated, color = Palette.Muted, fontSize = 12.sp, maxLines = 1)
-        }
-    }
-}
 
 
 /** 三列网格书卡：封面 + 书名 + 作者演播小字（搜索结果/聚合分组共用） */
@@ -261,17 +233,3 @@ fun Avatar(nickname: String, avatarColor: Long, level: io.github.aaa0820.audiobo
 
 /** 等级称号小徽章：LV3 举人，底色/字色随等级 */
 @androidx.compose.runtime.Composable
-fun LevelChip(level: io.github.aaa0820.audiobook.data.LevelDef) {
-    Box(
-        Modifier.clip(RoundedCornerShape(999.dp))
-            .background(Color(level.colorLight))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            "LV${level.lv} ${level.title}",
-            color = Color(level.colorDeep), // 徽章底是浅色 colorLight，深浅模式都用深色字
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}

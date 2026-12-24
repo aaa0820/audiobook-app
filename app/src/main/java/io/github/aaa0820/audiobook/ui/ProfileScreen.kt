@@ -84,7 +84,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                 )
             }
         }
-        items(vm.sources.size) { i ->
+        items(vm.sources.size, key = { vm.sources[it].key }, contentType = { "source" }) { i ->
             val s = vm.sources[i]
             val isCurrent = vm.currentSource?.key == s.key
             Row(
@@ -201,7 +201,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                     label = { "${it}s" },
                 ) { v -> vm.setManualSkipIntro(v) }
             }
-            SettingNote("自动识别跳片头/片尾在播放器「更多」里开关，识别不到时用这里的手动秒数。")
+            SettingNote("播放器点「跳过头尾」可自定义自动识别与手动秒数，长按快速开关。")
             SwitchRow(
                 "定时结束淡出", "定时最后 30 秒音量慢慢变小再停",
                 vm.settings.sleepFadeOut,

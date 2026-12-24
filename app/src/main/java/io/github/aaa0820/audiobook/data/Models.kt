@@ -84,16 +84,64 @@ fun fmtTime(sec: Number): String {
     return "%02d:%02d".format(s / 60, s % 60)
 }
 
-/** 播放量文案：3200000 -> 320万；360000000 -> 3.6亿；不足一万原样 */
-fun fmtPlays(book: Book): String {
-    val n = book.playsCount
-    if (n <= 0) return book.plays
-    return when {
-        n >= 100_000_000 -> {
-            val v = n / 100_000_000.0
-            (if (v % 1.0 == 0.0) "%.0f".format(v) else "%.1f".format(v)) + "亿"
-        }
-        n >= 10_000 -> "${n / 10_000}万"
-        else -> n.toString()
+/**
+ * 简介清洗：剥掉源拼在简介开头的统计前缀（播放量永远不显示，集数/完结/付费
+ * 已有结构化字段另行显示），只留纯简介文本。
+ * 例：「播放 114.2亿 · 1754集 · 完结 · 付费 【冒泡有奖】听说…」->「【冒泡有奖】听说…」
+ * 只剥开头、且统计词后必须跟分隔符/空白/下一个统计词，避免误伤
+ * 「完结撒花…」「1754集的故事」这类正文开头。
+ */
+fun cleanBookIntro(raw: String): String {
+    var text = raw.trim()
+    while (text.isNotEmpty()) {
+        val match = INTRO_STAT_TOKEN.find(text) ?: break
+        if (match.value.isEmpty()) break
+        text = text.substring(match.value.length)
+            .trimStart(' ', '\t', '\n', '·', '•', '・', '|', '｜', '/', '、', ',', '，', ';', '；', ':', '：', '-', '—')
     }
+    return text.trim()
 }
+
+private val INTRO_STAT_CORE =
+    """播放量?\s*[:：]?\s*[\d][\d,]*(?:\.\d+)?\s*(?:亿|万|千)?\s*次?""" +
+        """|(?:共|全|更新至)?\s*[\d][\d,]*\s*集""" +
+        """|(?:已)?完结|已完本|完本|连载中|连载|更新中""" +
+        """|付费|限时免费|会员免费|免费|限免|会员|VIP""" +
+        """|评分\s*[:：]?\s*[\d]+(?:\.\d+)?""" +
+        """|(?:订阅|收藏|粉丝|热度)\s*[:：]?\s*[\d][\d,]*(?:\.\d+)?\s*(?:亿|万|千)?"""
+
+// 带括号的统计词自带边界可直接剥；裸统计词后须跟分隔符/空白/下一个统计词
+private val INTRO_STAT_TOKEN = Regex(
+    """^(?:【\s*(?:$INTRO_STAT_CORE)\s*】|\[\s*(?:$INTRO_STAT_CORE)\s*\]""" +
+        """|（\s*(?:$INTRO_STAT_CORE)\s*）|\(\s*(?:$INTRO_STAT_CORE)\s*\)""" +
+        """|(?:$INTRO_STAT_CORE)(?=$|[\s·•・|｜/、,，;；:：\-—【\[（]|付费|免费|会员|VIP|完结|连载))""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * 章节名剥书名前缀：源常把章节名拼成「大奉打更人 第1集 牢狱之灾」，
+ * 播放器第一行已是书名，第二行只留集名「第1集 牢狱之灾」。
+ * 只剥开头与书名完全重复的前缀（含《书名》写法），剥后清掉分隔符；
+ * 剥完为空或不以书名开头则原样返回，不误伤正文章节名。
+ */
+fun stripChapterBookPrefix(bookTitle: String, chapterTitle: String): String {
+    val book = bookTitle.trim().trim('《', '》')
+    var text = chapterTitle.trim()
+    if (book.isEmpty() || text.isEmpty()) return text
+    while (true) {
+        val rest = when {
+            text.startsWith("《$book》") -> text.removePrefix("《$book》")
+            text.startsWith(book) -> text.removePrefix(book)
+            else -> break
+        }
+        val stripped = rest.trimStart(
+            ' ', '\t', '\n', '-', '—', '–', '_', '·', '•', '・',
+            '|', '｜', '/', '、', ',', '，', ';', '；', ':', '：',
+        ).trim()
+        if (stripped.isEmpty()) return text
+        text = stripped
+    }
+    return text
+}
+
+/** 播放量文案：3200000 -> 320万；360000000 -> 3.6亿；不足一万原样 */

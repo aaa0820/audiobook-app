@@ -241,7 +241,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                 )
             }
         }
-        items(vm.tasks.size) { i ->
+        items(vm.tasks.size, key = { vm.tasks[it].title }, contentType = { "task" }) { i ->
             val task = vm.tasks[i]
             Column(
                 Modifier.padding(horizontal = 16.dp)

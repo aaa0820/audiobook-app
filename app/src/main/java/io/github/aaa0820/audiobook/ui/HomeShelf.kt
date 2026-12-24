@@ -307,7 +307,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
             // 3 列封面网格（chunked 行排，避免嵌套懒加载网格）
-            items(list.chunked(3)) { rowBooks ->
+            items(list.chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     rowBooks.forEach { book ->
                         Column(
@@ -471,7 +471,7 @@ fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
                 )
             }
         }
-        items(list.chunked(3)) { rowBooks ->
+        items(list.chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 rowBooks.forEach { book ->
                     Column(Modifier.weight(1f).clickable { vm.openDetail(book) }) {
