@@ -1041,7 +1041,7 @@ object MusicFreeEngine {
             if (username.isNotEmpty() || password.isNotEmpty()) {
                 headers.put(
                     "Authorization",
-                    "Basic " + SourceCrypto.encodeBase64("$username:$password"),
+                    "Basic " + SourceCrypto.encodeBase64("$username:$password".toByteArray(Charsets.UTF_8)),
                 )
             }
         }

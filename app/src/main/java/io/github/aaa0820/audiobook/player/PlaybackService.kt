@@ -286,6 +286,24 @@ private class ChapterForwardingPlayer(
 private class ArtworkBitmapLoader : BitmapLoader {
     override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
 
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+        val future = SettableFuture.create<Bitmap>()
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+            val bmp = BitmapFactory.decodeByteArray(
+                data, 0, data.size,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            ) ?: throw IllegalStateException("封面解码失败")
+            future.set(bmp)
+        } catch (e: Exception) {
+            future.setException(e)
+        }
+        return future
+    }
+
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         val future = SettableFuture.create<Bitmap>()
         Thread {
