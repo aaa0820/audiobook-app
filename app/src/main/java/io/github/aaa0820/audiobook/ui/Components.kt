@@ -231,5 +231,3 @@ fun Avatar(nickname: String, avatarColor: Long, level: io.github.aaa0820.audiobo
     }
 }
 
-/** 等级称号小徽章：LV3 举人，底色/字色随等级 */
-@androidx.compose.runtime.Composable

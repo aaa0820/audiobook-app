@@ -78,7 +78,6 @@ fun rememberCoverBaseColor(book: Book): Color {
     return animated
 }
 
-/** 点缀色：封面主色略压深，白底上可读（目录下划线、立即播放按钮、正在播放字） */
 
 private fun extractColor(bitmap: Bitmap): Color? {
     val palette = AndroidPalette.from(bitmap).maximumColorCount(16).generate()
@@ -98,4 +97,15 @@ internal fun darkenForContrast(color: Color, amount: Float): Color {
         guard++
     }
     return result
+}
+
+
+internal fun lighten(color: Color, amount: Float): Color {
+    val a = amount.coerceIn(0f, 1f)
+    return Color(
+        color.red + (1f - color.red) * a,
+        color.green + (1f - color.green) * a,
+        color.blue + (1f - color.blue) * a,
+        color.alpha,
+    )
 }
