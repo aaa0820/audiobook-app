@@ -158,7 +158,7 @@ private val TITLE_SEP_SUFFIX = Regex(
 /** 章节名删括号内容：「七宗罪1（请订阅…）」→「七宗罪1」，全/半角圆括号与【】[]都删；删空则原样保留 */
 fun cleanChapterTitle(raw: String): String {
     val cleaned = raw
-        .replace(Regex("""[（(【\[][^（）()【】\[\]]*[）)】\]]"""), "")
+        .replace(Regex("""[（(【\[][^（）()【】\[\]]*[）)】\]]"""), " ")
         .replace(Regex("""\s+"""), " ")
         .trim(' ', '-', '—', '·', '|', '｜', ':', '：', ',', '，')
     return cleaned.ifEmpty { raw.trim() }
