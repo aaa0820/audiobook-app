@@ -15,7 +15,7 @@ try {
         .get(org.gradle.internal.logging.LoggingManagerInternal::class.java)
     lm.addOutputEventListener { event ->
         if (event is org.gradle.internal.logging.events.LogEvent &&
-            event.logLevel == org.gradle.internal.logging.LogLevel.ERROR
+            event.logLevel == org.gradle.api.logging.LogLevel.ERROR
         ) {
             synchronized(ciErrorLog) { if (ciErrorLog.size < 80) ciErrorLog.add(event.message ?: "") }
         }
