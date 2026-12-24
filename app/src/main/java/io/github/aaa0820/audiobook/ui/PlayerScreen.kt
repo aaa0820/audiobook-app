@@ -333,7 +333,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = sheetAccent, textColor = Color.White)
                         Spacer(Modifier.height(6.dp))
                         LazyColumn(Modifier.height(380.dp)) {
-                            items(vm.currentChapters, key = { it.index }) { ch ->
+                            items(vm.currentChapters, key = { it.index }, contentType = { "chapter" }) { ch ->
                                 val current = ch.index == vm.player.chapterIndex
                                 Row(
                                     Modifier.fillMaxWidth()

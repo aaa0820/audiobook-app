@@ -33,13 +33,20 @@ fun rememberCoverColor(book: Book, darkenAmount: Float): Color =
     darkenForContrast(rememberCoverBaseColor(book), darkenAmount)
 
 /** 封面主色原色（已动画）：播放器背景/弹层底/弹层点缀都从它派生，同源同过渡 */
+// 取色结果按封面 URL 缓存：详情/播放器来回进不重复下载+Palette，
+// 也不再每进一次跑 600ms 颜色动画拖整页重组（2026-12-24 性能修）
+private val coverColorCache = mutableMapOf<String, Color>()
+
 @Composable
 fun rememberCoverBaseColor(book: Book): Color {
     val context = LocalContext.current
-    var extracted by remember(book.id) { mutableStateOf<Color?>(null) }
+    var extracted by remember(book.id) {
+        mutableStateOf(book.coverUrl?.let { coverColorCache[it] })
+    }
     LaunchedEffect(book.id, book.coverUrl) {
         val url = book.coverUrl ?: return@LaunchedEffect
-        extracted = withContext(Dispatchers.IO) {
+        if (coverColorCache.containsKey(url)) return@LaunchedEffect
+        val color = withContext(Dispatchers.IO) {
             // 取色失败（包括 Palette/Coil 抛 Error）只回退占位色，绝不崩详情/播放器
             try {
                 val request = ImageRequest.Builder(context)
@@ -56,6 +63,10 @@ fun rememberCoverBaseColor(book: Book): Color {
             } catch (t: Throwable) {
                 null
             }
+        }
+        if (color != null) {
+            coverColorCache[url] = color
+            extracted = color
         }
     }
     val base = extracted ?: Color(book.coverColor)

@@ -248,7 +248,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
     val shelfItem = vm.shelf.firstOrNull { it.key == book.id }
     DetailContent(
         book = book,
-        chapters = vm.detailChapters.toList(),
+        chapters = vm.detailChapters,
         padding = padding,
         loading = vm.detailLoading,
         error = vm.detailError,
@@ -301,9 +301,22 @@ fun DetailContent(
     prefetchState: (Int) -> PrefetchState? = { null },
 ) {
     var introExpanded by remember(book.id) { mutableStateOf(false) }
-    val shown = if (descOrder) chapters.reversed() else chapters
-    val headerColor = rememberCoverColor(book, darkenAmount = 0.42f)
-    val accentColor = rememberCoverAccent(book)
+    // 大目录性能（1394 集真机滚动卡，2026-12-24）：shown 只算一次不随重组复制；
+    // 章节分批上屏（首批 200、每 32ms +400），首帧不一次挂上千行 item
+    val shown = remember(chapters, descOrder) {
+        if (descOrder) chapters.reversed() else chapters
+    }
+    var revealCount by remember(book.id, descOrder) { mutableStateOf(200) }
+    LaunchedEffect(shown.size, descOrder) {
+        while (revealCount < shown.size) {
+            kotlinx.coroutines.delay(32)
+            revealCount = (revealCount + 400).coerceAtMost(shown.size)
+        }
+    }
+    // 取色只跑一遍派生头图/点缀两色：原来两遍 Coil+Palette+动画每帧重组整页
+    val baseColor = rememberCoverBaseColor(book)
+    val headerColor = darkenForContrast(baseColor, 0.42f)
+    val accentColor = darkenForContrast(baseColor, 0.18f)
     val tags = book.tags.filter { it.isNotBlank() }
         .ifEmpty { listOf(book.category).filter { it.isNotBlank() } }
 
@@ -488,6 +501,15 @@ fun DetailContent(
                         CircularProgressIndicator(color = accentColor)
                         Spacer(Modifier.height(12.dp))
                         Text("正在加载目录…", color = Palette.Muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(18.dp))
+                        repeat(6) {
+                            Box(
+                                Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+                                    .height(16.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(Palette.Surface2),
+                            )
+                            Spacer(Modifier.height(14.dp))
+                        }
                     }
                 }
             }
@@ -515,102 +537,17 @@ fun DetailContent(
                     }
                 }
             }
-            items(shown, key = { it.index }) { ch ->
-                val current = isCurrent && currentChapterIndex == ch.index
-                val downloaded = isDownloaded(ch.index)
-                Row(
-                    Modifier.fillMaxWidth().background(Palette.Surface)
-                        .clickable { onPlay(ch.index, 0, chapters) }
-                        .padding(horizontal = 18.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            ch.title,
-                            fontSize = 15.sp,
-                            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                            color = if (current) accentColor else Palette.Text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (ch.publishedAt.isNotEmpty()) {
-                                Text(ch.publishedAt, color = Palette.Muted, fontSize = 12.sp)
-                                Spacer(Modifier.width(14.dp))
-                            }
-                            if (ch.durationSec > 0) {
-                                Icon(
-                                    Icons.Rounded.Schedule,
-                                    contentDescription = null,
-                                    tint = Palette.Muted,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(fmtTime(ch.durationSec), color = Palette.Muted, fontSize = 12.sp)
-                            }
-                            val dl = downloadState(ch.index)
-                            if (dl?.status == PrefetchStatus.Downloading) {
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    if (dl.percent >= 0) "下载中 ${dl.percent.toInt()}%" else "下载中",
-                                    color = Palette.Primary, fontSize = 12.sp,
-                                )
-                            } else if (dl?.status == PrefetchStatus.Failed) {
-                                Spacer(Modifier.width(12.dp))
-                                Text("下载失败", color = Palette.Muted, fontSize = 12.sp)
-                            }
-                            if (current) {
-                                Spacer(Modifier.width(12.dp))
-                                Text("正在播放", color = accentColor, fontSize = 12.sp)
-                            }
-                            // 预缓冲标识：已缓冲秒开 / 缓冲中进度（真状态，见 Prefetch.kt）
-                            when (val pf = prefetchState(ch.index)) {
-                                null -> Unit
-                                else -> {
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        when (pf.status) {
-                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Cached ->
-                                                "已缓冲"
-                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Downloading ->
-                                                if (pf.percent >= 0) {
-                                                    "缓冲中 ${pf.percent.toInt()}%"
-                                                } else {
-                                                    "缓冲中"
-                                                }
-                                            io.github.aaa0820.audiobook.player.PrefetchStatus.AddressOnly ->
-                                                "已预取地址"
-                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Failed ->
-                                                "缓冲失败"
-                                        },
-                                        color = if (
-                                            pf.status ==
-                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Cached
-                                        ) {
-                                            Palette.Primary
-                                        } else {
-                                            Palette.Muted
-                                        },
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    IconButton(onClick = { onToggleDownload(ch) }) {
-                        Icon(
-                            if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                            contentDescription = if (downloaded) "已下载，点击删除" else "下载本集",
-                            tint = if (downloaded) Palette.Primary else Palette.Muted,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(
-                    color = Palette.Outline,
-                    modifier = Modifier.fillMaxWidth().background(Palette.Surface)
-                        .padding(horizontal = 18.dp),
+            items(shown.take(revealCount), key = { it.index }, contentType = { "chapter" }) { ch ->
+                // 行参数全是稳定值（状态在父层算好传入），父层重组时行可跳过
+                ChapterRow(
+                    chapter = ch,
+                    current = isCurrent && currentChapterIndex == ch.index,
+                    downloaded = isDownloaded(ch.index),
+                    accentColor = accentColor,
+                    downloadState = downloadState(ch.index),
+                    prefetchState = prefetchState(ch.index),
+                    onPlay = { onPlay(ch.index, 0, chapters) },
+                    onToggleDownload = { onToggleDownload(ch) },
                 )
             }
 
@@ -676,6 +613,110 @@ fun DetailContent(
             }
         }
     }
+}
+
+
+/** 目录行（稳定参数、父重组可跳过；大目录滚动不逐行重组） */
+@Composable
+private fun ChapterRow(
+    chapter: Chapter,
+    current: Boolean,
+    downloaded: Boolean,
+    accentColor: Color,
+    downloadState: PrefetchState?,
+    prefetchState: PrefetchState?,
+    onPlay: () -> Unit,
+    onToggleDownload: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().background(Palette.Surface)
+            .clickable(onClick = onPlay)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                chapter.title,
+                fontSize = 15.sp,
+                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                color = if (current) accentColor else Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (chapter.publishedAt.isNotEmpty()) {
+                    Text(chapter.publishedAt, color = Palette.Muted, fontSize = 12.sp)
+                    Spacer(Modifier.width(14.dp))
+                }
+                if (chapter.durationSec > 0) {
+                    Icon(
+                        Icons.Rounded.Schedule, contentDescription = null,
+                        tint = Palette.Muted, modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(fmtTime(chapter.durationSec), color = Palette.Muted, fontSize = 12.sp)
+                }
+                if (downloadState?.status == PrefetchStatus.Downloading) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        if (downloadState.percent >= 0) {
+                            "下载中 ${downloadState.percent.toInt()}%"
+                        } else {
+                            "下载中"
+                        },
+                        color = Palette.Primary, fontSize = 12.sp,
+                    )
+                } else if (downloadState?.status == PrefetchStatus.Failed) {
+                    Spacer(Modifier.width(12.dp))
+                    Text("下载失败", color = Palette.Muted, fontSize = 12.sp)
+                }
+                if (current) {
+                    Spacer(Modifier.width(12.dp))
+                    Text("正在播放", color = accentColor, fontSize = 12.sp)
+                }
+                when (prefetchState?.status) {
+                    null -> Unit
+                    PrefetchStatus.Cached -> {
+                        Spacer(Modifier.width(12.dp))
+                        Text("已缓冲", color = Palette.Primary, fontSize = 12.sp)
+                    }
+                    PrefetchStatus.Downloading -> {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            if (prefetchState.percent >= 0) {
+                                "缓冲中 ${prefetchState.percent.toInt()}%"
+                            } else {
+                                "缓冲中"
+                            },
+                            color = Palette.Muted, fontSize = 12.sp,
+                        )
+                    }
+                    PrefetchStatus.AddressOnly -> {
+                        Spacer(Modifier.width(12.dp))
+                        Text("已预取地址", color = Palette.Muted, fontSize = 12.sp)
+                    }
+                    PrefetchStatus.Failed -> {
+                        Spacer(Modifier.width(12.dp))
+                        Text("缓冲失败", color = Palette.Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        IconButton(onClick = onToggleDownload) {
+            Icon(
+                if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                contentDescription = if (downloaded) "已下载，点击删除" else "下载本集",
+                tint = if (downloaded) Palette.Primary else Palette.Muted,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+    HorizontalDivider(
+        color = Palette.Outline,
+        modifier = Modifier.fillMaxWidth().background(Palette.Surface)
+            .padding(horizontal = 18.dp),
+    )
 }
 
 /** 封面色压深：向黑色插值，amount 越大越深 */
