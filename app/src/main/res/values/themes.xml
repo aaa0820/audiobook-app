@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 简单干净：浅色底，状态栏透明、深色图标，Compose 里再做边到边 -->
+    <style name="Theme.Audiobook" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FAFAF8</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

@@ -1,0 +1,626 @@
+package io.github.aaa0820.audiobook.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.LibraryAddCheck
+import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.style.TextAlign
+import io.github.aaa0820.audiobook.player.PrefetchStatus
+import io.github.aaa0820.audiobook.data.fmtTime
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
+    var keyword by remember { mutableStateOf(vm.searchedKeyword) }
+    val searched = vm.searchedKeyword.isNotEmpty() && keyword.trim() == vm.searchedKeyword
+    val results = vm.searchResults
+    LazyColumn(
+        Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 132.dp),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.screen = Screen.Home }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                }
+                Box(
+                    Modifier.weight(1f).height(42.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Surface2)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (keyword.isEmpty()) Text("搜书名、作者、演播者", color = Palette.Muted, fontSize = 14.sp)
+                    BasicTextField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 14.sp, color = Palette.Text),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "搜索", color = Palette.Primary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                    modifier = Modifier.clickable { vm.search(keyword) }.padding(4.dp),
+                )
+            }
+            if (vm.currentSource == null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("还没添加源", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "导入插件包后就能搜书",
+                        color = Palette.Muted, fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Palette.Primary)
+                            .clickable { vm.goImportSource() }
+                            .padding(horizontal = 26.dp, vertical = 10.dp),
+                    ) {
+                        Text("去导入插件", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        if (vm.currentSource != null && !searched) {
+            item {
+                SectionHead("热门搜索")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HOT_WORDS.forEach { w ->
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp)).background(Palette.Surface2)
+                                .clickable { keyword = w; vm.search(w) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) { Text(w, fontSize = 13.sp, color = Palette.Text2) }
+                    }
+                }
+                if (vm.homeBooks.isNotEmpty()) SectionHead("大家都在听")
+            }
+            items(vm.homeBooks.take(5), key = { it.id }) { book ->
+                BookRow(book) { vm.openDetail(book) }
+            }
+        } else if (vm.currentSource != null) {
+            item {
+                SectionHead(
+                    "“${vm.searchedKeyword}”的结果 · ${vm.currentSource?.name ?: ""}",
+                    "${results.size} 本",
+                )
+            }
+            when {
+                vm.searchLoading && results.isEmpty() -> item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator(color = Palette.Primary)
+                        Spacer(Modifier.height(12.dp))
+                        Text("正在搜索…", color = Palette.Muted, fontSize = 13.sp)
+                    }
+                }
+                vm.searchError != null && results.isEmpty() -> item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            vm.searchError ?: "搜索失败",
+                            color = Palette.Muted, fontSize = 13.5.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(Palette.Primary)
+                                .clickable { vm.search(vm.searchedKeyword) }
+                                .padding(horizontal = 26.dp, vertical = 10.dp),
+                        ) {
+                            Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                results.isEmpty() && !vm.searchLoading -> item {
+                    Text(
+                        "没搜到，换个关键词，或去「我的」里检查源是否启用。",
+                        color = Palette.Muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 40.dp),
+                    )
+                }
+            }
+            items(results, key = { it.id }) { book ->
+                BookRow(book) { vm.openDetail(book) }
+            }
+            if (results.isNotEmpty()) {
+                item {
+                    LaunchedEffect(results.size, vm.searchEndReached) {
+                        if (!vm.searchEndReached) vm.loadMoreSearch()
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        when {
+                            vm.searchLoadingMore -> {
+                                CircularProgressIndicator(
+                                    color = Palette.Primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text("加载中…", color = Palette.Muted, fontSize = 12.5.sp)
+                            }
+                            vm.searchError != null -> Text(
+                                "加载更多失败：${vm.searchError}",
+                                color = Palette.Muted, fontSize = 12.5.sp,
+                            )
+                            vm.searchEndReached -> Text(
+                                "已经到底了",
+                                color = Palette.Muted, fontSize = 12.5.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val HOT_WORDS = listOf("三体", "江湖", "睡前故事", "相声", "历史", "悬疑推理", "武侠", "都市")
+
+/**
+ * 详情页（照用户参考图：喜马拉雅风，简单干净版）：
+ * 封面取色压深头图（左封面、右书名+主播、标签胶囊、简介可展开）+
+ * 白底圆角上沿目录区（只留「目录」页签）+ 底部固定双按钮。
+ * 参考图里的会员条、月票、更多主播版本、分享、书评/找相似不做。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
+    val book = vm.detailBook
+    if (book == null) {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            Text("没有选中的书", color = Palette.Muted, fontSize = 14.sp)
+        }
+        return
+    }
+    val chapters = vm.detailChapters
+    var introExpanded by remember(book.id) { mutableStateOf(false) }
+    val shown = if (vm.detailDescOrder) chapters.reversed() else chapters
+    val shelfItem = vm.shelf.firstOrNull { it.key == book.id }
+    val isCurrent = vm.player.bookId == book.id
+    val headerColor = rememberCoverColor(book, darkenAmount = 0.42f)
+    val accentColor = rememberCoverAccent(book)
+    val tags = book.tags.ifEmpty { listOf(book.category) }
+
+    Box(Modifier.fillMaxSize().padding(padding).background(headerColor)) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().background(headerColor)
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 4.dp, bottom = 26.dp),
+                ) {
+                    IconButton(
+                        onClick = { vm.screen = vm.tab },
+                        modifier = Modifier.padding(start = (-14).dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cover(book, 104.dp, 104.dp, titleSize = 15)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                book.title,
+                                color = Color.White,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 28.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(24.dp).clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        book.narrator.take(1),
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    "${book.narrator} 演播",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "${book.author} 著 · ${book.sourceName}",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        tags.forEach { tag ->
+                            Box(
+                                Modifier.clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Text(tag, color = Color.White.copy(alpha = 0.92f), fontSize = 12.5.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text("简介", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        book.intro,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp,
+                        maxLines = if (introExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().clickable { introExpanded = !introExpanded }
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (introExpanded) "收起" else "展开",
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 12.5.sp,
+                        )
+                        Icon(
+                            if (introExpanded) Icons.Rounded.KeyboardArrowUp
+                            else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (introExpanded) "收起简介" else "展开简介",
+                            tint = Color.White.copy(alpha = 0.75f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            item {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .background(Palette.Surface)
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 18.dp, bottom = 4.dp),
+                ) {
+                    Column {
+                        Text("目录", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier.width(30.dp).height(3.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accentColor),
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            book.updated.ifEmpty { if (book.finished) "已完结" else "连载中" },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "共${if (chapters.isNotEmpty()) chapters.size else book.chapterCount}集",
+                            color = Palette.Muted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .clickable { vm.detailDescOrder = !vm.detailDescOrder }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.SwapVert,
+                                contentDescription = null,
+                                tint = Palette.Text2,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                if (vm.detailDescOrder) "正序" else "倒序",
+                                color = Palette.Text2,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (vm.detailLoading) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().background(Palette.Surface)
+                            .padding(vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator(color = accentColor)
+                        Spacer(Modifier.height(12.dp))
+                        Text("正在加载目录…", color = Palette.Muted, fontSize = 13.sp)
+                    }
+                }
+            }
+            if (vm.detailError != null && chapters.isEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().background(Palette.Surface)
+                            .padding(horizontal = 18.dp, vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            vm.detailError ?: "目录加载失败",
+                            color = Palette.Muted, fontSize = 13.5.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(accentColor)
+                                .clickable { vm.retryDetail() }
+                                .padding(horizontal = 26.dp, vertical = 10.dp),
+                        ) {
+                            Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            items(shown, key = { it.index }) { ch ->
+                val current = isCurrent && vm.player.chapterIndex == ch.index
+                val downloaded = vm.isDownloaded(book.id, ch.index)
+                Row(
+                    Modifier.fillMaxWidth().background(Palette.Surface)
+                        .clickable { vm.playBook(book, ch.index, 0, chapters.toList()) }
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            ch.title,
+                            fontSize = 15.sp,
+                            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                            color = if (current) accentColor else Palette.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (ch.publishedAt.isNotEmpty()) {
+                                Text(ch.publishedAt, color = Palette.Muted, fontSize = 12.sp)
+                                Spacer(Modifier.width(14.dp))
+                            }
+                            if (ch.durationSec > 0) {
+                                Icon(
+                                    Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = Palette.Muted,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(fmtTime(ch.durationSec), color = Palette.Muted, fontSize = 12.sp)
+                            }
+                            val dl = vm.downloadState(book.id, ch.index)
+                            if (dl?.status == PrefetchStatus.Downloading) {
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    if (dl.percent >= 0) "下载中 ${dl.percent.toInt()}%" else "下载中",
+                                    color = Palette.Primary, fontSize = 12.sp,
+                                )
+                            } else if (dl?.status == PrefetchStatus.Failed) {
+                                Spacer(Modifier.width(12.dp))
+                                Text("下载失败", color = Palette.Muted, fontSize = 12.sp)
+                            }
+                            if (current) {
+                                Spacer(Modifier.width(12.dp))
+                                Text("正在播放", color = accentColor, fontSize = 12.sp)
+                            }
+                            // 预缓冲标识：已缓冲秒开 / 缓冲中进度（真状态，见 Prefetch.kt）
+                            when (val pf = vm.prefetchState(book.id, ch.index)) {
+                                null -> Unit
+                                else -> {
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        when (pf.status) {
+                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Cached ->
+                                                "已缓冲"
+                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Downloading ->
+                                                if (pf.percent >= 0) {
+                                                    "缓冲中 ${pf.percent.toInt()}%"
+                                                } else {
+                                                    "缓冲中"
+                                                }
+                                            io.github.aaa0820.audiobook.player.PrefetchStatus.AddressOnly ->
+                                                "已预取地址"
+                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Failed ->
+                                                "缓冲失败"
+                                        },
+                                        color = if (
+                                            pf.status ==
+                                            io.github.aaa0820.audiobook.player.PrefetchStatus.Cached
+                                        ) {
+                                            Palette.Primary
+                                        } else {
+                                            Palette.Muted
+                                        },
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IconButton(onClick = { vm.toggleDownload(book, ch) }) {
+                        Icon(
+                            if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                            contentDescription = if (downloaded) "已下载，点击删除" else "下载本集",
+                            tint = if (downloaded) Palette.Primary else Palette.Muted,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    color = Palette.Outline,
+                    modifier = Modifier.fillMaxWidth().background(Palette.Surface)
+                        .padding(horizontal = 18.dp),
+                )
+            }
+
+            item {
+                Box(Modifier.fillMaxWidth().height(86.dp).background(Palette.Surface))
+            }
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.Surface),
+        ) {
+            vm.downloadMessage?.let { msg ->
+                Text(
+                    msg, color = Palette.Primary, fontSize = 12.5.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                )
+            }
+            HorizontalDivider(color = Palette.Outline)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { vm.toggleShelf(book) },
+                    modifier = Modifier.weight(0.92f).height(50.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Palette.Surface2,
+                        contentColor = Palette.Text,
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                ) {
+                    Icon(
+                        if (shelfItem != null) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (shelfItem != null) "已加入" else "加入书架",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Button(
+                    onClick = {
+                        vm.playBook(
+                            book,
+                            shelfItem?.chapterIndex ?: 0,
+                            shelfItem?.positionSec ?: 0,
+                            chapters.toList().ifEmpty { null },
+                        )
+                    },
+                    modifier = Modifier.weight(1.08f).height(50.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("立即播放", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+/** 封面色压深：向黑色插值，amount 越大越深 */
+internal fun darken(color: Color, amount: Float): Color {
+    val f = 1f - amount.coerceIn(0f, 1f)
+    return Color(color.red * f, color.green * f, color.blue * f, color.alpha)
+}

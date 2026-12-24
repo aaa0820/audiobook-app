@@ -1,0 +1,439 @@
+package io.github.aaa0820.audiobook.player
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheEvictor
+import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.TreeSet
+import java.util.concurrent.Executors
+
+/**
+ * 预缓冲缓存（用户 2026-12-24 定：听一集时自动缓冲后面几集）。
+ *
+ * 策略：
+ * - 播放当前集时后台预取后面 N 集（设置可调 关/1/3/5，默认 3）：
+ *   先 resolveAudio 拿直链+请求头，再用 Media3 DownloadManager 把音频
+ *   预下载进 SimpleCache，下一集播放走 CacheDataSource 秒开不断流。
+ * - 直链可能过期：预取到的地址带时间戳缓存，临播时超过 10 分钟
+ *   重新 resolveAudio 校验刷新（见 [PrefetchManager.freshAudio]）；
+ *   已下载进缓存的音频按 customCacheKey=bookId:chapterIndex 命中，
+ *   不依赖直链是否过期。
+ * - 流量保护：仅 Wi-Fi 预缓冲默认开；流量下只预取地址不下音频，
+ *   不偷跑流量（设置里可关，关了流量下也下载）。
+ * - 缓存上限设置可调（200MB/500MB/1GB/2GB，默认 500MB），
+ *   MutableLruEvictor 按最近使用 LRU 自动清理最旧的，调小立即修剪；
+ *   换书/跳集取消无关预取（removeDownload），已完成的留在缓存里待 LRU。
+ * - 请求头（Referer 等防盗链）按 URL 注册表经 OkHttp 拦截器注入，
+ *   预下载与播放共用同一上游工厂，口径一致。
+ */
+/**
+ * 可调上限的 LRU 淘汰器：Media3 自带 LeastRecentlyUsedCacheEvictor
+ * 上限构造时写死、改设置没法生效，故按同口径自实现——
+ * 按 CacheSpan.lastTouchTimestamp 从旧到新淘汰，写入前腾够空间；
+ * [setMaxBytes] 调小上限时立即把超出部分清掉。
+ */
+class MutableLruEvictor(maxBytes: Long) : CacheEvictor {
+    @Volatile
+    var maxBytes: Long = maxBytes
+        private set
+
+    private val spans = TreeSet<CacheSpan> { a, b ->
+        var d = a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp)
+        if (d == 0) d = a.key.compareTo(b.key)
+        if (d == 0) d = a.position.compareTo(b.position)
+        d
+    }
+    private var currentSize = 0L
+    private var cache: Cache? = null
+
+    override fun requiresCacheSpanTouches(): Boolean = true
+
+    override fun onCacheInitialized() = Unit
+
+    @Synchronized
+    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+        this.cache = cache
+        if (spans.add(span) && span.length > 0) currentSize += span.length
+    }
+
+    @Synchronized
+    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
+        if (spans.remove(span) && span.length > 0) currentSize -= span.length
+    }
+
+    @Synchronized
+    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+        spans.remove(oldSpan)
+        spans.add(newSpan)
+    }
+
+    @Synchronized
+    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+        this.cache = cache
+        evict(cache, if (length > 0) length else 0L)
+    }
+
+    /** 改上限；调小时立刻按 LRU 清掉超出部分，不等下次写入 */
+    @Synchronized
+    fun setMaxBytes(bytes: Long) {
+        maxBytes = bytes
+        cache?.let { evict(it, 0L) }
+    }
+
+    private fun evict(cache: Cache, requiredSpace: Long) {
+        while (currentSize + requiredSpace > maxBytes && spans.isNotEmpty()) {
+            // removeSpan 会回调 onSpanRemoved 更新 currentSize/spans；
+            // 被锁定的 span 删不掉时停下，下次写入再试，不死循环
+            if (!cache.removeSpan(spans.first())) break
+        }
+    }
+}
+
+object PrefetchCache {
+    /** 默认缓存上限 500MB（设置可调 200MB/500MB/1GB/2GB） */
+    const val DEFAULT_MAX_CACHE_BYTES = 500L * 1024 * 1024
+
+    private var cache: SimpleCache? = null
+    private var evictor: MutableLruEvictor? = null
+
+    @Volatile
+    var maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES
+        private set
+
+    private val headersByUrl = ConcurrentHashMap<String, Map<String, String>>()
+
+    fun registerHeaders(url: String, headers: Map<String, String>) {
+        if (headers.isNotEmpty()) headersByUrl[url] = headers
+    }
+
+    private fun cacheDir(context: Context) = File(context.cacheDir, "prefetch-cache")
+
+    @Synchronized
+    fun getCache(context: Context): SimpleCache =
+        cache ?: SimpleCache(
+            cacheDir(context),
+            MutableLruEvictor(maxCacheBytes).also { evictor = it },
+            StandaloneDatabaseProvider(context),
+        ).also { cache = it }
+
+    /** 设置改缓存上限：未建缓存先记下，建时生效；已建的立即按新上限 LRU 修剪 */
+    @Synchronized
+    fun setMaxCacheBytes(bytes: Long) {
+        maxCacheBytes = bytes
+        evictor?.setMaxBytes(bytes)
+    }
+
+    /** 当前缓存真实占用字节（设置页显示/清理后归零按此读） */
+    @Synchronized
+    fun usageBytes(context: Context): Long {
+        cache?.let { return it.cacheSpace }
+        val dir = cacheDir(context)
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    /**
+     * 清空预缓冲缓存：逐 key removeResource 真删。
+     * 调用方先取消 DownloadManager 下载（见 PrefetchManager.clearCache），
+     * 免得清完又被未完成下载写回来。
+     */
+    @Synchronized
+    fun clear(context: Context) {
+        val c = cache
+        if (c != null) {
+            c.keys.toList().forEach { key -> runCatching { c.removeResource(key) } }
+        } else {
+            cacheDir(context).deleteRecursively()
+        }
+    }
+
+    /** 上游 OkHttp 工厂：拦截器按 URL 注入源给的请求头 */
+    fun upstreamFactory(): DataSource.Factory {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val headers = headersByUrl[request.url.toString()]
+                if (headers.isNullOrEmpty()) {
+                    chain.proceed(request)
+                } else {
+                    val builder = request.newBuilder()
+                    headers.forEach { (k, v) -> builder.header(k, v) }
+                    chain.proceed(builder.build())
+                }
+            }
+            .build()
+        return OkHttpDataSource.Factory(client)
+            .setUserAgent(
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "Chrome/131.0.0.0 Mobile Safari/537.36",
+            )
+    }
+
+    /** 播放数据源：先读预缓冲缓存，未命中走网络；缓存出错忽略缓存不卡播放 */
+    fun cacheDataSourceFactory(context: Context): DataSource.Factory =
+        CacheDataSource.Factory()
+            .setCache(getCache(context))
+            .setUpstreamDataSourceFactory(upstreamFactory())
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    fun cacheKey(bookId: String, chapterIndex: Int): String = "$bookId:$chapterIndex"
+}
+
+enum class PrefetchStatus {
+    /** 只预取了地址（流量保护，未下音频） */
+    AddressOnly,
+
+    /** 排队/下载中 */
+    Downloading,
+
+    /** 已缓冲完，下一集秒开 */
+    Cached,
+    Failed,
+}
+
+data class PrefetchState(
+    val status: PrefetchStatus,
+    /** 0..100，DownloadManager 报的百分比；未知为 -1 */
+    val percent: Float = -1f,
+)
+
+/** 预取到的直链（带时间戳，临播校验过期） */
+data class ResolvedAudio(
+    val audio: ChapterAudio,
+    val resolvedAtMs: Long,
+)
+
+class PrefetchManager(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scheduleJob: Job? = null
+    private val resolved = ConcurrentHashMap<String, ResolvedAudio>()
+    private val activeKeys = ConcurrentHashMap.newKeySet<String>()
+    /** 用户手动下载的 key：与预缓冲同一 DownloadManager/缓存，但不被预取调度取消 */
+    private val manualKeys = ConcurrentHashMap.newKeySet<String>()
+
+    /** 状态回调（UI 层镜像到 Compose state）：key=bookId:chapterIndex */
+    var onStateChanged: ((String, PrefetchState?) -> Unit)? = null
+
+    private val downloadManager: DownloadManager by lazy {
+        DownloadManager(
+            context,
+            StandaloneDatabaseProvider(context),
+            PrefetchCache.getCache(context),
+            PrefetchCache.upstreamFactory(),
+            Executors.newFixedThreadPool(2),
+        ).apply {
+            maxParallelDownloads = 2
+            addListener(object : DownloadManager.Listener {
+                override fun onDownloadChanged(
+                    downloadManager: DownloadManager,
+                    download: Download,
+                    finalException: Exception?,
+                ) {
+                    val key = download.request.id
+                    val state = when (download.state) {
+                        Download.STATE_COMPLETED ->
+                            PrefetchState(PrefetchStatus.Cached, 100f)
+                        Download.STATE_FAILED ->
+                            PrefetchState(PrefetchStatus.Failed)
+                        Download.STATE_REMOVING -> null
+                        else -> PrefetchState(
+                            PrefetchStatus.Downloading,
+                            download.percentDownloaded,
+                        )
+                    }
+                    onStateChanged?.invoke(key, state)
+                }
+
+                override fun onDownloadRemoved(
+                    downloadManager: DownloadManager,
+                    download: Download,
+                ) {
+                    onStateChanged?.invoke(download.request.id, null)
+                }
+            })
+            resumeDownloads()
+        }
+    }
+
+    private fun isWifi(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    /**
+     * 预取 [fromChapter] 后面 [count] 集。换书/跳集时再次调用即取消
+     * 不在新范围内的未完成预取；count=0 表示关预缓冲（全取消）。
+     * [provider] 是源 resolveAudio（第二阶段注入），未注入时不做事。
+     */
+    fun schedule(
+        bookId: String,
+        fromChapter: Int,
+        count: Int,
+        lastChapterIndex: Int,
+        wifiOnly: Boolean,
+        provider: (suspend (String, Int) -> ChapterAudio?)?,
+    ) {
+        scheduleJob?.cancel()
+        val wanted = (1..count)
+            .map { fromChapter + it }
+            .filter { it <= lastChapterIndex }
+            .map { PrefetchCache.cacheKey(bookId, it) }
+            .toSet()
+        // 取消无关预取（换书/跳集/关预缓冲），已完成的留缓存待 LRU
+        activeKeys.filter { it !in wanted }.forEach { key ->
+            runCatching { downloadManager.removeDownload(key) }
+            activeKeys.remove(key)
+            onStateChanged?.invoke(key, null)
+        }
+        if (count <= 0 || provider == null || wanted.isEmpty()) return
+        scheduleJob = scope.launch {
+            val wifi = isWifi()
+            for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
+                val key = PrefetchCache.cacheKey(bookId, index)
+                val audio = runCatching { provider(bookId, index) }.getOrNull()
+                    ?: continue
+                resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
+                PrefetchCache.registerHeaders(audio.url, audio.headers)
+                // 已手动下载/下载中：不重复 addDownload 冲掉其状态
+                if (key in manualKeys) continue
+                if (wifiOnly && !wifi) {
+                    // 流量保护：只预取地址，不下音频
+                    onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.AddressOnly))
+                    continue
+                }
+                activeKeys.add(key)
+                onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Downloading, 0f))
+                runCatching {
+                    downloadManager.addDownload(
+                        DownloadRequest.Builder(key, Uri.parse(audio.url))
+                            .setCustomCacheKey(key)
+                            .build(),
+                    )
+                }.onFailure {
+                    onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Failed))
+                }
+            }
+        }
+    }
+
+    /** 缓存真实占用（字节） */
+    fun cacheUsageBytes(): Long = PrefetchCache.usageBytes(context)
+
+    /**
+     * 清理缓存：先取消全部预下载并清状态，再真删缓存文件，
+     * 返回清理后占用（应为 0）。已缓冲标识随状态回调一并清掉。
+     */
+    fun clearCache(): Long {
+        scheduleJob?.cancel()
+        runCatching {
+            downloadManager.currentDownloads.map { it.request.id }
+                .forEach { id -> runCatching { downloadManager.removeDownload(id) } }
+        }
+        (activeKeys + manualKeys).forEach { key -> onStateChanged?.invoke(key, null) }
+        activeKeys.clear()
+        manualKeys.clear()
+        resolved.clear()
+        PrefetchCache.clear(context)
+        return PrefetchCache.usageBytes(context)
+    }
+
+    /**
+     * 手动下载一集（详情目录/播放器「下载本集」）：与预缓冲同一
+     * DownloadManager + SimpleCache、同一 customCacheKey，下载完播放秒开；
+     * 状态经 onStateChanged 回调（Downloading 百分比 / Cached / Failed）。
+     * 调用方先 resolveAudio 拿直链+请求头（见 AppViewModel.toggleDownload）。
+     */
+    fun downloadChapter(bookId: String, chapterIndex: Int, audio: ChapterAudio) {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+        resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
+        PrefetchCache.registerHeaders(audio.url, audio.headers)
+        manualKeys.add(key)
+        // 已是预取任务时转手动管理，免得换书/跳集调度把它取消掉
+        activeKeys.remove(key)
+        onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Downloading, 0f))
+        runCatching {
+            downloadManager.addDownload(
+                DownloadRequest.Builder(key, Uri.parse(audio.url))
+                    .setCustomCacheKey(key)
+                    .build(),
+            )
+        }.onFailure {
+            manualKeys.remove(key)
+            onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Failed))
+        }
+    }
+
+    /** 删除手动下载（连缓存内容一起删，DownloadManager 负责清理） */
+    fun removeDownload(bookId: String, chapterIndex: Int) {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+        manualKeys.remove(key)
+        activeKeys.remove(key)
+        runCatching { downloadManager.removeDownload(key) }
+        onStateChanged?.invoke(key, null)
+    }
+
+    /**
+     * 启动时恢复下载状态：读 DownloadManager 索引里已有任务
+     * （含上次进程留下的已完成/未完成），key -> 状态。
+     * 未完成任务 DownloadManager.resumeDownloads 会自动续下。
+     */
+    fun currentDownloadStates(): Map<String, PrefetchState> = runCatching {
+        downloadManager.currentDownloads.associate { download ->
+            val state = when (download.state) {
+                Download.STATE_COMPLETED -> PrefetchState(PrefetchStatus.Cached, 100f)
+                Download.STATE_FAILED -> PrefetchState(PrefetchStatus.Failed)
+                else -> PrefetchState(PrefetchStatus.Downloading, download.percentDownloaded)
+            }
+            download.request.id to state
+        }
+    }.getOrDefault(emptyMap())
+
+    /**
+     * 临播取地址：预取地址未过期（10 分钟内）直接用，过期或没有
+     * 重新 resolveAudio 校验刷新。已缓冲进缓存的集播放时按
+     * customCacheKey 命中缓存，地址过期也不影响秒开。
+     */
+    suspend fun freshAudio(
+        bookId: String,
+        chapterIndex: Int,
+        provider: (suspend (String, Int) -> ChapterAudio?)?,
+    ): ChapterAudio? {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+        val cached = resolved[key]
+        if (cached != null &&
+            System.currentTimeMillis() - cached.resolvedAtMs < ADDRESS_TTL_MS
+        ) {
+            return cached.audio
+        }
+        val audio = provider?.let { runCatching { it(bookId, chapterIndex) }.getOrNull() }
+            ?: return cached?.audio
+        resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
+        PrefetchCache.registerHeaders(audio.url, audio.headers)
+        return audio
+    }
+
+    companion object {
+        /** 直链有效期假设 10 分钟，临播超过则刷新校验 */
+        const val ADDRESS_TTL_MS = 10 * 60 * 1000L
+    }
+}

@@ -1,0 +1,451 @@
+package io.github.aaa0820.audiobook.source
+
+import com.dokar.quickjs.QuickJs
+import com.dokar.quickjs.binding.function
+import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.Chapter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
+
+/**
+ * 源运行时实现：JS 模块走 QuickJS 沙箱，声明式 JSON 模块走 DeclarativeInterpreter，
+ * 按 source.isJavascript 分流，对外同一套 SourceEngine 接口。
+ *
+ * JS 绑定层（单宿主函数方案）：
+ *  - 只暴露一个宿主函数 __hostCall(name, json) -> json 字符串；
+ *    JS prelude 在脚本前注入，构造 ctx，http/request/html/md5 等全部转 __hostCall 同步调用
+ *  - prelude + 脚本 + 入口调用拼在同一次 evaluate 里（脚本顶层 const/let 不跨段保留）
+ *  - 入口结果 JSON.stringify 后以字符串取回，再走 SourceMapping 映射
+ *  - 专用单线程 dispatcher 串行执行；每次调用新建 QuickJs 实例、用完 close（隔离状态），
+ *    memoryLimit 64MB、maxStackSize 256KB（1.1.4 默认 1MB 栈在 1MB 线程栈上递归会崩进程）、
+ *    evaluationTimeoutMillis 与总超时同为入口预算（见 timeoutBudgetMs）：
+ *    模块 scriptTimeoutMs 上限 10s 是元气格式值，但 2026-12-24 本机联调实测
+ *    官方源 search 12.5–22.8s、details 多页抓章 6–94s（6209 章），
+ *    同步 http 阻塞在宿主函数里，硬卡 10s 会误杀正常源，故预算放宽到
+ *    details 180s / 其余 90s，socket 层连接 10s/读 15s 兜底单请求
+ *  - 沙箱：除 __hostCall 外不暴露文件/反射/系统；脚本只从已导入 .yqp 包内按
+ *    scriptPath 读取，512KB 上限运行时再查一次，解析结果按包路径+修改时间缓存
+ *
+ * 错误映射中文：脚本抛错带源名+入口+原始 message（截断 300 字）；
+ * HTTP 非 2xx 不直接抛（脚本自己判断），连接失败抛中文（见 SourceHttp）。
+ */
+class QuickJsSourceEngine : SourceEngine {
+
+    private val jsDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scriptCache = ConcurrentHashMap<String, String>()
+
+    override suspend fun search(source: InstalledSource, keyword: String, page: Int): List<Book> {
+        if (!source.isJavascript) {
+            return withSourceTimeout(source, "search") {
+                withContext(jsDispatcher) { DeclarativeInterpreter.search(source, keyword, page) }
+            }
+        }
+        val json = callJs(source, "search", ctxFields(keyword = keyword, page = page))
+        return SourceMapping.mapBookList(source.key, source.name, source.module.baseUrl, json)
+    }
+
+    override suspend fun discover(source: InstalledSource, categoryId: String, page: Int): List<Book> {
+        if (!source.isJavascript) {
+            return withSourceTimeout(source, "discover") {
+                withContext(jsDispatcher) { DeclarativeInterpreter.discover(source, categoryId, page) }
+            }
+        }
+        val json = callJs(source, "discover", ctxFields(categoryId = categoryId, page = page))
+        return SourceMapping.mapBookList(source.key, source.name, source.module.baseUrl, json)
+    }
+
+    override suspend fun details(source: InstalledSource, book: Book): BookDetail {
+        if (!source.isJavascript) {
+            return withSourceTimeout(source, "details") {
+                withContext(jsDispatcher) { DeclarativeInterpreter.details(source, book) }
+            }
+        }
+        val json = callJs(source, "details", ctxFields(book = book))
+        return SourceMapping.mapDetails(source.key, source.name, source.module.baseUrl, book, json)
+    }
+
+    override suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
+        if (!source.isJavascript) {
+            return withSourceTimeout(source, "resolveAudio") {
+                withContext(jsDispatcher) { DeclarativeInterpreter.resolveAudio(source, book, chapter) }
+            }
+        }
+        val json = callJs(source, "resolveAudio", ctxFields(book = book, chapter = chapter))
+        return SourceMapping.mapAudio(source.module.baseUrl, json)
+    }
+
+    override suspend fun subtitles(source: InstalledSource, book: Book, chapter: Chapter): List<SubtitleLine> {
+        if (!source.isJavascript) return emptyList()
+        val json = callJs(
+            source,
+            "subtitles",
+            ctxFields(book = book, chapter = chapter),
+            missingEntryAsEmpty = true,
+        )
+        if (json.isEmpty()) return emptyList()
+        return SourceMapping.parseSubtitles(json)
+    }
+
+    /* ---------------- JS 执行 ---------------- */
+
+    private suspend fun <T> withSourceTimeout(
+        source: InstalledSource,
+        entry: String,
+        block: suspend () -> T,
+    ): T {
+        val totalMs = timeoutBudgetMs(entry)
+        return withTimeoutOrNull(totalMs) { block() }
+            ?: throw IllegalStateException("源「${source.name}」$entry 超时（${totalMs}ms）")
+    }
+
+    /** 入口总预算：details 多页抓章最慢给 180s，其余 90s（联调实测见类注释） */
+    private fun timeoutBudgetMs(entry: String): Long =
+        if (entry == "details") 180_000L else 90_000L
+
+    /**
+     * 执行一次 JS 入口，返回入口结果的 JSON 字符串。
+     * missingEntryAsEmpty=true 时脚本没有该入口返回空串（subtitles 用），否则抛中文错。
+     */
+    private suspend fun callJs(
+        source: InstalledSource,
+        entry: String,
+        fields: JSONObject,
+        missingEntryAsEmpty: Boolean = false,
+    ): String {
+        val script = withContext(jsDispatcher) { loadScript(source) }
+        val code = PRELUDE.replaceFirst(FIELDS_PLACEHOLDER, fields.toString()) +
+            "\n;\n" + script + "\n;\n" + invocation(entry)
+        val result = withSourceTimeout(source, entry) {
+            val quickJs = QuickJs.create(jsDispatcher)
+            try {
+                quickJs.memoryLimit = 64L * 1024 * 1024
+                quickJs.maxStackSize = 256L * 1024
+                quickJs.evaluationTimeoutMillis = timeoutBudgetMs(entry).toInt()
+                quickJs.function<String>("__hostCall") { args ->
+                    hostCall(source, args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String ?: "{}")
+                }
+                quickJs.evaluate<String>(code, source.scriptPath ?: "${source.moduleId}.js")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw mapJsError(source, entry, e)
+            } finally {
+                try {
+                    quickJs.close()
+                } catch (ignored: Exception) {
+                    // 关闭失败不掩盖原始结果/错误
+                }
+            }
+        }
+        if (result == MISSING_ENTRY) {
+            if (missingEntryAsEmpty) return ""
+            throw IllegalStateException("源「${source.name}」不支持 $entry（脚本没有 $entry 入口）")
+        }
+        return result
+    }
+
+    private fun mapJsError(source: InstalledSource, entry: String, e: Exception): Exception {
+        val raw = (e.message ?: e.javaClass.simpleName).trim()
+        if (raw.contains("interrupt", ignoreCase = true) ||
+            raw.contains("timeout", ignoreCase = true)
+        ) {
+            return IllegalStateException(
+                "源「${source.name}」$entry 脚本超时（${timeoutBudgetMs(entry)}ms）",
+                e,
+            )
+        }
+        return IllegalStateException(
+            "源「${source.name}」$entry 执行失败：${raw.take(300)}",
+            e,
+        )
+    }
+
+    private fun invocation(entry: String): String =
+        """
+        (function () {
+          var __fn = (typeof $entry === "function") ? $entry : null;
+          if (!__fn) return "$MISSING_ENTRY";
+          var __result = __fn(__ctx);
+          if (__result && typeof __result.then === "function") {
+            throw new Error("源脚本返回了 Promise，本运行时只支持同步返回");
+          }
+          return JSON.stringify(__result === undefined ? null : __result);
+        })()
+        """.trimIndent()
+
+    /** ctx 字段：book 必须存在不判空（官方喜马拉雅直接用 ctx.book.title） */
+    private fun ctxFields(
+        keyword: String = "",
+        page: Int = 1,
+        categoryId: String = "",
+        book: Book? = null,
+        chapter: Chapter? = null,
+    ): JSONObject {
+        val fields = JSONObject()
+            .put("keyword", keyword)
+            .put("page", page)
+            .put("categoryId", categoryId)
+            .put("bookUrl", book?.bookUrl ?: "")
+            .put("chapterUrl", chapter?.url ?: "")
+            .put("urlAsIs", chapter?.urlAsIs ?: book?.urlAsIs ?: false)
+            .put(
+                "book",
+                JSONObject()
+                    .put("title", book?.title ?: "")
+                    .put("author", book?.author ?: "")
+                    .put("narrator", book?.narrator ?: "")
+                    .put("cover", book?.coverUrl ?: "")
+                    .put("description", book?.intro ?: ""),
+            )
+        if (chapter != null) {
+            fields.put(
+                "chapter",
+                JSONObject()
+                    .put("title", chapter.title)
+                    .put("url", chapter.url)
+                    .put("duration", chapter.durationSec),
+            )
+        }
+        return fields
+    }
+
+    /* ---------------- 宿主函数 ---------------- */
+
+    /** __hostCall(name, json) -> json 字符串；抛错会变成 JS 异常，脚本可 catch */
+    private fun hostCall(source: InstalledSource, name: String, json: String): String {
+        val payload = try {
+            JSONObject(json.ifEmpty { "{}" })
+        } catch (e: Exception) {
+            JSONObject()
+        }
+        return try {
+            when (name) {
+                "http" -> {
+                    val response = SourceHttp.executeOptions(source.module, payload)
+                    JSONObject()
+                        .put("status", response.status)
+                        .put("headers", JSONObject(response.headers))
+                        .put("body", response.body)
+                        .put("finalUrl", response.finalUrl)
+                        .toString()
+                }
+                "htmlExtract" -> {
+                    val attr = if (payload.isNull("attr")) null else payload.optString("attr")
+                    val values = HtmlEngine.extract(
+                        payload.optString("html"),
+                        payload.optString("selector"),
+                        attr?.ifEmpty { null },
+                    )
+                    JSONObject().put("value", JSONArray(values)).toString()
+                }
+                "md5" -> valueJson(SourceCrypto.md5(payload.optString("text")))
+                "sha256" -> valueJson(SourceCrypto.sha256(payload.optString("text")))
+                "base64Encode" -> valueJson(SourceCrypto.base64Encode(payload.optString("text")))
+                "base64Decode" -> valueJson(SourceCrypto.base64Decode(payload.optString("text")))
+                "aesEcbDecrypt" -> valueJson(
+                    SourceCrypto.aesEcbDecrypt(
+                        payload.optString("cipher"),
+                        payload.optString("key"),
+                    ),
+                )
+                "aesEcbEncrypt" -> valueJson(
+                    SourceCrypto.aesEcbEncrypt(
+                        payload.optString("text"),
+                        payload.optString("key"),
+                    ),
+                )
+                "desDecrypt" -> valueJson(
+                    SourceCrypto.desDecrypt(
+                        payload.optString("cipher"),
+                        payload.optString("key"),
+                    ),
+                )
+                "desEncrypt" -> valueJson(
+                    SourceCrypto.desEncrypt(
+                        payload.optString("text"),
+                        payload.optString("key"),
+                    ),
+                )
+                "log" -> "{}"
+                else -> throw IllegalStateException("源调用了不支持的宿主能力：$name")
+            }
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(
+                "宿主能力 $name 执行失败：${(e.message ?: e.javaClass.simpleName).take(200)}",
+                e,
+            )
+        }
+    }
+
+    private fun valueJson(value: String): String = JSONObject().put("value", value).toString()
+
+    /* ---------------- 脚本加载 ---------------- */
+
+    private fun loadScript(source: InstalledSource): String {
+        val packageFile = File(source.packagePath)
+        if (!packageFile.isFile) {
+            throw IllegalStateException("源「${source.name}」包文件不存在：${source.packagePath}")
+        }
+        val scriptPath = source.scriptPath ?: resolveScriptPath(source, packageFile)
+        val cacheKey = "${source.packagePath}|$scriptPath|" +
+            "${packageFile.lastModified()}|${packageFile.length()}"
+        scriptCache[cacheKey]?.let { return it }
+        val bytes = try {
+            ZipFile(packageFile).use { zip ->
+                val entry = zip.getEntry(scriptPath)
+                    ?: throw IllegalStateException(
+                        "源「${source.name}」包里没有脚本：$scriptPath",
+                    )
+                zip.getInputStream(entry).readBytes()
+            }
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(
+                "源「${source.name}」脚本读取失败：${e.message ?: e.javaClass.simpleName}",
+                e,
+            )
+        }
+        if (bytes.size > MAX_SCRIPT_BYTES) {
+            throw IllegalStateException("源「${source.name}」脚本超过 512KB 上限：$scriptPath")
+        }
+        val script = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        if (scriptCache.size > 16) scriptCache.clear()
+        scriptCache[cacheKey] = script
+        return script
+    }
+
+    /** 旧存储数据没有 scriptPath 时回退：重新解析包，按 pluginId/moduleId 找脚本路径 */
+    private fun resolveScriptPath(source: InstalledSource, packageFile: File): String {
+        val parsed = try {
+            YqpParser.parse(packageFile.readBytes())
+        } catch (e: Exception) {
+            throw IllegalStateException(
+                "源「${source.name}」包解析失败：${e.message ?: e.javaClass.simpleName}",
+                e,
+            )
+        }
+        for (plugin in parsed.plugins) {
+            if (plugin.manifest.id != source.pluginId) continue
+            for (parsedModule in plugin.modules) {
+                if (parsedModule.module.id == source.moduleId) {
+                    return parsedModule.scriptPath
+                        ?: throw IllegalStateException("源「${source.name}」不是 JS 模块")
+                }
+            }
+        }
+        throw IllegalStateException("源「${source.name}」在包里找不到对应模块")
+    }
+
+    private companion object {
+        const val MAX_SCRIPT_BYTES = 512 * 1024
+        const val MISSING_ENTRY = "__MISSING_ENTRY__"
+        const val FIELDS_PLACEHOLDER = "__FIELDS_JSON__"
+
+        /**
+         * JS prelude：构造 ctx，全部能力转 __hostCall 同步调用。
+         * 注意不要在里面写 Kotlin 模板占位符形态的字符序列。
+         */
+        val PRELUDE: String = """
+            var __host = __hostCall;
+            function __call(name, payload) {
+              var raw = __host(name, JSON.stringify(payload || {}));
+              return raw ? JSON.parse(raw) : null;
+            }
+            function __wrapResponse(r) {
+              r.json = function () { return JSON.parse(r.body); };
+              return r;
+            }
+            function __doRequest(options) {
+              return __wrapResponse(__call("http", options || {}));
+            }
+            function __httpRequest(urlOrOptions, opts, method) {
+              var options = {};
+              var source = null;
+              if (typeof urlOrOptions === "string") {
+                options.url = urlOrOptions;
+                source = opts || {};
+              } else {
+                source = urlOrOptions || {};
+              }
+              for (var k in source) options[k] = source[k];
+              if (method) options.method = method;
+              if (!options.method) options.method = "GET";
+              return __doRequest(options);
+            }
+            var __fields = __FIELDS_JSON__;
+            var __ctx = {};
+            for (var __fk in __fields) __ctx[__fk] = __fields[__fk];
+            if (!__ctx.book) {
+              __ctx.book = { title: "", author: "", narrator: "", cover: "", description: "" };
+            }
+            __ctx.request = function (options) { return __httpRequest(options, null, null); };
+            __ctx.http = {
+              get: function (url, opts) { return __httpRequest(url, opts, "GET"); },
+              post: function (url, opts) {
+                if (typeof opts === "string") opts = { body: opts };
+                return __httpRequest(url, opts, "POST");
+              },
+              request: function (urlOrOptions, opts) {
+                return __httpRequest(urlOrOptions, opts, null);
+              }
+            };
+            __ctx.json = {
+              parse: function (text) { return JSON.parse(text); },
+              stringify: function (value) { return JSON.stringify(value); }
+            };
+            __ctx.html = {
+              extract: function (html, selector, attr) {
+                return __call("htmlExtract", {
+                  html: String(html),
+                  selector: String(selector),
+                  attr: attr === undefined ? null : attr
+                }).value;
+              }
+            };
+            __ctx.md5 = function (text) { return __call("md5", { text: String(text) }).value; };
+            __ctx.sha256 = function (text) {
+              return __call("sha256", { text: String(text) }).value;
+            };
+            __ctx.base64 = {
+              encode: function (text) {
+                return __call("base64Encode", { text: String(text) }).value;
+              },
+              decode: function (text) {
+                return __call("base64Decode", { text: String(text) }).value;
+              }
+            };
+            __ctx.aesEcbDecrypt = function (cipher, key) {
+              return __call("aesEcbDecrypt", { cipher: String(cipher), key: String(key) }).value;
+            };
+            __ctx.aesEcbEncrypt = function (text, key) {
+              return __call("aesEcbEncrypt", { text: String(text), key: String(key) }).value;
+            };
+            __ctx.desDecrypt = function (cipher, key) {
+              return __call("desDecrypt", { cipher: String(cipher), key: String(key) }).value;
+            };
+            __ctx.desEncrypt = function (text, key) {
+              return __call("desEncrypt", { text: String(text), key: String(key) }).value;
+            };
+            __ctx.des = function (cipher, key) { return __ctx.desDecrypt(cipher, key); };
+            __ctx.des.decrypt = __ctx.desDecrypt;
+            __ctx.des.encrypt = __ctx.desEncrypt;
+            var console = {
+              log: function () {},
+              info: function () {},
+              warn: function () {},
+              error: function () {},
+              debug: function () {}
+            };
+        """.trimIndent()
+    }
+}
