@@ -853,7 +853,7 @@ private fun PlayerIconTool(
     }
 }
 
-''/** 功能行带小字入口（照参考图）：图标 28dp + 小字 13sp 中等字重，开启态橙色。 */
+/** 功能行带小字入口（照参考图）：图标 28dp + 小字 13sp 中等字重，开启态橙色。 */
 @Composable
 private fun PlayerLabeledTool(
     icon: ImageVector,
