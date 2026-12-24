@@ -11,6 +11,7 @@ plugins {
 // 单测报告以 ::error:: 注解打印（Actions 日志需登录，注解可公开查）。
 gradle.projectsLoaded {
     println("::add-matcher::kotlin-matcher.json")
+    println("e: matcher-self-test")
 }
 gradle.buildFinished {
     val failure = this.failure ?: return@buildFinished
