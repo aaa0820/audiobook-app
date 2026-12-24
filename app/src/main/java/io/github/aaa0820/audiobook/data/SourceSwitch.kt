@@ -106,9 +106,11 @@ originalIndex: Int,
 originalCount: Int,
 ): Int {
 if (chapters.isEmpty()) return -1
-val ep = episodeNumber(originalTitle)?: (originalIndex + 1)
-val byEpisode = chapters.indexOfFirst { episodeNumber(it.title) == ep}
+val ep = episodeNumber(originalTitle)
+if (ep != null) {
+val byEpisode = chapters.indexOfFirst { episodeNumber(it.title) == ep }
 if (byEpisode >= 0) return byEpisode
+}
 val target = normalizeChapterTitle(originalTitle)
 if (target.isNotEmpty()) {
 val exact = chapters.indexOfFirst { normalizeChapterTitle(it.title) == target}
