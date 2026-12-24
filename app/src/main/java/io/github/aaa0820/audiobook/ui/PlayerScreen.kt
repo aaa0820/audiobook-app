@@ -246,7 +246,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) {
                     Text(
                         "${fmtTime(vm.player.positionSec)} / ${fmtTime(durationSec)}",
-                        color = Color.Black.copy(alpha = 0.75f), fontSize = 11.5.sp,
+                        color = bgColor, fontSize = 11.5.sp,
                         maxLines = 1,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
