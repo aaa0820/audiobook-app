@@ -1100,6 +1100,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var playerError by mutableStateOf<String?>(null)
         private set
 
+    /** 当前集字幕行（源实现 subtitles 才有；无字幕为空，播放器不占位） */
+    val subtitleLines = mutableStateListOf<io.github.aaa0820.audiobook.source.SubtitleLine>()
+    val currentSubtitle: String?
+        get() {
+            if (subtitleLines.isEmpty()) return null
+            val pos = player.positionSec.toDouble()
+            return subtitleLines.lastOrNull { pos >= it.startSec && pos < it.endSec }?.text
+                ?: subtitleLines.lastOrNull { pos >= it.startSec }?.text
+        }
+
     val currentBook: Book? get() = playerBook
     val currentChapters: List<Chapter> get() = playerChapters
     val currentChapter: Chapter? get() = playerChapters.getOrNull(player.chapterIndex)
@@ -1294,11 +1304,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerLoading = false
         advancing = false
         flushProgress(markPlayed = true)
+        loadSubtitles(book, chapter)
         ensureSkipAnalysis()
         schedulePrefetch()
         if (introNotice && startSec > 0) {
             showSkipNotice("已跳过片头 ${fmtTime(startSec)}") {
                 seek(0f)
+            }
+        }
+    }
+
+    private fun loadSubtitles(book: Book, chapter: Chapter) {
+        subtitleLines.clear()
+        val source = sourceByKey(book.sourceKey) ?: currentSource ?: return
+        viewModelScope.launch {
+            val lines = runCatching { engine.subtitles(source, book, chapter) }
+                .getOrDefault(emptyList())
+            // 期间切了集，丢弃过期字幕
+            if (playerBook?.id == book.id && currentChapter?.index == chapter.index) {
+                subtitleLines.clear()
+                subtitleLines.addAll(lines)
             }
         }
     }

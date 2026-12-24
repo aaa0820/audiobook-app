@@ -1,6 +1,11 @@
 package io.github.aaa0820.audiobook.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.foundation.background
@@ -72,9 +77,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,11 +101,12 @@ private val PlayerOrange = Color(0xFFF59A5C)
 private val SKIP_OPTIONS = listOf(0, 15, 30, 60)
 
 /**
- * 播放器页（照用户 2026-12-24 新参考图，取代上一版）：
- * 顶部收起左/书名居中/更多右，来源标签，方形圆角封面，章节名居中大字+
- * 作者·主播，功能行五入口（定时/跳过头尾/倍速/目录/加入书架，全部真功能），
- * 进度大圆点+两端时长，控制行 -15/上一集/大橙圆播放/下一集/+15。
- * 背景封面取色压深；播完默认顺序连播，无连播模式入口。
+ * 播放器页（用户 2026-12-24 拍板沉浸全屏封面，照喜马拉雅沉浸页）：
+ * 封面铺满全屏裁切 + 底部渐变压暗；顶部只留收起/来源/更多；
+ * 底部章节名大字、书名+已收藏标、字幕当前句（有字幕才显示）；
+ * 点按封面显隐控制层（功能行定时/跳过头尾/倍速/目录/加入书架、
+ * 进度、±15/上下集/大播放键，全部真功能）。无弹幕/在听人数。
+ * 播完默认顺序连播，无连播模式入口。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -136,23 +142,51 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     val sheetColor = darkenForContrast(baseColor, 0.38f)
     val sheetAccent = lighten(darkenForContrast(baseColor, 0.18f), 0.28f)
 
+    var controlsVisible by remember { mutableStateOf(true) }
     Box(Modifier.fillMaxSize().background(bgColor)) {
         if (book.coverUrl != null) {
+            // 沉浸全屏封面：裁切填满，不模糊
             AsyncImage(
                 model = book.coverUrl,
-                contentDescription = null,
+                contentDescription = book.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(48.dp),
+                modifier = Modifier.fillMaxSize(),
             )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        } else {
+            Column(Modifier.fillMaxSize().padding(28.dp)) {
+                Spacer(Modifier.weight(1f))
+                Text(
+                    book.title, color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 40.sp, fontWeight = FontWeight.Bold, lineHeight = 52.sp,
+                )
+                Spacer(Modifier.weight(1.4f))
+            }
         }
+        // 底部渐变压暗保底部白字，顶部轻压保状态栏/顶栏可读
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.35f),
+                    0.25f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.82f),
+                ),
+            ),
+        )
+        // 点按封面显隐控制层
+        Box(
+            Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { controlsVisible = !controlsVisible },
+        )
 
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(padding)
                 .padding(horizontal = 24.dp)
                 .padding(top = 14.dp, bottom = 20.dp),
         ) {
-            // 顶部：收起箭头左、书名居中（点回详情）、更多右（竖三点）
+            // 顶部只留：收起左 / 来源胶囊 / 更多右（无弹幕、无在听人数）
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.goBack() }, modifier = Modifier.offset(x = (-12).dp)) {
                     Icon(
@@ -162,16 +196,17 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         modifier = Modifier.size(30.dp),
                     )
                 }
-                Text(
-                    book.title,
-                    color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { vm.openDetail(book) }
-                        .padding(vertical = 6.dp),
-                )
+                if (book.sourceName.isNotEmpty()) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("来源：", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                        Text(book.sourceName, color = PlayerOrange, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
                 IconButton(onClick = { panel = Panel.More }, modifier = Modifier.offset(x = 12.dp)) {
                     Icon(
                         Icons.Rounded.MoreVert,
@@ -185,45 +220,65 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     vm.playerError ?: "正在加载…",
-                    color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1,
                 )
             }
-            Spacer(Modifier.weight(0.7f))
-            // 来源标签：来源：源名（源名橙色），半透深底胶囊居中
-            if (book.sourceName.isNotEmpty()) {
-                Row(
-                    Modifier.align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.18f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text("来源：", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
-                    Text(book.sourceName, color = PlayerOrange, fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(14.dp))
-            }
-            SquareCover(book)
             Spacer(Modifier.weight(1f))
-            // 章节名居中大字、作者·主播小字
+            // 底部信息（控制层隐藏时仍显示，照沉浸页）：章节大字、书名+已收藏、字幕句
             Text(
                 chapter?.title ?: vm.playerChapterTitle
                     .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
-                color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp,
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { vm.openDetail(book) }
+                    .padding(vertical = 2.dp),
             )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                listOf(book.author, book.narrator).filter { it.isNotEmpty() }
-                    .joinToString(" · "),
-                color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    book.title,
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (vm.isInShelf(book.id)) {
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text("已收藏", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                    }
+                }
+            }
+            val byline = listOf(book.author, book.narrator)
+                .filter { it.isNotEmpty() }.joinToString(" · ")
+            if (byline.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    byline, color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            vm.currentSubtitle?.let { subtitle ->
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    subtitle,
+                    color = Color.White.copy(alpha = 0.92f), fontSize = 17.sp,
+                    lineHeight = 25.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // 控制层：点按封面显隐
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column {
+            Spacer(Modifier.height(20.dp))
             // 功能行五入口：定时/跳过头尾（开启橙）/倍速/目录/加入书架
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 BottomTool(
@@ -316,6 +371,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         (vm.player.positionSec + 15f)
                             .coerceAtMost(durationSec.coerceAtLeast(0).toFloat()),
                     )
+                }
+            }
                 }
             }
         }
@@ -568,40 +625,6 @@ private fun SkipSettingRow(
                 inactiveColor = Color.White.copy(alpha = 0.12f),
                 inactiveTextColor = Color.White.copy(alpha = 0.78f),
             ) { onManual(sec) }
-        }
-    }
-}
-
-@Composable
-private fun SquareCover(book: Book) {
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = 52.dp).aspectRatio(1f)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(book.coverColor)),
-    ) {
-        if (book.coverUrl != null) {
-            AsyncImage(
-                model = book.coverUrl,
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Column(Modifier.fillMaxSize().padding(22.dp)) {
-                Text(
-                    book.title,
-                    color = Color.White,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 40.sp,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "${book.author} 著",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 13.sp,
-                )
-            }
         }
     }
 }
