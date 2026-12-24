@@ -26,7 +26,7 @@ import java.io.File
  * 含源异常数据（空字段/空标签/超长标题/坏封面地址/错误态）。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w412dp-h915dp")
 class DetailRenderTest {
 
     @get:Rule
