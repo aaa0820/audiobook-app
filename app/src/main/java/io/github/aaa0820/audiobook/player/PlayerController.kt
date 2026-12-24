@@ -25,6 +25,48 @@ data class PlayerUiState(
 )
 
 /**
+ * 播放错误码 -> 中文提示。绝不透传 PlaybackException.message（英文技术信息），
+ * 只按 errorCode 分类给用户能懂、能照做的话。
+ */
+internal fun playbackErrorMessage(errorCode: Int): String = when (errorCode) {
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+    PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    PlaybackException.ERROR_CODE_TIMEOUT,
+    -> "这一集加载失败，检查网络或换一集试试"
+
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    -> "这一集的音频格式不支持，换一集或换个源试试"
+
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    -> "这一集的音频解码失败，换一集试试"
+
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+    -> "音频输出失败，检查耳机或重启应用试试"
+
+    else -> when (errorCode) {
+        in 2000..2999 -> "这一集加载失败，检查网络或换一集试试"
+        in 3000..3999 -> "这一集的音频解码失败，换一集试试"
+        in 4000..4999 -> "这一集的音频解码失败，换一集试试"
+        else -> "播放出错，稍后重试或换一集试试"
+    }
+}
+
+/**
  * UI 侧播放控制：连接 PlaybackService 的 MediaController。
  * 第二阶段接真链路：play() 带源 resolveAudio 的直链+请求头真播，
  * 请求头经 PrefetchCache 的 URL 注册表由上游 OkHttp 拦截器注入
@@ -50,7 +92,7 @@ class PlayerController(private val context: Context) {
         override fun onIsPlayingChanged(isPlaying: Boolean) = emit(null)
         override fun onPlaybackStateChanged(playbackState: Int) = emit(null)
         override fun onPlayerError(error: PlaybackException) =
-            emit(error.message ?: "播放出错")
+            emit(playbackErrorMessage(error.errorCode))
 
         private fun emit(error: String?) {
             val c = controller ?: return

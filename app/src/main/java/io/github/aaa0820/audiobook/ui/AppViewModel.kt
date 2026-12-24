@@ -852,7 +852,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         controller.onPlayerEvent = { _, _, _, state, error ->
             when {
                 error != null -> {
-                    playerError = "播放出错：$error"
+                    playerError = error
                     player = player.copy(playing = false)
                     flushProgress()
                 }
