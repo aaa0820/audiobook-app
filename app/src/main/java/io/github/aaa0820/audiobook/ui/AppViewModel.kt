@@ -72,8 +72,8 @@ import java.security.MessageDigest
 import java.time.LocalDate
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
- *  History/Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Search, Detail, Player, Profile, History, Sources, PlaybackSettings, Level, Achievement }
+ *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
+enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Profile, Sources, PlaybackSettings, Level, Achievement }
 
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
@@ -93,7 +93,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var playerOrigin: Screen? = null
     /** 列表滚动状态放 VM，详情返回列表时保留滚动位置 */
     val homeListState = LazyListState()
+    val categoryListState = LazyListState()
     val shelfListState = LazyListState()
+    /** 书架页分区：0=书架藏书 1=播放历史（用户 2026-12-24：历史转回书架分开） */
+    var shelfTab by mutableStateOf(0)
     val searchListState = LazyListState()
     val profileListState = LazyListState()
 
@@ -137,6 +140,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         get() = history.groupBy { it.bookKey }
             .map { (_, rows) -> rows.maxBy { it.updatedAt } }
             .sortedByDescending { it.updatedAt }
+
+    /** 删一条播放历史（该书全部集记录） */
+    fun deleteHistory(bookKey: String) {
+        viewModelScope.launch { db.historyDao().deleteByBook(bookKey) }
+    }
 
     /** 某本书累计收听秒数（成就页每本书时长） */
     fun listenedSecOf(bookKey: String): Int =
@@ -603,6 +611,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryHome() = loadHomePage(reset = true)
+
+    /** 首页「查看全部」：进当前分类全部列表（同 homeBooks 分页数据，不切分类） */
+    fun openCategoryList() {
+        if (homeCategory == null) return
+        screen = Screen.CategoryList
+    }
 
     fun loadMoreHome() {
         if (homeLoading || homeLoadingMore || homeEndReached) return

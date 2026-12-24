@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +53,6 @@ import androidx.compose.runtime.LaunchedEffect
 import io.github.aaa0820.audiobook.data.Levels
 import io.github.aaa0820.audiobook.data.ThemeMode
 import io.github.aaa0820.audiobook.data.fmtListen
-import io.github.aaa0820.audiobook.data.fmtRelativeTime
 
 /**
  * 「我的」（用户 2026-12-24 定结构）：顶部假账号卡点进等级页，
@@ -133,11 +131,6 @@ fun ProfileScreen(vm: AppViewModel, padding: PaddingValues) {
             HorizontalDivider(color = Palette.Outline)
         }
         item {
-            MenuRow(
-                Icons.Rounded.History, "播放历史",
-                "${vm.historyBooks.size} 条 · 最近 ${vm.historyBooks.firstOrNull()?.let { fmtRelativeTime(it.updatedAt) } ?: "无"}",
-            ) { vm.screen = Screen.History }
-            HorizontalDivider(color = Palette.Outline)
             MenuRow(
                 Icons.Rounded.Extension, "插件",
                 when {

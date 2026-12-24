@@ -156,6 +156,9 @@ interface HistoryDao {
 
     @Query("DELETE FROM history")
     suspend fun deleteAll()
+
+    @Query("DELETE FROM history WHERE bookKey = :bookKey")
+    suspend fun deleteByBook(bookKey: String)
 }
 
 @Dao

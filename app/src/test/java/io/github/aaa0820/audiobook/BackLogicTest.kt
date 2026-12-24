@@ -33,8 +33,8 @@ class BackLogicTest {
             BackLogic.target(Screen.Detail, Screen.Home, Screen.Search, null),
         )
         assertEquals(
-            Screen.History,
-            BackLogic.target(Screen.Detail, Screen.Profile, Screen.History, null),
+            Screen.Shelf,
+            BackLogic.target(Screen.Detail, Screen.Shelf, Screen.Shelf, null),
         )
         assertEquals(
             Screen.Shelf,
@@ -48,8 +48,17 @@ class BackLogicTest {
             Screen.Home,
             BackLogic.target(Screen.Search, Screen.Home, null, null),
         )
+        // 分类全部列表返回回首页；详情从分类列表进返回回分类列表
+        assertEquals(
+            Screen.Home,
+            BackLogic.target(Screen.CategoryList, Screen.Home, null, null),
+        )
+        assertEquals(
+            Screen.CategoryList,
+            BackLogic.target(Screen.Detail, Screen.Home, Screen.CategoryList, null),
+        )
         for (sub in listOf(
-            Screen.History, Screen.Sources, Screen.PlaybackSettings,
+            Screen.Sources, Screen.PlaybackSettings,
             Screen.Level, Screen.Achievement,
         )) {
             assertEquals(Screen.Profile, BackLogic.target(sub, Screen.Profile, null, null))

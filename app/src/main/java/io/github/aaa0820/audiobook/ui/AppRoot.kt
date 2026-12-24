@@ -69,7 +69,8 @@ import io.github.aaa0820.audiobook.data.fmtTime
 @Composable
 fun AppRoot(vm: AppViewModel) {
     val showChrome = vm.screen == Screen.Home || vm.screen == Screen.Shelf ||
-        vm.screen == Screen.Search || vm.screen == Screen.Profile
+        vm.screen == Screen.Search || vm.screen == Screen.CategoryList ||
+        vm.screen == Screen.Profile
     val hazeState = remember { HazeState() }
     // 系统返回键与界面返回按钮同一套逻辑（BackLogic）；首页双击退出
     val context = LocalContext.current
@@ -106,10 +107,10 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.Home -> HomeScreen(vm, padding)
                 Screen.Shelf -> ShelfScreen(vm, padding)
                 Screen.Search -> SearchScreen(vm, padding)
+                Screen.CategoryList -> CategoryListScreen(vm, padding)
                 Screen.Detail -> DetailScreen(vm, padding)
                 Screen.Player -> PlayerScreen(vm, padding)
                 Screen.Profile -> ProfileScreen(vm, padding)
-                Screen.History -> HistoryScreen(vm, padding)
                 Screen.Sources -> SourcesScreen(vm, padding)
                 Screen.PlaybackSettings -> PlaybackSettingsScreen(vm, padding)
                 Screen.Level -> LevelScreen(vm, padding)
