@@ -86,14 +86,12 @@ import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.cleanBookTitle
-import io.github.aaa0820.audiobook.data.cleanChapterTitle
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import kotlinx.coroutines.delay
 
 private enum class Panel { None, Chapters, Sleep, Speed, Skip }
 
 /** 参考图橙色（来源名/跳过头尾开启/播放键/进度点） */
-private val PlayerOrange = Color(0xFFF59A5C)
 
 
 /**
@@ -146,27 +144,35 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             // drawable.intrinsicWidth<360 误触发模糊底+圆角卡；源图再小也全宽 Crop，
             // 并显式 ImageRequest size(1080) 绕开小图缓存、强制大图解码。
             Box(Modifier.fillMaxWidth().fillMaxHeight(0.50f)) {
+                // 占位书名垫底：封面加载中/失败不再整片空白（详情有封面、播放器空白的真机问题）
+                Box(
+                    Modifier.fillMaxSize().padding(28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        cleanBookTitle(book.title), color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 36.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp,
+                    )
+                }
                 if (book.coverUrl != null) {
                     val context = LocalContext.current
                     var coverAttempt by remember(book.coverUrl) { mutableIntStateOf(0) }
+                    // 第 1 次升大图；失败回退详情同款原图 URL（升尺寸后部分图床 404，
+                    // 原先重试同一坏 URL 三次永远空白）；第 3 次原图绕缓存再试
                     val coverModel = remember(book.coverUrl, coverAttempt) {
-                        coverRequest(context, book, upgradeCoverUrl(book.coverUrl), coverAttempt, sizePx = 1080)
+                        if (coverAttempt == 0) {
+                            coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 1080)
+                        } else {
+                            coverRequest(context, book, book.coverUrl, coverAttempt)
+                        }
                     }
-                    AsyncImage(
-                        model = coverModel,
-                        contentDescription = book.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        onError = { if (coverAttempt < 2) coverAttempt++ },
-                    )
-                } else {
-                    Box(
-                        Modifier.fillMaxSize().padding(28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            book.title, color = Color.White.copy(alpha = 0.9f),
-                            fontSize = 36.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp,
+                    androidx.compose.runtime.key(coverAttempt) {
+                        AsyncImage(
+                            model = coverModel,
+                            contentDescription = book.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            onError = { if (coverAttempt < 2) coverAttempt++ },
                         )
                     }
                 }
@@ -229,7 +235,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     .clickable { vm.manualSwitchSource(candidate) }
                                     .padding(horizontal = 12.dp, vertical = 5.dp),
                             ) {
-                                Text(candidate.sourceName, color = PlayerOrange, fontSize = 12.5.sp)
+                                Text(candidate.sourceName, color = Palette.PlayerAccent, fontSize = 12.sp)
                             }
                         }
                     }
@@ -283,7 +289,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.FastForward,
                         label = "跳过头尾",
                         active = skipOn,
-                        activeColor = PlayerOrange,
+                        activeColor = Palette.PlayerAccent,
                         onLongClick = {
                             if (skipOn) {
                                 vm.setAutoSkipIntro(false)
@@ -387,12 +393,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(notice, color = Color.White, fontSize = 12.5.sp)
+                Text(notice, color = Color.White, fontSize = 12.sp)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "撤销",
-                    color = Color(0xFFFFC24B),
-                    fontSize = 12.5.sp,
+                    color = Palette.Warning,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .clickable { vm.undoSkip() }
@@ -422,7 +428,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = sheetAccent, textColor = Color.White)
                         Spacer(Modifier.height(6.dp))
                         vm.downloadMessage?.let { msg ->
-                            Text(msg, color = PlayerOrange, fontSize = 12.sp)
+                            Text(msg, color = Palette.PlayerAccent, fontSize = 12.sp)
                             Spacer(Modifier.height(6.dp))
                         }
                         LazyColumn(Modifier.height(380.dp)) {
@@ -447,8 +453,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                         Spacer(Modifier.width(8.dp))
                                     }
                                     Text(
-                                        cleanChapterTitle(ch.title),
-                                        fontSize = 14.5.sp,
+                                        stripChapterBookPrefix(book.title, ch.title),
+                                        fontSize = 14.sp,
                                         fontWeight = if (current) {
                                             FontWeight.Bold
                                         } else {
@@ -530,7 +536,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                 AppViewModel.SkipStatus.Failed -> "未识别到共同片头片尾，用手动秒数"
                                 AppViewModel.SkipStatus.Unknown -> "打开自动识别后开始分析相邻几集"
                             },
-                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.5.sp,
+                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
                         )
                         Spacer(Modifier.height(16.dp))
                         SkipSettingRow(
@@ -598,7 +604,7 @@ private fun ProgressBar(positionSec: Float, durationSec: Int, onSeek: (Float) ->
                     .shadow(4.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color.White)
-                    .border(3.dp, PlayerOrange, CircleShape),
+                    .border(3.dp, Palette.PlayerAccent, CircleShape),
             )
         },
         track = {
@@ -663,7 +669,7 @@ private fun PlayPauseButton(playing: Boolean, iconColor: Color, onClick: () -> U
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(10.dp, CircleShape)
             .clip(CircleShape)
-            .background(PlayerOrange)
+            .background(Palette.PlayerAccent)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(color = iconColor.copy(alpha = 0.14f)),
@@ -860,7 +866,7 @@ private fun Chip(
         Text(
             text,
             color = if (active) Color.White else inactiveTextColor,
-            fontSize = 13.5.sp,
+            fontSize = 13.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )
     }

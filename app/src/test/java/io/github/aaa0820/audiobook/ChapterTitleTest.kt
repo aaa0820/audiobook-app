@@ -45,6 +45,16 @@ class ChapterTitleTest {
         assertEquals("神秘复苏", cleanBookTitle("神秘复苏|3D音效|紫襟领衔演播|悬疑惊悚"))
         assertEquals("三体", cleanBookTitle("三体（刘慈欣著）"))
         assertEquals("诡秘之主", cleanBookTitle("诡秘之主 - 爱潜水的乌贼著"))
+        // 真机截图例：「|」后任意后缀都剥，不靠标记表
+        assertEquals("我的治愈系游戏", cleanBookTitle("我的治愈系游戏|紫襟多人剧"))
+        assertEquals("某书", cleanBookTitle("某书|随便什么后缀"))
+        assertEquals(
+            "第01集 玩游戏吗？ 玩之前先开颅",
+            stripChapterBookPrefix(
+                "我的治愈系游戏|紫襟多人剧",
+                "我的治愈系游戏-第01集 玩游戏吗？ 玩之前先开颅",
+            ),
+        )
     }
 
     @Test

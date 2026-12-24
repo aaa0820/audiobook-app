@@ -80,24 +80,27 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         Modifier.fillMaxSize().padding(padding)
             .background(Color(current.colorLight).copy(alpha = 0.45f)),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
+        // 顶部留白与首页一致（18dp）；状态栏安全区由 AppRoot statusBarsPadding 统一吃
+        contentPadding = PaddingValues(top = 18.dp, bottom = 36.dp),
     ) {
         item {
             Box(Modifier.padding(horizontal = 10.dp)) {
                 SubPageHead("我的等级", onBack = { vm.goBack() }) {
                     Text(
-                        "规则", fontSize = 15.sp,
+                        "规则", fontSize = 15.sp, lineHeight = 22.sp,
+                        maxLines = 1, softWrap = false,
                         modifier = Modifier.clickable { showRules = true }
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                     )
                 }
             }
-            // 徽章横滑：左右露出相邻等级，当前页放大
+            Spacer(Modifier.height(6.dp))
+            // 徽章横滑：左右露出相邻等级，当前页放大；高度留足缩放余量不溢出压标题
             HorizontalPager(
                 state = pagerState,
                 contentPadding = PaddingValues(horizontal = 96.dp),
                 pageSpacing = 18.dp,
-                modifier = Modifier.fillMaxWidth().height(196.dp),
+                modifier = Modifier.fillMaxWidth().height(204.dp),
             ) { page ->
                 val offset = abs(
                     (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
@@ -184,7 +187,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                 if (viewed.lv > current.lv) {
                     Text(
                         "距 LV${viewed.lv} ${viewed.title} 还差 ${viewed.threshold - growth.total} 成长值",
-                        color = Palette.Muted, fontSize = 12.5.sp,
+                        color = Palette.Muted, fontSize = 12.sp,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -211,7 +214,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                             tint = Palette.Muted, modifier = Modifier.size(15.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("未解锁", color = Palette.Muted, fontSize = 12.5.sp)
+                        Text("未解锁", color = Palette.Muted, fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -236,7 +239,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                 Text("每日任务", fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "完成任务加成长值，每天零点刷新",
-                    color = Palette.Muted, fontSize = 12.5.sp,
+                    color = Palette.Muted, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
                 )
             }
@@ -245,7 +248,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
             val task = vm.tasks[i]
             Column(
                 Modifier.padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(Palette.Surface)
                     .padding(horizontal = 16.dp, vertical = 13.dp),
             ) {
@@ -281,7 +284,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                         }
                     } else {
                         Box(
-                            Modifier.clip(RoundedCornerShape(8.dp))
+                            Modifier.clip(RoundedCornerShape(10.dp))
                                 .background(Color(current.colorLight))
                                 .clickable {
                                     vm.tab = if (task.id == "shelf1") {
@@ -332,13 +335,13 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                     Text(
                         "成长值 = 累计收听分钟（1 分钟 1 点）+ 累计收听天数 × 20" +
                             " + 听完集数 × 5 + 每日任务奖励累计。",
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                     )
                     Spacer(Modifier.height(12.dp))
                     Levels.all.forEach { lv ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                             Text(
-                                "LV${lv.lv} ${lv.title}", fontSize = 13.5.sp,
+                                "LV${lv.lv} ${lv.title}", fontSize = 13.sp,
                                 fontWeight = if (lv.lv == current.lv) {
                                     FontWeight.Bold
                                 } else {
@@ -355,7 +358,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                     Spacer(Modifier.height(10.dp))
                     Text(
                         "权益是本地化妆（头像框/昵称徽章/称号展示），账号与等级只存本机，不联网。",
-                        color = Palette.Muted, fontSize = 12.5.sp,
+                        color = Palette.Muted, fontSize = 12.sp,
                     )
                 }
             },
@@ -425,8 +428,8 @@ private fun BenefitCell(
             )
         }
         Spacer(Modifier.height(8.dp))
-        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-        Text(sub, color = Palette.Muted, fontSize = 11.5.sp)
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(sub, color = Palette.Muted, fontSize = 11.sp)
     }
 }
 

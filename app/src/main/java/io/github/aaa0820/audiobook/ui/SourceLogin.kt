@@ -122,7 +122,7 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         if (login == null) {
             Text(
                 "这个源没有声明登录",
-                color = Palette.Muted, fontSize = 13.5.sp,
+                color = Palette.Muted, fontSize = 13.sp,
                 modifier = Modifier.padding(18.dp),
             )
         } else {

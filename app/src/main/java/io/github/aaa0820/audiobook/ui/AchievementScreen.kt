@@ -96,7 +96,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                     val level = Levels.of(vm.growth.total)
                     Text(
                         "${vm.account.nickname} · LV${level.lv} ${level.title} · 连续收听 ${stats.streakDays} 天",
-                        color = Palette.Muted, fontSize = 12.5.sp,
+                        color = Palette.Muted, fontSize = 12.sp,
                     )
                     Spacer(Modifier.height(16.dp))
                     // 统计并入成就页（我的页已删）：今日/累计/连续真算自历史
@@ -129,7 +129,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
             }
-            items(vm.shelf, key = { it.key }) { item ->
+            items(vm.shelf, key = { it.key }, contentType = { "shelfBook" }) { item ->
                 val book = item.toBook()
                 val listenedSec = vm.listenedSecOf(item.key)
                 val progress = item.progress.coerceIn(0f, 1f)
@@ -140,7 +140,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                     Spacer(Modifier.height(7.dp))
                     Text(
-                        book.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                        book.title, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(5.dp))
@@ -148,13 +148,13 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(3.dp)
                             .clip(RoundedCornerShape(999.dp)),
-                        color = Color(0xFFF25C54),
+                        color = Palette.Danger,
                         trackColor = Palette.Surface2,
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
                         fmtListenLong(listenedSec),
-                        color = Palette.Muted, fontSize = 11.5.sp,
+                        color = Palette.Muted, fontSize = 11.sp,
                     )
                 }
             }
@@ -168,7 +168,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
             Box(
                 Modifier.fillMaxWidth().height(52.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFFF25C54))
+                    .background(Palette.Danger)
                     .clickable { share() },
                 contentAlignment = Alignment.Center,
             ) {

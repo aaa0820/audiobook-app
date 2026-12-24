@@ -56,6 +56,12 @@ object Palette {
         private set
     var isDark by mutableStateOf(false)
         private set
+    /** 全 App 统一语义色：删除/错误、开关橙、提醒黄，不再各页写死近似色 */
+    val Danger = Color(0xFFD64545)
+    val AccentOrange = Color(0xFFF97316)
+    val Warning = Color(0xFFFFC24B)
+    /** 播放器橙（深底上提亮版，与开关橙区分） */
+    val PlayerAccent = Color(0xFFF59A5C)
 
     /** 等级深色等点缀色作文字/图标时：深色底上提亮保对比，浅色原样 */
     fun accentOnBg(deep: Long): Color {
@@ -124,6 +130,16 @@ private fun darkScheme() = darkColorScheme(
     outlineVariant = Palette.Outline,
 )
 
+/** 全 App 统一尺寸令牌：页边距、底部留白（悬浮胶囊+底栏）、圆角档位 */
+object UiTokens {
+    val PagePadding = 16.dp
+    val BottomContentPadding = 232.dp
+    val RadiusSmall = 10.dp
+    val RadiusMedium = 16.dp
+    val RadiusLarge = 20.dp
+    val RadiusPill = 999.dp
+}
+
 private val shapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -137,7 +153,7 @@ private val typography = Typography(
     titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
     bodyLarge = TextStyle(fontSize = 15.sp),
     bodyMedium = TextStyle(fontSize = 14.sp),
-    bodySmall = TextStyle(fontSize = 12.5.sp),
+    bodySmall = TextStyle(fontSize = 12.sp),
     labelMedium = TextStyle(fontSize = 12.sp),
 )
 

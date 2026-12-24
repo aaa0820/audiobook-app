@@ -1,6 +1,9 @@
 package io.github.aaa0820.audiobook.player
 
 import android.app.PendingIntent
+import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -91,10 +94,74 @@ class PlaybackService : MediaSessionService() {
         // 拔耳机暂停开关（设置页）实时生效：关掉后拔耳机不暂停、走扬声器
         scope.launch {
             SettingsStore(this@PlaybackService).settings.collect { settings ->
-                player.setHandleAudioBecomingNoisy(settings.pauseOnHeadsetUnplug)
+                bluetoothNextChapter = settings.bluetoothNextChapter
+                // 同时听增强：拔耳机/蓝牙断开也不暂停
+                player.setHandleAudioBecomingNoisy(
+                    settings.pauseOnHeadsetUnplug && !settings.simultaneousEnhanced,
+                )
+                applyAudioFocusMode(settings.simultaneousPlay, settings.simultaneousEnhanced)
                 PrefetchCache.setMaxCacheBytes(settings.cacheLimitMb * 1024L * 1024L)
             }
         }
+    }
+
+    @Volatile private var bluetoothNextChapter: Boolean = true
+    private var simultaneous: Boolean = false
+    private var enhanced: Boolean = false
+    private var focusRequest: AudioFocusRequest? = null
+    private var pausedByFocusLoss: Boolean = false
+
+    /**
+     * 同时听：不让 ExoPlayer 独占焦点，自己以可混音方式申请；
+     * 来电/语音等暂时打断（TRANSIENT）暂停、回来续播，其它软件播放不抢停。
+     * 增强：完全不申请焦点、忽略一切打断。都关：恢复 ExoPlayer 独占焦点。
+     */
+    private fun applyAudioFocusMode(simultaneousPlay: Boolean, simultaneousEnhanced: Boolean) {
+        val nextSimultaneous = simultaneousPlay || simultaneousEnhanced
+        if (nextSimultaneous == simultaneous && simultaneousEnhanced == enhanced) return
+        simultaneous = nextSimultaneous
+        enhanced = simultaneousEnhanced
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest = null
+        val attrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+            .build()
+        if (!simultaneous) {
+            player.setAudioAttributes(attrs, true)
+            return
+        }
+        player.setAudioAttributes(attrs, false)
+        if (enhanced) return
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { change ->
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        if (player.isPlaying) {
+                            pausedByFocusLoss = true
+                            player.pause()
+                        }
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        if (pausedByFocusLoss) {
+                            pausedByFocusLoss = false
+                            player.play()
+                        }
+                    }
+                    // AUDIOFOCUS_LOSS（其它软件开始播）：同时听不暂停，一起出声
+                }
+            }
+            .build()
+        focusRequest = request
+        audioManager.requestAudioFocus(request)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -107,6 +174,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        focusRequest?.let {
+            (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                .abandonAudioFocusRequest(it)
+        }
         scope.cancel()
         mediaSession?.run {
             player.release()
@@ -186,6 +257,12 @@ class PlaybackService : MediaSessionService() {
         ): Boolean {
             val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
             if (event?.action == KeyEvent.ACTION_DOWN) {
+                // 蓝牙下一集开关关：耳机下一集键吞掉不切集（上一集不受影响）
+                if (event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT &&
+                    !bluetoothNextChapter
+                ) {
+                    return true
+                }
                 val delta = when (event.keyCode) {
                     KeyEvent.KEYCODE_MEDIA_NEXT -> 1
                     KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -1

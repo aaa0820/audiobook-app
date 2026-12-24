@@ -146,4 +146,6 @@ data class InstalledSource(
     val autoPaid: Boolean = false,
     /** 手动付费标记：-1=自动 / 0=免费 / 1=付费 */
     val paidOverride: Int = -1,
+    /** 用户拖动排序（越小越靠前，Room sources.sortOrder 落盘） */
+    val sortOrder: Int = 0,
 )

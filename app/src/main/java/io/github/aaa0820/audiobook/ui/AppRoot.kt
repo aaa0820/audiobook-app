@@ -228,7 +228,7 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
 ) {
     Column(
         Modifier.weight(1f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(if (active) Palette.PrimaryContainer else Color.Transparent)
             .clickable(onClick = onClick).padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

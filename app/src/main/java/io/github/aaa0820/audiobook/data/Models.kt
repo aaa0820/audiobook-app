@@ -122,14 +122,17 @@ private val INTRO_STAT_TOKEN = Regex(
  * 书名清洗：源常把演播/作者拼进书名（「第九特区 | 头陀渊演播」
  * 「大奉打更人 | 头陀渊领衔多人有声剧」「三体（刘慈欣著）」），
  * 只留纯书名。作者/演播已有独立字段另行显示。
- * 只剥带演播/作者标记的后缀段，不误伤正文书名。
+ * 「|」后任意后缀段都剥（演播/多人剧/标签等写法无穷，标记表总漏，
+ * 2026-12-24 真机「我的治愈系游戏|紫襟多人剧」未清洗）；正文书名不带「|」。
  */
 fun cleanBookTitle(raw: String): String {
     var text = raw.trim().trim('《', '》').trim()
     if (text.isEmpty()) return text
-    // 「书名 | 演播段 | 标签段」：任一后续段带标记，只留第一段
+    // 「书名 | 任意后缀」：只留第一段（第一段为空则不剥，防误伤）
     val segments = text.split('|', '｜')
-    if (segments.size > 1 && segments.drop(1).any { TITLE_SUFFIX_MARK.containsMatchIn(it) }) {
+    if (segments.size > 1 && segments.first().isNotBlank() &&
+        segments.drop(1).any { it.isNotBlank() }
+    ) {
         text = segments.first().trim()
     }
     // 括号后缀：「三体（刘慈欣著）」「第九特区（头陀渊演播）」
@@ -139,14 +142,11 @@ fun cleanBookTitle(raw: String): String {
     return text.trim(' ', '-', '—', '·', '|', '｜', ':', '：').ifEmpty { raw.trim() }
 }
 
-private val TITLE_SUFFIX_MARK = Regex(
-    """演播|主播|播讲|朗读|领衔|有声剧|广播剧|作者|原著|出品|工作室|团队|著""",
-)
 private val TITLE_PAREN_SUFFIX = Regex(
-    """[（(][^（）()]*?(?:演播|主播|播讲|朗读|领衔|有声剧|广播剧|作者|原著|著)[^（）()]*?[）)]\s*$""",
+    """[（(][^（）()]*?(?:演播|主播|播讲|朗读|领衔|有声剧|广播剧|多人剧|作者|原著|著)[^（）()]*?[）)]\s*$""",
 )
 private val TITLE_SEP_SUFFIX = Regex(
-    """\s*[-—–·:：]\s*[^|｜]*?(?:演播|主播|播讲|朗读|领衔[^|｜]*|有声剧|广播剧|作者|原著|著)\s*$""",
+    """\s*[-—–·:：]\s*[^|｜]*?(?:演播|主播|播讲|朗读|领衔[^|｜]*|有声剧|广播剧|多人剧|作者|原著|著)\s*$""",
 )
 
 /**

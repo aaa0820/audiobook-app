@@ -3,6 +3,8 @@ package io.github.aaa0820.audiobook.ui
 import androidx.compose.foundation.background
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.LibraryAddCheck
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -58,12 +62,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextAlign
 import io.github.aaa0820.audiobook.player.PrefetchState
 import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.cleanBookIntro
+import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import io.github.aaa0820.audiobook.data.Chapter
 import androidx.compose.foundation.layout.offset
 import io.github.aaa0820.audiobook.data.fmtTime
@@ -72,16 +82,14 @@ import io.github.aaa0820.audiobook.data.fmtTime
 @Composable
 fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
     var keyword by remember { mutableStateOf(vm.searchedKeyword) }
-    // 聚合搜索每源默认只露前 3 条，展开看全部（换关键词重置）
-    var expandedGroups by remember(vm.searchedKeyword) { mutableStateOf<Set<String>>(emptySet()) }
+    // 聚合搜索（照参考图双栏）：左侧选源过滤（null=全部），顶部全部/精确切换
+    var aggSourceFilter by remember(vm.searchedKeyword) { mutableStateOf<String?>(null) }
+    var aggExactOnly by remember(vm.searchedKeyword) { mutableStateOf(false) }
     val searched = vm.searchedKeyword.isNotEmpty() && keyword.trim() == vm.searchedKeyword
     val results = vm.searchResults
-    LazyColumn(
-        state = vm.searchListState,
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 232.dp),
-    ) {
-        item {
+    val showAgg = vm.currentSource != null && searched && vm.searchAllSources
+    Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.goBack() }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -108,22 +116,38 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                     modifier = Modifier.clickable { vm.search(keyword) }.padding(4.dp),
                 )
             }
-            // 聚合搜索切换：当前源 / 全部源（并发搜所有启用源，按源分组）
+            // 聚合搜索切换：当前源 / 全部源；聚合结果页顶部右侧全部/精确（照参考图）
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(false to "当前源", true to "全部源").forEach { (all, label) ->
-                    val selected = vm.searchAllSources == all
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) Palette.Primary else Palette.Surface2)
-                            .clickable { vm.updateSearchAllSources(all) }
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                    ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false to "当前源", true to "全部源").forEach { (all, label) ->
+                        val selected = vm.searchAllSources == all
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) Palette.Primary else Palette.Surface2)
+                                .clickable { vm.updateSearchAllSources(all) }
+                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                if (all) "$label · ${vm.sources.count { it.enabled && !(vm.settings.pointsSaver && it.paid) }} 个" else label,
+                                color = if (selected) Color.White else Palette.Text2,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+                if (showAgg) {
+                    Spacer(Modifier.weight(1f))
+                    listOf(false to "全部", true to "精确").forEach { (exact, label) ->
+                        val selected = aggExactOnly == exact
                         Text(
-                            if (all) "$label · ${vm.sources.count { it.enabled && !(vm.settings.pointsSaver && it.paid) }} 个" else label,
-                            color = if (selected) Color.White else Palette.Text2,
-                            fontSize = 13.sp,
+                            label,
+                            color = if (selected) Palette.Primary else Palette.Muted,
+                            fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.clickable { aggExactOnly = exact }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -151,238 +175,383 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        if (vm.currentSource != null && !searched) {
-            if (vm.searchHistory.isNotEmpty()) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SectionHead("搜索历史") }
-                        Text(
-                            "清空", color = Palette.Muted, fontSize = 12.5.sp,
-                            modifier = Modifier.clickable { vm.clearSearchHistory() }
-                                .padding(4.dp),
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        vm.searchHistory.forEach { w ->
-                            Row(
-                                Modifier.clip(RoundedCornerShape(999.dp))
-                                    .background(Palette.Surface2)
-                                    .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+        if (showAgg) {
+            AggSearchPane(
+                vm = vm,
+                exactOnly = aggExactOnly,
+                selectedKey = aggSourceFilter,
+                onSelect = { aggSourceFilter = it },
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            LazyColumn(
+                state = vm.searchListState,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = UiTokens.PagePadding, end = UiTokens.PagePadding, top = 4.dp, bottom = UiTokens.BottomContentPadding),
+            ) {
+                if (vm.currentSource != null && !searched) {
+                    if (vm.searchHistory.isNotEmpty()) {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) { SectionHead("搜索历史") }
                                 Text(
-                                    w, fontSize = 13.sp, color = Palette.Text2,
-                                    modifier = Modifier.clickable { keyword = w; vm.search(w) },
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    "✕", fontSize = 11.sp, color = Palette.Muted,
-                                    modifier = Modifier.clickable { vm.removeSearchHistory(w) }
+                                    "清空", color = Palette.Muted, fontSize = 12.sp,
+                                    modifier = Modifier.clickable { vm.clearSearchHistory() }
                                         .padding(4.dp),
                                 )
                             }
-                        }
-                    }
-                }
-            }
-            item {
-                SectionHead("热门搜索")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HOT_WORDS.forEach { w ->
-                        Box(
-                            Modifier.clip(RoundedCornerShape(999.dp)).background(Palette.Surface2)
-                                .clickable { keyword = w; vm.search(w) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                        ) { Text(w, fontSize = 13.sp, color = Palette.Text2) }
-                    }
-                }
-                if (vm.homeBooks.isNotEmpty()) SectionHead("大家都在听")
-            }
-            items(vm.homeBooks.take(6).chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
-                BookGridRow(rowBooks) { vm.openDetail(it) }
-            }
-        } else if (vm.currentSource != null && vm.searchAllSources) {
-            item {
-                SectionHead(
-                    "“${vm.searchedKeyword}”的结果 · 全部源",
-                    if (vm.aggLoading) "搜索中…" else "${vm.aggGroups.sumOf { it.books.size }} 本",
-                )
-                // 每个启用源的状态一眼可见：失败/无结果不静默消失，未启用的也点明
-                val disabledCount = vm.sources.count { !it.enabled }
-                val summary = vm.aggGroups.joinToString(" · ") { g ->
-                    when {
-                        g.loading -> "${g.sourceName} 搜索中"
-                        g.error != null -> "${g.sourceName} 失败"
-                        g.books.isEmpty() -> "${g.sourceName} 无结果"
-                        else -> "${g.sourceName} ${g.books.size}本"
-                    }
-                } + if (disabledCount > 0) " · 另有 $disabledCount 个源未启用" else "" +
-                    if (vm.aggSkippedPaidCount > 0) {
-                        " · 省积分排除 ${vm.aggSkippedPaidCount} 个付费插件"
-                    } else {
-                        ""
-                    }
-                if (summary.isNotEmpty()) {
-                    Text(
-                        summary, color = Palette.Muted, fontSize = 12.sp,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
-                }
-            }
-            vm.aggGroups.forEach { group ->
-                item(key = "agg-head-${group.sourceKey}") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            group.sourceName, fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        when {
-                            group.loading -> Text(
-                                "搜索中…", color = Palette.Muted, fontSize = 12.sp,
-                            )
-                            group.error != null -> Text(
-                                "这个源搜失败", color = Palette.Muted, fontSize = 12.sp,
-                            )
-                            else -> Text(
-                                "${group.books.size} 本",
-                                color = Palette.Muted, fontSize = 12.sp,
-                            )
-                        }
-                    }
-                    if (group.error != null) {
-                        Text(
-                            group.error, color = Palette.Muted, fontSize = 12.5.sp,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                    } else if (!group.loading && group.books.isEmpty()) {
-                        Text(
-                            "没搜到", color = Palette.Muted, fontSize = 12.5.sp,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                    }
-                }
-                val expanded = group.sourceKey in expandedGroups
-                val visibleBooks = if (expanded) group.books else group.books.take(3)
-                items(
-                    visibleBooks.chunked(3),
-                    key = { row -> "agg-${group.sourceKey}-${row.first().id}" },
-                ) { rowBooks ->
-                    BookGridRow(rowBooks) { vm.openDetail(it) }
-                }
-                if (group.books.size > 3) {
-                    item(key = "agg-expand-${group.sourceKey}") {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable {
-                                    expandedGroups = if (expanded) {
-                                        expandedGroups - group.sourceKey
-                                    } else {
-                                        expandedGroups + group.sourceKey
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                vm.searchHistory.forEach { w ->
+                                    Row(
+                                        Modifier.clip(RoundedCornerShape(999.dp))
+                                            .background(Palette.Surface2)
+                                            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            w, fontSize = 13.sp, color = Palette.Text2,
+                                            modifier = Modifier.clickable { keyword = w; vm.search(w) },
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "✕", fontSize = 11.sp, color = Palette.Muted,
+                                            modifier = Modifier.clickable { vm.removeSearchHistory(w) }
+                                                .padding(4.dp),
+                                        )
                                     }
                                 }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                            }
+                        }
+                    }
+                    item {
+                        SectionHead("热门搜索")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HOT_WORDS.forEach { w ->
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(999.dp)).background(Palette.Surface2)
+                                        .clickable { keyword = w; vm.search(w) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                ) { Text(w, fontSize = 13.sp, color = Palette.Text2) }
+                            }
+                        }
+                        if (vm.homeBooks.isNotEmpty()) SectionHead("大家都在听")
+                    }
+                    items(vm.homeBooks.take(6).chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
+                        BookGridRow(rowBooks) { vm.openDetail(it) }
+                    }
+                } else if (vm.currentSource != null) {
+                    item {
+                        SectionHead(
+                            "“${vm.searchedKeyword}”的结果 · ${vm.currentSource?.name ?: ""}",
+                            "${results.size} 本",
+                        )
+                    }
+                    when {
+                        vm.searchLoading && results.isEmpty() -> item {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                CircularProgressIndicator(color = Palette.Primary)
+                                Spacer(Modifier.height(12.dp))
+                                Text("正在搜索…", color = Palette.Muted, fontSize = 13.sp)
+                            }
+                        }
+                        vm.searchError != null && results.isEmpty() -> item {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    vm.searchError ?: "搜索失败",
+                                    color = Palette.Muted, fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(Palette.Primary)
+                                        .clickable { vm.search(vm.searchedKeyword) }
+                                        .padding(horizontal = 26.dp, vertical = 10.dp),
+                                ) {
+                                    Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        results.isEmpty() && !vm.searchLoading -> item {
                             Text(
-                                if (expanded) "收起" else "展开 ${group.sourceName} 全部 ${group.books.size} 本",
-                                color = Palette.Primary, fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
+                                "没搜到，换个关键词，或切换到全部源试试。",
+                                color = Palette.Muted, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 40.dp),
                             )
-                            Icon(
-                                if (expanded) Icons.Rounded.KeyboardArrowUp
-                                else Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = Palette.Primary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                        }
+                    }
+                    items(results.chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
+                        BookGridRow(rowBooks) { vm.openDetail(it) }
+                    }
+                    if (results.isNotEmpty()) {
+                        item {
+                            LaunchedEffect(results.size, vm.searchEndReached) {
+                                if (!vm.searchEndReached) vm.loadMoreSearch()
+                            }
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                when {
+                                    vm.searchLoadingMore -> {
+                                        CircularProgressIndicator(
+                                            color = Palette.Primary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text("加载中…", color = Palette.Muted, fontSize = 12.sp)
+                                    }
+                                    vm.searchError != null -> Text(
+                                        "加载更多失败：${vm.searchError}",
+                                        color = Palette.Muted, fontSize = 12.sp,
+                                    )
+                                    vm.searchEndReached -> Text(
+                                        "已经到底了",
+                                        color = Palette.Muted, fontSize = 12.sp,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        } else if (vm.currentSource != null) {
-            item {
-                SectionHead(
-                    "“${vm.searchedKeyword}”的结果 · ${vm.currentSource?.name ?: ""}",
-                    "${results.size} 本",
+        }
+    }
+}
+
+/**
+ * 聚合搜索双栏（照用户参考图，浅色大圆角紧凑、无壁纸）：
+ * 左侧源列表（全部 有结果源/总源、每源一行可点过滤、搜索中/失败/无结果状态），
+ * 右侧结果列表（封面左、书名右、源标签、集数/演播小字，播放量永不显示）。
+ * 精确=只留书名或作者含关键词的结果，左侧计数随之变。
+ */
+@Composable
+private fun AggSearchPane(
+    vm: AppViewModel,
+    exactOnly: Boolean,
+    selectedKey: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val kw = vm.searchedKeyword
+    fun visibleBooks(group: AggSearchGroup): List<Book> =
+        if (!exactOnly) {
+            group.books
+        } else {
+            group.books.filter {
+                cleanBookTitle(it.title).contains(kw, ignoreCase = true) ||
+                    it.author.contains(kw, ignoreCase = true)
+            }
+        }
+    val groups = vm.aggGroups
+    val hitSources = groups.count { visibleBooks(it).isNotEmpty() }
+    val totalBooks = groups.sumOf { visibleBooks(it).size }
+    val shownGroups = groups.filter { selectedKey == null || it.sourceKey == selectedKey }
+    val rows = shownGroups.flatMap { group -> visibleBooks(group).map { group to it } }
+    // 左右双栏各自独立滚动状态、互不抢手势（2026-12-24 顺带查：
+    // 左栏书源列表可上下滑、右栏结果可滑，滑动一栏不带动另一栏）
+    val sourceListState = rememberLazyListState()
+    val resultListState = rememberLazyListState()
+    Row(
+        modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LazyColumn(
+            state = sourceListState,
+            userScrollEnabled = true,
+            modifier = Modifier.width(118.dp).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = UiTokens.BottomContentPadding),
+        ) {
+            item(key = "agg-all") {
+                AggSourceRow(
+                    label = "全部 $hitSources/${groups.size}",
+                    status = if (vm.aggLoading) "搜索中…" else "$totalBooks 本",
+                    selected = selectedKey == null,
+                    muted = false,
+                    onClick = { onSelect(null) },
                 )
             }
-            when {
-                vm.searchLoading && results.isEmpty() -> item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        CircularProgressIndicator(color = Palette.Primary)
-                        Spacer(Modifier.height(12.dp))
-                        Text("正在搜索…", color = Palette.Muted, fontSize = 13.sp)
-                    }
-                }
-                vm.searchError != null && results.isEmpty() -> item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            vm.searchError ?: "搜索失败",
-                            color = Palette.Muted, fontSize = 13.5.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Box(
-                            Modifier.clip(RoundedCornerShape(999.dp))
-                                .background(Palette.Primary)
-                                .clickable { vm.search(vm.searchedKeyword) }
-                                .padding(horizontal = 26.dp, vertical = 10.dp),
-                        ) {
-                            Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                results.isEmpty() && !vm.searchLoading -> item {
+            items(groups, key = { it.sourceKey }, contentType = { "aggSource" }) { group ->
+                val count = visibleBooks(group).size
+                AggSourceRow(
+                    label = group.sourceName,
+                    status = when {
+                        group.loading -> "搜索中…"
+                        group.error != null -> "失败"
+                        count > 0 -> "$count 本"
+                        exactOnly && group.books.isNotEmpty() -> "无精确结果"
+                        else -> "无结果"
+                    },
+                    selected = selectedKey == group.sourceKey,
+                    muted = !group.loading && count == 0,
+                    onClick = { onSelect(group.sourceKey) },
+                )
+            }
+            if (vm.aggSkippedPaidCount > 0) {
+                item(key = "agg-skipped-paid") {
                     Text(
-                        "没搜到，换个关键词，或切换到全部源试试。",
-                        color = Palette.Muted, fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 40.dp),
+                        "省积分排除 ${vm.aggSkippedPaidCount} 个付费源",
+                        color = Palette.Muted, fontSize = 11.sp, lineHeight = 15.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     )
                 }
             }
-            items(results.chunked(3), key = { row -> row.first().id }) { rowBooks ->
-                BookGridRow(rowBooks) { vm.openDetail(it) }
+            val disabledCount = vm.sources.count { !it.enabled }
+            if (disabledCount > 0) {
+                item(key = "agg-disabled") {
+                    Text(
+                        "另有 $disabledCount 个源未启用",
+                        color = Palette.Muted, fontSize = 11.sp, lineHeight = 15.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
             }
-            if (results.isNotEmpty()) {
-                item {
-                    LaunchedEffect(results.size, vm.searchEndReached) {
-                        if (!vm.searchEndReached) vm.loadMoreSearch()
-                    }
-                    Column(
-                        Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        when {
-                            vm.searchLoadingMore -> {
-                                CircularProgressIndicator(
-                                    color = Palette.Primary,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text("加载中…", color = Palette.Muted, fontSize = 12.5.sp)
-                            }
-                            vm.searchError != null -> Text(
-                                "加载更多失败：${vm.searchError}",
-                                color = Palette.Muted, fontSize = 12.5.sp,
-                            )
-                            vm.searchEndReached -> Text(
-                                "已经到底了",
-                                color = Palette.Muted, fontSize = 12.5.sp,
-                            )
+        }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            if (rows.isEmpty()) {
+                val selectedGroup = groups.firstOrNull { it.sourceKey == selectedKey }
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when {
+                        selectedGroup?.loading == true || (selectedKey == null && vm.aggLoading) -> {
+                            CircularProgressIndicator(color = Palette.Primary)
+                            Spacer(Modifier.height(12.dp))
+                            Text("正在搜索…", color = Palette.Muted, fontSize = 13.sp)
                         }
+                        selectedGroup?.error != null -> Text(
+                            selectedGroup.error ?: "搜索失败",
+                            color = Palette.Muted, fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        exactOnly -> Text(
+                            "没有精确匹配，点顶部「全部」看全部结果",
+                            color = Palette.Muted, fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        else -> Text(
+                            "没搜到，换个关键词试试",
+                            color = Palette.Muted, fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
+            } else {
+                LazyColumn(
+                    state = resultListState,
+                    userScrollEnabled = true,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = UiTokens.BottomContentPadding),
+                ) {
+                    items(
+                        rows,
+                        key = { "${it.first.sourceKey}-${it.second.id}" },
+                        contentType = { "aggBook" },
+                    ) { (group, book) ->
+                        AggResultRow(group.sourceName, book) { vm.openDetail(book) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 左侧源行：选中浅蓝底+风格色字，未选中浅灰底，失败/无结果弱化不消失 */
+@Composable
+private fun AggSourceRow(
+    label: String,
+    status: String,
+    selected: Boolean,
+    muted: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Palette.PrimaryContainer else Palette.Surface2)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+    ) {
+        Text(
+            label,
+            color = when {
+                selected -> Palette.Primary
+                muted -> Palette.Muted
+                else -> Palette.Text
+            },
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            status,
+            color = if (selected) Palette.Primary else Palette.Muted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 右侧结果行：封面左、书名右，源标签在书名上方，集数/演播小字在下方 */
+@Composable
+private fun AggResultRow(sourceName: String, book: Book, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Palette.Surface)
+            .border(1.dp, Palette.Outline, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cover(book, 62.dp, 62.dp, titleSize = 13)
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp))
+                    .background(Palette.PrimaryContainer)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    sourceName,
+                    color = Palette.Primary, fontSize = 10.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(
+                cleanBookTitle(book.title),
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            val sub = listOfNotNull(
+                if (book.chapterCount > 0) "共${book.chapterCount}集" else null,
+                when {
+                    book.finished -> "完结"
+                    book.updated == "连载中" -> "连载中"
+                    else -> null
+                },
+                book.narrator.trim().takeIf { it.isNotEmpty() }?.let { "$it 演播" },
+                book.author.trim().takeIf { it.isNotEmpty() }?.let { "$it 著" },
+            ).joinToString(" · ").ifEmpty { book.category }
+            if (sub.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    sub, color = Palette.Muted, fontSize = 11.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -406,6 +575,12 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         return
     }
     val shelfItem = vm.shelf.firstOrNull { it.key == book.id }
+    // 换源保留的集数/进度：书架断点优先，其次换源意图，再次正在播的断点
+    val resume = vm.detailResume?.takeIf { it.bookId == book.id }
+    val resumeIndex = shelfItem?.chapterIndex ?: resume?.chapterIndex
+        ?: if (vm.player.bookId == book.id) vm.player.chapterIndex else 0
+    val resumePos = shelfItem?.positionSec ?: resume?.positionSec
+        ?: if (vm.player.bookId == book.id) vm.player.positionSec.toInt() else 0
     DetailContent(
         book = book,
         chapters = vm.detailChapters,
@@ -414,8 +589,19 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         error = vm.detailError,
         descOrder = vm.detailDescOrder,
         shelfAdded = shelfItem != null,
-        shelfChapterIndex = shelfItem?.chapterIndex ?: 0,
-        shelfPositionSec = shelfItem?.positionSec ?: 0,
+        shelfChapterIndex = resumeIndex,
+        shelfPositionSec = resumePos,
+        resumeChapterIndex = resumeIndex,
+        hasResume = resumeIndex > 0 || resumePos > 0,
+        switchOpen = vm.detailSwitchOpen,
+        switchRows = vm.detailSwitchRows,
+        switchSubtitle = vm.detailSwitchSubtitle,
+        switchSelectingKey = vm.detailSwitchSelectingKey,
+        switchError = vm.detailSwitchError,
+        onOpenSwitch = { vm.openDetailSwitch() },
+        onCloseSwitch = { vm.closeDetailSwitch() },
+        onSearchSwitchSource = { vm.searchDetailSwitchSource(it) },
+        onSelectSwitch = { vm.selectDetailSwitch(it) },
         isCurrent = vm.player.bookId == book.id,
         currentChapterIndex = vm.player.chapterIndex,
         downloadMessage = vm.downloadMessage,
@@ -450,6 +636,18 @@ fun DetailContent(
     isCurrent: Boolean = false,
     currentChapterIndex: Int = -1,
     downloadMessage: String? = null,
+    /** 换源/书架保留的集（目录标「上次听到」，底部按钮继续播放） */
+    resumeChapterIndex: Int = 0,
+    hasResume: Boolean = false,
+    switchOpen: Boolean = false,
+    switchRows: List<DetailSwitchRow> = emptyList(),
+    switchSubtitle: String = "",
+    switchSelectingKey: String? = null,
+    switchError: String? = null,
+    onOpenSwitch: () -> Unit = {},
+    onCloseSwitch: () -> Unit = {},
+    onSearchSwitchSource: (String) -> Unit = {},
+    onSelectSwitch: (DetailSwitchRow) -> Unit = {},
     onBack: () -> Unit = {},
     onRetry: () -> Unit = {},
     onToggleOrder: () -> Unit = {},
@@ -461,16 +659,16 @@ fun DetailContent(
     prefetchState: (Int) -> PrefetchState? = { null },
 ) {
     var introExpanded by remember(book.id) { mutableStateOf(false) }
-    // 大目录性能（1394 集真机滚动卡，2026-12-24）：shown 只算一次不随重组复制；
-    // 章节分批上屏（首批 200、每 32ms +400），首帧不一次挂上千行 item
+    // 大目录首帧性能：shown 只算一次；首批 60 行（约 7 屏）先出，
+    // 其后每 16ms +600 补齐，5329 集约 9 批/144ms 全量可滚（旧 200/+400/32ms 约 13 批/416ms）
     val shown = remember(chapters, descOrder) {
         if (descOrder) chapters.reversed() else chapters
     }
-    var revealCount by remember(book.id, descOrder) { mutableStateOf(200) }
+    var revealCount by remember(book.id, descOrder) { mutableStateOf(60) }
     LaunchedEffect(shown.size, descOrder) {
         while (revealCount < shown.size) {
-            kotlinx.coroutines.delay(32)
-            revealCount = (revealCount + 400).coerceAtMost(shown.size)
+            kotlinx.coroutines.delay(16)
+            revealCount = (revealCount + 600).coerceAtMost(shown.size)
         }
     }
     // 取色只跑一遍派生头图/点缀两色：原来两遍 Coil+Palette+动画每帧重组整页
@@ -509,7 +707,7 @@ fun DetailContent(
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                book.title,
+                                cleanBookTitle(book.title),
                                 color = Color.White,
                                 fontSize = 21.sp,
                                 fontWeight = FontWeight.Bold,
@@ -518,36 +716,65 @@ fun DetailContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(10.dp))
+                            // 演播/作者行右侧「换源」：点开其他启用源搜同名书
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier.size(24.dp).clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.22f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier.size(24.dp).clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.22f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                book.narrator.take(1).ifEmpty { "听" },
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            "${book.narrator.ifEmpty { "未知主播" }} 演播",
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(5.dp))
                                     Text(
-                                        book.narrator.take(1).ifEmpty { "听" },
-                                        color = Color.White,
+                                        "${book.author.ifEmpty { "未知作者" }} 著 · ${book.sourceName}",
+                                        color = Color.White.copy(alpha = 0.62f),
                                         fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .border(
+                                            1.dp, Color.White.copy(alpha = 0.45f),
+                                            RoundedCornerShape(999.dp),
+                                        )
+                                        .clickable { onOpenSwitch() }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SwapHoriz,
+                                        contentDescription = "换源",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "换源", color = Color.White, fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    "${book.narrator.ifEmpty { "未知主播" }} 演播",
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    fontSize = 13.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                "${book.author.ifEmpty { "未知作者" }} 著 · ${book.sourceName}",
-                                color = Color.White.copy(alpha = 0.62f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                     Spacer(Modifier.height(18.dp))
@@ -557,11 +784,11 @@ fun DetailContent(
                     ) {
                         tags.forEach { tag ->
                             Box(
-                                Modifier.clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                Modifier.clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                                     .padding(horizontal = 11.dp, vertical = 5.dp),
                             ) {
-                                Text(tag, color = Color.White.copy(alpha = 0.92f), fontSize = 12.5.sp)
+                                Text(tag, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp)
                             }
                         }
                     }
@@ -569,7 +796,7 @@ fun DetailContent(
                     Text("简介", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        cleanBookIntro(book.intro).ifEmpty { "暂无简介" },
+                        cleanBookIntro(book.intro).ifEmpty { if (loading) "简介加载中…" else "暂无简介" },
                         color = Color.White.copy(alpha = 0.88f),
                         fontSize = 14.sp,
                         lineHeight = 22.sp,
@@ -585,7 +812,7 @@ fun DetailContent(
                         Text(
                             if (introExpanded) "收起" else "展开",
                             color = Color.White.copy(alpha = 0.75f),
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                         )
                         Icon(
                             if (introExpanded) Icons.Rounded.KeyboardArrowUp
@@ -621,7 +848,7 @@ fun DetailContent(
                     ) {
                         Text(
                             book.updated.ifEmpty { if (book.finished) "已完结" else "连载中" },
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         Spacer(Modifier.width(10.dp))
@@ -668,7 +895,7 @@ fun DetailContent(
                         repeat(6) {
                             Box(
                                 Modifier.fillMaxWidth().padding(horizontal = 18.dp)
-                                    .height(16.dp).clip(RoundedCornerShape(6.dp))
+                                    .height(16.dp).clip(RoundedCornerShape(8.dp))
                                     .background(Palette.Surface2),
                             )
                             Spacer(Modifier.height(14.dp))
@@ -685,7 +912,7 @@ fun DetailContent(
                     ) {
                         Text(
                             error ?: "目录加载失败",
-                            color = Palette.Muted, fontSize = 13.5.sp,
+                            color = Palette.Muted, fontSize = 13.sp,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(14.dp))
@@ -704,7 +931,10 @@ fun DetailContent(
                 // 行参数全是稳定值（状态在父层算好传入），父层重组时行可跳过
                 ChapterRow(
                     chapter = ch,
+                    bookTitle = book.title,
                     current = isCurrent && currentChapterIndex == ch.index,
+                    resume = hasResume && resumeChapterIndex == ch.index &&
+                        !(isCurrent && currentChapterIndex == ch.index),
                     downloaded = isDownloaded(ch.index),
                     accentColor = accentColor,
                     downloadState = downloadState(ch.index),
@@ -724,7 +954,7 @@ fun DetailContent(
         ) {
             downloadMessage?.let { msg ->
                 Text(
-                    msg, color = Palette.Primary, fontSize = 12.5.sp,
+                    msg, color = Palette.Primary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                 )
             }
@@ -771,9 +1001,214 @@ fun DetailContent(
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("立即播放", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (hasResume) "继续播放" else "立即播放",
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
+        }
+    }
+
+    if (switchOpen) {
+        DetailSwitchSheet(
+            bookTitle = cleanBookTitle(book.title),
+            subtitle = switchSubtitle,
+            rows = switchRows,
+            selectingKey = switchSelectingKey,
+            error = switchError,
+            onClose = onCloseSwitch,
+            onSearchSource = onSearchSwitchSource,
+            onSelect = onSelectSwitch,
+        )
+    }
+}
+
+/**
+ * 换源弹层：其他启用源逐行同名候选。
+ * 省积分付费源不自动搜，行内「搜这个源」手动点才调用；
+ * 选候选跳新源详情并保留集数/进度（VM 对集后才跳）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailSwitchSheet(
+    bookTitle: String,
+    subtitle: String,
+    rows: List<DetailSwitchRow>,
+    selectingKey: String?,
+    error: String?,
+    onClose: () -> Unit,
+    onSearchSource: (String) -> Unit,
+    onSelect: (DetailSwitchRow) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(),
+        containerColor = Palette.Surface,
+    ) {
+        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
+            Text(
+                "换源 · $bookTitle", fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(subtitle, color = Palette.Muted, fontSize = 12.sp)
+            }
+            if (rows.any { it.status == DetailSwitchStatus.WaitingPaid }) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "省积分模式：付费源不会自动搜，点「搜这个源」才调用",
+                    color = Palette.Muted, fontSize = 12.sp,
+                )
+            }
+            error?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, color = Palette.Danger, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+            if (rows.isEmpty()) {
+                Text(
+                    "没有其他启用源，先去插件页启用或导入源",
+                    color = Palette.Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 18.dp),
+                )
+            } else {
+                LazyColumn(
+                    Modifier.heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(rows, key = { it.sourceKey }, contentType = { "switch" }) { row ->
+                        DetailSwitchRowView(
+                            row = row,
+                            selecting = selectingKey == row.sourceKey,
+                            selectEnabled = selectingKey == null,
+                            onSearch = { onSearchSource(row.sourceKey) },
+                            onSelect = { onSelect(row) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailSwitchRowView(
+    row: DetailSwitchRow,
+    selecting: Boolean,
+    selectEnabled: Boolean,
+    onSearch: () -> Unit,
+    onSelect: () -> Unit,
+) {
+    val candidate = row.book
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Palette.Surface2)
+            .then(
+                if (candidate != null && selectEnabled) {
+                    Modifier.clickable { onSelect() }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (candidate != null) {
+            Cover(candidate, 46.dp, 46.dp, titleSize = 11)
+        } else {
+            Box(
+                Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Palette.Surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    row.sourceName.take(1).ifEmpty { "源" },
+                    color = Palette.Muted, fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    row.sourceName, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold, color = Palette.Text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(7.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(Palette.Surface)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        if (row.paid) "付费" else "免费",
+                        color = Palette.Muted, fontSize = 11.sp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                when (row.status) {
+                    DetailSwitchStatus.Found -> listOfNotNull(
+                        candidate?.let { cleanBookTitle(it.title) },
+                        candidate?.narrator?.takeIf { it.isNotBlank() }
+                            ?.let { "$it 演播" },
+                        candidate?.chapterCount?.takeIf { it > 0 }
+                            ?.let { "共 $it 集" },
+                    ).joinToString(" · ")
+                    DetailSwitchStatus.WaitingPaid -> "省积分未搜，手动搜才扣分"
+                    DetailSwitchStatus.Searching -> "正在搜同名书…"
+                    DetailSwitchStatus.NotFound -> "没搜到同名书"
+                    DetailSwitchStatus.Failed -> row.error ?: "搜索失败"
+                },
+                color = Palette.Muted, fontSize = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        when {
+            selecting -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    color = Palette.Primary, modifier = Modifier.size(17.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("切换中", color = Palette.Primary, fontSize = 12.sp)
+            }
+            row.status == DetailSwitchStatus.Searching ->
+                CircularProgressIndicator(
+                    color = Palette.Primary, modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+            row.status == DetailSwitchStatus.WaitingPaid -> Box(
+                Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Palette.Primary)
+                    .clickable { onSearch() }
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    "搜这个源", color = Color.White, fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            row.status == DetailSwitchStatus.Failed -> Text(
+                "重试", color = Palette.Primary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .clickable { onSearch() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+            candidate != null -> Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = "换到${row.sourceName}",
+                tint = Palette.Muted, modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -783,7 +1218,9 @@ fun DetailContent(
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
+    bookTitle: String,
     current: Boolean,
+    resume: Boolean = false,
     downloaded: Boolean,
     accentColor: Color,
     downloadState: PrefetchState?,
@@ -800,7 +1237,7 @@ private fun ChapterRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                io.github.aaa0820.audiobook.data.cleanChapterTitle(chapter.title),
+                stripChapterBookPrefix(bookTitle, chapter.title),
                 fontSize = 15.sp,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                 color = if (current) accentColor else Palette.Text,
@@ -817,7 +1254,7 @@ private fun ChapterRow(
                 Spacer(Modifier.width(2.dp))
                 Text(
                     if (chapter.vip) "会员" else "付费",
-                    color = Palette.Muted, fontSize = 11.5.sp,
+                    color = Palette.Muted, fontSize = 11.sp,
                 )
             }
             }
@@ -852,6 +1289,10 @@ private fun ChapterRow(
                 if (current) {
                     Spacer(Modifier.width(12.dp))
                     Text("正在播放", color = accentColor, fontSize = 12.sp)
+                }
+                if (resume) {
+                    Spacer(Modifier.width(12.dp))
+                    Text("上次听到", color = accentColor, fontSize = 12.sp)
                 }
                 when (prefetchState?.status) {
                     null -> Unit

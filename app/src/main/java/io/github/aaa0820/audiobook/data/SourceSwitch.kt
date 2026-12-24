@@ -132,3 +132,40 @@ if (ratio > 0.7f) return originalIndex
 }
 return -1
 }
+
+/**
+ * 详情页换源后保留集数/进度意图：在新源目录里定位原集，
+ * 返回 (新下标, 保留的秒数)。
+ * - 集号/标题/同序号对上（matchChapterIndex 命中）：保留原秒数；
+ * - 对不上但目录非空：按原集号就近落位（夹到目录范围内），
+ *   秒数清零，避免落到另一集还从中间播；
+ * - 目录为空：(0, 0)。
+ */
+fun mapDetailSwitchResume(
+    chapters: List<Chapter>,
+    intentTitle: String,
+    intentIndex: Int,
+    intentPositionSec: Int,
+    intentCount: Int,
+): Pair<Int, Int> {
+    if (chapters.isEmpty()) return 0 to 0
+    val matched = matchChapterIndex(chapters, intentTitle, intentIndex, intentCount)
+    if (matched >= 0) {
+        val intentEp = episodeNumber(intentTitle)
+        val matchedEp = episodeNumber(chapters[matched].title)
+        val sameEpisode = matched == intentIndex ||
+            (intentEp != null && intentEp == matchedEp) ||
+            normalizeChapterTitle(chapters[matched].title) ==
+            normalizeChapterTitle(intentTitle)
+        return matched to if (sameEpisode) intentPositionSec.coerceAtLeast(0) else 0
+    }
+    return intentIndex.coerceIn(0, chapters.lastIndex) to 0
+}
+
+/**
+ * 详情换源打开弹层时该源是否自动搜：
+ * 省积分开且付费插件不自动搜（手动点「搜这个源」才调用扣分），
+ * 免费源、或省积分关时打开即搜（打开弹层本身是用户手动操作）。
+ */
+fun detailSwitchAutoSearch(pointsSaverOn: Boolean, paid: Boolean): Boolean =
+    !PointsSaver.applies(pointsSaverOn, paid)

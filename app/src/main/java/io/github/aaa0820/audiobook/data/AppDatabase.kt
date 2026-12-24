@@ -117,6 +117,9 @@ data class SourceEntity(
     /** 手动付费标记：-1=自动判定 / 0=免费 / 1=付费（插件页可改，优先于自动） */
     @ColumnInfo(defaultValue = "-1")
     val paidOverride: Int = -1,
+    /** 用户拖动排序（插件管理页长按拖动，越小越靠前）；聚合搜索/换源候选按此序 */
+    @ColumnInfo(defaultValue = "0")
+    val sortOrder: Int = 0,
     val installedAt: Long,
     val updatedAt: Long,
 )
@@ -183,11 +186,17 @@ interface HistoryDao {
 
 @Dao
 interface SourceDao {
-    @Query("SELECT * FROM sources ORDER BY installedAt ASC")
+    @Query("SELECT * FROM sources ORDER BY sortOrder ASC, installedAt ASC")
     fun observeSources(): Flow<List<SourceEntity>>
 
-    @Query("SELECT * FROM sources ORDER BY installedAt ASC")
+    @Query("SELECT * FROM sources ORDER BY sortOrder ASC, installedAt ASC")
     suspend fun getAll(): List<SourceEntity>
+
+    @Query("UPDATE sources SET sortOrder = :sortOrder WHERE key = :key")
+    suspend fun setSortOrder(key: String, sortOrder: Int)
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM sources")
+    suspend fun maxSortOrder(): Int
 
     @Query("SELECT * FROM sources WHERE key = :key")
     suspend fun get(key: String): SourceEntity?
@@ -216,7 +225,7 @@ interface SourceDao {
         ShelfEntity::class, HistoryEntity::class,
         SourceEntity::class, SkipCacheEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -252,6 +261,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 -> v6：sources 加 sortOrder（插件拖动排序），按原 installedAt 顺序回填 */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE sources ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "UPDATE sources SET sortOrder = (" +
+                        "SELECT COUNT(*) FROM sources AS s2 WHERE " +
+                        "s2.installedAt < sources.installedAt OR " +
+                        "(s2.installedAt = sources.installedAt AND s2.key < sources.key))",
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -263,7 +287,7 @@ abstract class AppDatabase : RoomDatabase() {
             )
                 // 3->4 正式迁移（sources 加 format/capabilities/description/srcUrl），
                 // 书架/历史/源原样保留；fallback 只兜更早版本（无迁移路径时才破坏重建）。
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }

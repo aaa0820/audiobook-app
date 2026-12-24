@@ -102,6 +102,19 @@ object Backup {
             put("themeMode", s.themeMode.name)
             put("miniCollapsed", s.miniCollapsed)
             put("pointsSaver", s.pointsSaver)
+            put("followUpdateCount", s.followUpdateCount)
+            put("simultaneousPlay", s.simultaneousPlay)
+            put("simultaneousEnhanced", s.simultaneousEnhanced)
+            put("pauseOnBluetoothDisconnect", s.pauseOnBluetoothDisconnect)
+            put("bluetoothNextChapter", s.bluetoothNextChapter)
+            put("nightPauseEnabled", s.nightPauseEnabled)
+            put("nightPauseHour", s.nightPauseHour)
+            put("nightPauseMinute", s.nightPauseMinute)
+            put("childLockEnabled", s.childLockEnabled)
+            put("childLockStartHour", s.childLockStartHour)
+            put("childLockStartMinute", s.childLockStartMinute)
+            put("childLockEndHour", s.childLockEndHour)
+            put("childLockEndMinute", s.childLockEndMinute)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -147,6 +160,19 @@ object Backup {
                 ?: d.themeMode,
             miniCollapsed = s.optBoolean("miniCollapsed", d.miniCollapsed),
             pointsSaver = s.optBoolean("pointsSaver", d.pointsSaver),
+            followUpdateCount = s.optInt("followUpdateCount", d.followUpdateCount),
+            simultaneousPlay = s.optBoolean("simultaneousPlay", d.simultaneousPlay),
+            simultaneousEnhanced = s.optBoolean("simultaneousEnhanced", d.simultaneousEnhanced),
+            pauseOnBluetoothDisconnect = s.optBoolean("pauseOnBluetoothDisconnect", d.pauseOnBluetoothDisconnect),
+            bluetoothNextChapter = s.optBoolean("bluetoothNextChapter", d.bluetoothNextChapter),
+            nightPauseEnabled = s.optBoolean("nightPauseEnabled", d.nightPauseEnabled),
+            nightPauseHour = s.optInt("nightPauseHour", d.nightPauseHour),
+            nightPauseMinute = s.optInt("nightPauseMinute", d.nightPauseMinute),
+            childLockEnabled = s.optBoolean("childLockEnabled", d.childLockEnabled),
+            childLockStartHour = s.optInt("childLockStartHour", d.childLockStartHour),
+            childLockStartMinute = s.optInt("childLockStartMinute", d.childLockStartMinute),
+            childLockEndHour = s.optInt("childLockEndHour", d.childLockEndHour),
+            childLockEndMinute = s.optInt("childLockEndMinute", d.childLockEndMinute),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

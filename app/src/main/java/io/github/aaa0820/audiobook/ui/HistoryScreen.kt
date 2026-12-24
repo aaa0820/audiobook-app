@@ -40,7 +40,7 @@ fun HistorySection(vm: AppViewModel) {
     Column {
         Text(
             "${history.size} 条 · 点一条从断点继续播放",
-            color = Palette.Muted, fontSize = 12.5.sp,
+            color = Palette.Muted, fontSize = 12.sp,
             modifier = Modifier.padding(bottom = 6.dp),
         )
         if (history.isEmpty()) {
@@ -67,7 +67,7 @@ fun HistorySection(vm: AppViewModel) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Text(fmtRelativeTime(item.updatedAt), color = Palette.Muted, fontSize = 11.5.sp)
+                        Text(fmtRelativeTime(item.updatedAt), color = Palette.Muted, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(

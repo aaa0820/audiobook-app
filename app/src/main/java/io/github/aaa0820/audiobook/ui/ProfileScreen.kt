@@ -116,11 +116,86 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 "连蓝牙自动播放", "连上蓝牙耳机/音箱接着上次的播",
                 vm.settings.autoPlayOnBluetooth,
             ) { vm.updateSettings { s -> s.copy(autoPlayOnBluetooth = it) } }
+            SwitchRow(
+                "蓝牙断开暂停", "蓝牙耳机/音箱断开自动暂停",
+                vm.settings.pauseOnBluetoothDisconnect,
+            ) { vm.updateSettings { s -> s.copy(pauseOnBluetoothDisconnect = it) } }
+            SwitchRow(
+                "蓝牙下一集", "耳机下一集键切下一集；耳机太灵敏误触的可关",
+                vm.settings.bluetoothNextChapter,
+            ) { vm.updateSettings { s -> s.copy(bluetoothNextChapter = it) } }
+            SwitchRow(
+                "同时听", "和其它软件一起出声；打电话、发语音时会暂停一下",
+                vm.settings.simultaneousPlay || vm.settings.simultaneousEnhanced,
+            ) { vm.updateSettings { s -> s.copy(simultaneousPlay = it, simultaneousEnhanced = if (it) s.simultaneousEnhanced else false) } }
+            SwitchRow(
+                "同时听增强", "打电话、发语音或其它情况都不暂停",
+                vm.settings.simultaneousEnhanced,
+            ) { vm.updateSettings { s -> s.copy(simultaneousEnhanced = it, simultaneousPlay = s.simultaneousPlay || it) } }
+            SwitchRow(
+                "夜间暂停",
+                "到了 " + io.github.aaa0820.audiobook.data.PlaybackGuard.fmtClock(
+                    vm.settings.nightPauseHour, vm.settings.nightPauseMinute,
+                ) + " 强制暂停",
+                vm.settings.nightPauseEnabled,
+            ) { vm.updateSettings { s -> s.copy(nightPauseEnabled = it) } }
+            if (vm.settings.nightPauseEnabled) {
+                SegmentedRow("夜间暂停时刻") {
+                    Segmented(
+                        options = listOf(23, 0, 1, 2, 3),
+                        selected = vm.settings.nightPauseHour,
+                        label = { "${it}点" },
+                    ) { v -> vm.updateSettings { it.copy(nightPauseHour = v) } }
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(
+                        options = listOf(0, 30),
+                        selected = vm.settings.nightPauseMinute,
+                        label = { if (it == 0) "整点" else "半点" },
+                    ) { v -> vm.updateSettings { it.copy(nightPauseMinute = v) } }
+                }
+            }
+            SwitchRow(
+                "儿童锁",
+                "每天 " + io.github.aaa0820.audiobook.data.PlaybackGuard.fmtClock(
+                    vm.settings.childLockStartHour, vm.settings.childLockStartMinute,
+                ) + " 至次日 " + io.github.aaa0820.audiobook.data.PlaybackGuard.fmtClock(
+                    vm.settings.childLockEndHour, vm.settings.childLockEndMinute,
+                ) + " 禁止播放",
+                vm.settings.childLockEnabled,
+            ) { vm.updateSettings { s -> s.copy(childLockEnabled = it) } }
+            if (vm.settings.childLockEnabled) {
+                SegmentedRow("儿童锁开始") {
+                    Segmented(
+                        options = listOf(20, 21, 22, 23),
+                        selected = vm.settings.childLockStartHour,
+                        label = { "${it}点" },
+                    ) { v -> vm.updateSettings { it.copy(childLockStartHour = v) } }
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(
+                        options = listOf(0, 30),
+                        selected = vm.settings.childLockStartMinute,
+                        label = { if (it == 0) "整点" else "半点" },
+                    ) { v -> vm.updateSettings { it.copy(childLockStartMinute = v) } }
+                }
+                SegmentedRow("儿童锁结束") {
+                    Segmented(
+                        options = listOf(5, 6, 7, 8),
+                        selected = vm.settings.childLockEndHour,
+                        label = { "${it}点" },
+                    ) { v -> vm.updateSettings { it.copy(childLockEndHour = v) } }
+                    Spacer(Modifier.height(6.dp))
+                    Segmented(
+                        options = listOf(0, 30),
+                        selected = vm.settings.childLockEndMinute,
+                        label = { if (it == 0) "整点" else "半点" },
+                    ) { v -> vm.updateSettings { it.copy(childLockEndMinute = v) } }
+                }
+            }
 
             SettingGroup("下载缓存")
             SegmentedRow("预缓冲后面集数") {
                 Segmented(
-                    options = listOf(0, 1, 3, 5),
+                    options = listOf(0, 1, 3, 5, 9),
                     selected = vm.settings.prefetchCount,
                     label = { if (it == 0) "关" else "$it 集" },
                 ) { v -> vm.setPrefetchCount(v) }
@@ -142,6 +217,14 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) { v -> vm.setCacheLimitMb(v) }
             }
             SettingNote("预缓冲缓存超过上限按最近使用自动清理最旧的；调小立即修剪。")
+            SegmentedRow("追更数量") {
+                Segmented(
+                    options = listOf(0, 2, 5, 10),
+                    selected = vm.settings.followUpdateCount,
+                    label = { if (it == 0) "关" else "前 $it 本" },
+                ) { v -> vm.setFollowUpdateCount(v) }
+            }
+            SettingNote("每天自动刷新书架前几本连载，书架封面下显示更新了几集；付费插件省积分时不自动刷。")
             ActionRow(
                 "清理缓存",
                 "当前占用 ${fmtBytes(vm.cacheUsageBytes)}",
@@ -187,7 +270,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             ) { importLauncher.launch(arrayOf("application/json", "*/*")) }
             vm.backupMessage?.let {
                 Text(
-                    it, color = Palette.Primary, fontSize = 12.5.sp,
+                    it, color = Palette.Primary, fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
@@ -213,7 +296,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                     "入口在首页右上角插件图标的插件管理页。" +
                     "账号与等级只存本机，不联网。" +
                     "vivo 原子随身听：OriginOS 7 打开原子随身听二级页，右上角设置→个性化设置→更多设置→音源应用管理→全部应用，勾选本应用并开启原子岛/锁屏/通知中心显示。",
-                color = Palette.Muted, fontSize = 12.5.sp,
+                color = Palette.Muted, fontSize = 12.sp,
                 modifier = Modifier.padding(vertical = 12.dp),
             )
         }
@@ -311,7 +394,7 @@ private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, o
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    label(opt), fontSize = 12.5.sp,
+                    label(opt), fontSize = 12.sp,
                     color = if (active) Palette.Primary else Palette.Text2,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -347,7 +430,7 @@ internal fun SourceLoginAndSettings(
                         } else {
                             "未登录"
                         },
-                        fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     )
                     login.description?.let {
                         Text(it, color = Palette.Muted, fontSize = 12.sp)
@@ -380,7 +463,7 @@ internal fun SourceLoginAndSettings(
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(setting.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(setting.title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         setting.description?.let {
                             Text(it, color = Palette.Muted, fontSize = 12.sp)
                         }
@@ -421,7 +504,7 @@ internal fun SourceLoginAndSettings(
                                 Spacer(Modifier.weight(1f))
                                 Text(
                                     "保存",
-                                    color = Palette.Primary, fontSize = 13.5.sp,
+                                    color = Palette.Primary, fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .clickable { vm.setSourceSetting(source, setting.key, text) }

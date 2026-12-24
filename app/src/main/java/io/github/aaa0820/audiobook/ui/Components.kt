@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
@@ -41,6 +43,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.cleanBookTitle
 
 /** 封面请求头：图床防盗链常按 UA/Referer 拦默认 okhttp 请求（真机部分封面深色占位根因） */
 internal fun coverHeaders(book: Book): Map<String, String> {
@@ -148,7 +151,7 @@ internal fun bookSubLine(author: String, narrator: String): String =
 
 /** 三列网格书卡：封面 + 书名 + 作者演播小字（搜索结果/聚合分组共用） */
 @Composable
-fun BookGridRow(books: List<Book>, onClick: (Book) -> Unit) {
+fun BookGridRow(books: List<Book>, bottomSpacer: androidx.compose.ui.unit.Dp = 16.dp, onClick: (Book) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         books.forEach { book ->
             Column(Modifier.weight(1f).clickable { onClick(book) }) {
@@ -158,7 +161,7 @@ fun BookGridRow(books: List<Book>, onClick: (Book) -> Unit) {
                 )
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    book.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                    cleanBookTitle(book.title), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
                     modifier = Modifier.height(36.dp),
                 )
@@ -166,7 +169,7 @@ fun BookGridRow(books: List<Book>, onClick: (Book) -> Unit) {
                 if (sub.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        sub, color = Palette.Muted, fontSize = 11.5.sp,
+                        sub, color = Palette.Muted, fontSize = 11.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -174,7 +177,7 @@ fun BookGridRow(books: List<Book>, onClick: (Book) -> Unit) {
         }
         repeat(3 - books.size) { Spacer(Modifier.weight(1f)) }
     }
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(bottomSpacer))
 }
 
 /** 「我的」子页头：返回 + 标题居中 + 右侧动作（等级页「规则」、成就页分享图标） */
@@ -185,7 +188,8 @@ fun SubPageHead(
     trailing: @androidx.compose.runtime.Composable () -> Unit = {},
 ) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp),
+        // 最小高度而非固定高度：系统大字体时标题/右侧文字不被裁
+        Modifier.fillMaxWidth().heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -199,11 +203,16 @@ fun SubPageHead(
             )
         }
         Text(
-            title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f),
+            title, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { trailing() }
+        // 右侧动作自适应宽度（最小 48dp 与返回键对称）：「规则」等两字不再被 40dp 框挤成竖排截断
+        Box(
+            Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp),
+            contentAlignment = Alignment.Center,
+        ) { trailing() }
     }
 }
 

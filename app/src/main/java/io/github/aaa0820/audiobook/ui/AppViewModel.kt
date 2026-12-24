@@ -34,17 +34,24 @@ import io.github.aaa0820.audiobook.data.HistoryEntity
 import io.github.aaa0820.audiobook.data.PlaybackSettings
 import io.github.aaa0820.audiobook.data.PointsCallCodec
 import io.github.aaa0820.audiobook.data.PointsSaver
+import io.github.aaa0820.audiobook.data.FollowCodec
+import io.github.aaa0820.audiobook.data.FollowState
+import io.github.aaa0820.audiobook.data.PlaybackGuard
 import io.github.aaa0820.audiobook.data.MusicFreeSubscription
 import io.github.aaa0820.audiobook.data.SettingsStore
 import io.github.aaa0820.audiobook.data.SourceData
 import io.github.aaa0820.audiobook.data.ShelfEntity
 import io.github.aaa0820.audiobook.data.SkipCacheEntity
 import io.github.aaa0820.audiobook.data.SourceEntity
+import io.github.aaa0820.audiobook.data.SourceOrder
 import io.github.aaa0820.audiobook.data.UpdateCheck
 import io.github.aaa0820.audiobook.data.dailyTasks
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.growthOf
 import io.github.aaa0820.audiobook.data.listenStats
+import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.detailSwitchAutoSearch
+import io.github.aaa0820.audiobook.data.mapDetailSwitchResume
 import io.github.aaa0820.audiobook.data.matchChapterIndex
 import io.github.aaa0820.audiobook.data.matchSameBook
 import io.github.aaa0820.audiobook.data.normalizeBookTitle
@@ -92,6 +99,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.LocalTime
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
@@ -181,6 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             db.shelfDao().observeShelf().collect { rows ->
                 shelf.clear(); shelf.addAll(rows)
                 rows.forEach { bookCache[it.key] = it.toBook() }
+                maybeCheckFollowUpdates()
             }
         }
         viewModelScope.launch {
@@ -329,6 +338,120 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             db.sourceDao().setPaidOverride(source.key, override)
         }
         maybeReloadHomeForce()
+    }
+
+    // ---- 追更（每天刷新书架前 N 本，书架显示更新集数）----
+    val followStates = mutableStateMapOf<String, FollowState>()
+    private var followLoaded = false
+    private var followCheckedDate: String? = null
+    private var followChecking = false
+
+    init {
+        viewModelScope.launch {
+            settingsStore.followStateRaw.collect { raw ->
+                if (followLoaded) return@collect
+                followLoaded = true
+                val (date, states) = FollowCodec.decode(raw)
+                followCheckedDate = date
+                followStates.clear(); followStates.putAll(states)
+                maybeCheckFollowUpdates()
+            }
+        }
+    }
+
+    fun setFollowUpdateCount(count: Int) {
+        updateSettings { it.copy(followUpdateCount = count) }
+        // 改大数量当天可再刷一次新纳入的书
+        followCheckedDate = null
+        maybeCheckFollowUpdates()
+    }
+
+    /** 书架某本更新集数（0 不显示） */
+    fun followNewCount(bookKey: String): Int = followStates[bookKey]?.newCount ?: 0
+
+    fun maybeCheckFollowUpdates() {
+        val count = settings.followUpdateCount
+        if (count <= 0 || followChecking || !followLoaded) return
+        val today = LocalDate.now().toString()
+        if (followCheckedDate == today) return
+        if (shelf.isEmpty() || sources.isEmpty()) return
+        followChecking = true
+        val targets = shelf.take(count)
+        viewModelScope.launch {
+            try {
+                val next = followStates.toMutableMap()
+                for (item in targets) {
+                    val source = sourceByKey(item.sourceKey) ?: continue
+                    if (!source.enabled) continue
+                    // 省积分：付费插件不自动追更扣分
+                    if (pointsSaverApplies(source)) continue
+                    val known = next[item.key]?.knownCount
+                        ?: item.chapterCount.takeIf { it > 0 } ?: 0
+                    chaptersCache.remove(item.key)
+                    val total = runCatching { fetchDetail(item.toBook()).second.size }
+                        .getOrNull() ?: continue
+                    if (total > 0) next[item.key] = FollowCodec.refreshed(known, total)
+                }
+                followStates.clear(); followStates.putAll(next)
+                followCheckedDate = today
+                settingsStore.saveFollowState(FollowCodec.encode(today, next))
+            } finally {
+                followChecking = false
+            }
+        }
+    }
+
+    // ---- 夜间暂停 / 儿童锁守卫 ----
+    private var nightPauseFiredDate: String? = null
+
+    private fun nowMinuteOfDay(): Int {
+        val t = LocalTime.now()
+        return PlaybackGuard.minuteOfDay(t.hour, t.minute)
+    }
+
+    fun childLockedNow(): Boolean = settings.childLockEnabled &&
+        PlaybackGuard.isChildLocked(
+            nowMinuteOfDay(),
+            PlaybackGuard.minuteOfDay(settings.childLockStartHour, settings.childLockStartMinute),
+            PlaybackGuard.minuteOfDay(settings.childLockEndHour, settings.childLockEndMinute),
+        )
+
+    private fun childLockText(): String =
+        "儿童锁时段（" + PlaybackGuard.fmtClock(
+            settings.childLockStartHour, settings.childLockStartMinute,
+        ) + " 至次日 " + PlaybackGuard.fmtClock(
+            settings.childLockEndHour, settings.childLockEndMinute,
+        ) + "）禁止播放"
+
+    /** tick 里查夜间暂停到点/进入儿童锁：正在播就强制暂停并提示 */
+    private fun checkPlaybackGuards() {
+        if (!player.playing) return
+        if (childLockedNow()) {
+            pausedAtMs = System.currentTimeMillis()
+            player = player.copy(playing = false)
+            controller.pause(); flushProgress()
+            showSkipNotice(childLockText()) {}
+            return
+        }
+        if (settings.nightPauseEnabled) {
+            val today = LocalDate.now().toString()
+            val target = PlaybackGuard.minuteOfDay(
+                settings.nightPauseHour, settings.nightPauseMinute,
+            )
+            if (nightPauseFiredDate != today &&
+                PlaybackGuard.isNightPauseMinute(nowMinuteOfDay(), target)
+            ) {
+                nightPauseFiredDate = today
+                pausedAtMs = System.currentTimeMillis()
+                player = player.copy(playing = false)
+                controller.pause(); flushProgress()
+                showSkipNotice(
+                    "夜间暂停：已到 " + PlaybackGuard.fmtClock(
+                        settings.nightPauseHour, settings.nightPauseMinute,
+                    ),
+                ) {}
+            }
+        }
     }
 
     /** 付费源搜索结果缓存：key=sourceKey|关键词|页 -> (存入时刻, 结果) */
@@ -487,6 +610,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun sourceByKey(key: String): InstalledSource? =
         sources.firstOrNull { it.key == key }
 
+    /**
+     * 插件拖动排序落盘（插件管理页长按拖动松手时调用）：
+     * 先按新序更新内存列表（聚合搜索/换源候选立即跟随），
+     * 再逐行写 Room sortOrder，重启后 observeSources 按 sortOrder 恢复。
+     */
+    fun reorderSources(keysInOrder: List<String>) {
+        val orderedKeys = SourceOrder.applyOrder(sources.map { it.key }, keysInOrder)
+        if (orderedKeys == sources.map { it.key }) return
+        val byKey = sources.associateBy { it.key }
+        val reordered = orderedKeys.mapIndexed { index, key ->
+            byKey.getValue(key).copy(sortOrder = index)
+        }
+        sources.clear()
+        sources.addAll(reordered)
+        viewModelScope.launch(Dispatchers.IO) {
+            reordered.forEach { db.sourceDao().setSortOrder(it.key, it.sortOrder) }
+        }
+    }
+
     /** 包文件解析缓存：packagePath -> 包内全部源（同包多源共用，避免 Flow 每次重解析） */
     private val parsedPackageCache = mutableMapOf<String, List<InstalledSource>>()
 
@@ -501,6 +643,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 currentSourceKey = entities.firstOrNull { it.isCurrent }?.key
                     ?: currentSourceKey?.takeIf { key -> entities.any { it.key == key } }
                 maybeReloadHome()
+                maybeCheckFollowUpdates()
             }
         }
     }
@@ -531,6 +674,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 paid = PointsSaver.effectivePaid(autoPaid, entity.paidOverride),
                 autoPaid = autoPaid,
                 paidOverride = entity.paidOverride,
+                sortOrder = entity.sortOrder,
             )
         }
         return InstalledSource(
@@ -568,6 +712,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             paid = PointsSaver.effectivePaid(entity.autoPaid, entity.paidOverride),
             autoPaid = entity.autoPaid,
             paidOverride = entity.paidOverride,
+            sortOrder = entity.sortOrder,
         )
     }
 
@@ -633,6 +778,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             paid = PointsSaver.effectivePaid(autoPaid, entity.paidOverride),
             autoPaid = autoPaid,
             paidOverride = entity.paidOverride,
+            sortOrder = entity.sortOrder,
         )
     }
 
@@ -662,6 +808,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val installed = YqpParser.toInstalledSources(parsed, file.absolutePath)
                     val now = System.currentTimeMillis()
                     val existing = db.sourceDao().getAll().associateBy { it.key }
+                    // 新源缀在现有顺序后面，更新已有源保留用户拖好的位置
+                    var nextSortOrder =
+                        (existing.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
                     installed.forEach { s ->
                         val old = existing[s.key]
                         db.sourceDao().upsert(
@@ -690,6 +839,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 ),
                                 paidOverride = old?.paidOverride
                                     ?: PointsSaver.OVERRIDE_AUTO,
+                                sortOrder = old?.sortOrder ?: nextSortOrder++,
                                 installedAt = old?.installedAt ?: now,
                                 updatedAt = now,
                             ),
@@ -962,6 +1112,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 srcUrl = srcUrl,
                 autoPaid = PointsSaver.detectPaidPlugin(script),
                 paidOverride = old?.paidOverride ?: PointsSaver.OVERRIDE_AUTO,
+                // 更新保留用户拖好的位置，新装缀在最后
+                sortOrder = old?.sortOrder ?: (db.sourceDao().maxSortOrder() + 1),
                 installedAt = old?.installedAt ?: now,
                 updatedAt = now,
             ),
@@ -1456,6 +1608,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val homeCategories: List<DiscoverCategory>
         get() = currentSource?.module?.categories ?: emptyList()
 
+    /** 当前源声明了 x-rumi 首页分区（banner 不算） */
+    val homeHasSections: Boolean
+        get() = currentSource?.module?.extensions?.sections
+            ?.any { it.style != "banner" } == true
+
+    /**
+     * 首页分类标签（搜索框下方一行，用户 2026-12-24）：
+     * 分区源默认未选分类=「全部」看分区，点分类标签真过滤到该分类网格；
+     * 无分区源恒为分类网格。分区标题行不再重复标签。
+     */
+    var homeCategorySelected by mutableStateOf(false)
+        private set
+
+    /** 首页现在显示分类网格（而非分区） */
+    val homeShowCategoryGrid: Boolean
+        get() = !homeHasSections || homeCategorySelected
+
     /** 省积分：当前源是付费插件时首页不自动取书，等用户点「加载首页」 */
     var homeManualLoad by mutableStateOf(false)
         private set
@@ -1467,6 +1636,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (stamp == homeSourceStamp) return
         homeSourceStamp = stamp
+        homeCategorySelected = false
         homeCategory = source?.module?.categories?.firstOrNull()
         homeBooks.clear()
         homeError = null
@@ -1498,10 +1668,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectHomeCategory(category: DiscoverCategory) {
-        if (category.id == homeCategory?.id && homeBooks.isNotEmpty()) return
+        val already = homeCategorySelected && category.id == homeCategory?.id
+        homeCategorySelected = true
         homeCategory = category
         homeManualLoad = false
+        if (already && homeBooks.isNotEmpty()) return
         loadHomePage(reset = true)
+    }
+
+    /** 分类标签行「全部」：回分区首页（分区数据保留，不重复取书扣分） */
+    fun selectHomeAll() {
+        if (!homeCategorySelected) return
+        homeCategorySelected = false
+        if (homeSections.isEmpty() && !homeManualLoad) {
+            loadHomeSections(currentSource)
+        }
     }
 
     fun retryHome() = loadHomePage(reset = true)
@@ -1612,12 +1793,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectSectionTab(state: SectionState, index: Int) {
-        if (state.tabIndex == index && state.books.isNotEmpty()) return
-        state.tabIndex = index
-        state.books.clear()
-        currentSource?.let { loadSection(it, state) }
-    }
 
     fun retrySection(state: SectionState) {
         currentSource?.let { loadSection(it, state) }
@@ -1856,11 +2031,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openDetail(book: Book) {
         if (screen != Screen.Detail) detailOrigin = screen
-        bookCache[book.id] = book
-        val sameBook = detailBook?.id == book.id
-        detailBook = book
+        // 换源保留的集数意图只对换过去的那本书有效，进别的书清掉
+        if (detailResume?.bookId != book.id) detailResume = null
+        if (detailSwitchForBookId != book.id) {
+            detailSwitchOpen = false
+            detailSwitchRows.clear()
+            detailSwitchForBookId = null
+            detailSwitchIntent = null
+            detailSwitchError = null
+        }
+        // 详情缓存复用（首帧优化）：已拉过的书同步显完整书目+目录，不再走网络；
+        // 卡片书目不覆盖缓存里的完整详情（简介/标签不丢），手动重试才刷新
+        val cachedBook = bookCache[book.id]
+        val cachedChapters = chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
+        if (cachedBook == null) bookCache[book.id] = book
+        detailBook = cachedBook ?: book
         screen = Screen.Detail
-        if (sameBook && detailChapters.isNotEmpty() && detailError == null) return
+        if (cachedChapters != null) {
+            detailJob?.cancel()
+            detailChapters.clear(); detailChapters.addAll(cachedChapters)
+            detailLoading = false
+            detailError = null
+            return
+        }
         loadDetail(book)
     }
 
@@ -1869,6 +2062,279 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailBook?.let {
             chaptersCache.remove(it.id)
             loadDetail(it)
+        }
+    }
+
+    // ---- 详情页换源（演播/作者行「换源」入口）----
+    /** 换源弹层是否打开 */
+    var detailSwitchOpen by mutableStateOf(false)
+        private set
+    /** 每个其他启用源一行：搜索状态/同名候选/失败原因 */
+    val detailSwitchRows = mutableStateListOf<DetailSwitchRow>()
+    /** 正在选哪个源的候选（拉新详情对集期间防重复点） */
+    var detailSwitchSelectingKey by mutableStateOf<String?>(null)
+        private set
+    /** 选候选失败提示（留在弹层里，原详情不跳走） */
+    var detailSwitchError by mutableStateOf<String?>(null)
+        private set
+    /** 弹层副标题：当前源 + 保留哪一集进度 */
+    var detailSwitchSubtitle by mutableStateOf("")
+        private set
+    /** 换源后保留的集数/进度意图（详情「继续播放」与目录「上次听到」按此） */
+    var detailResume by mutableStateOf<DetailResumeIntent?>(null)
+        private set
+    private var detailSwitchForBookId: String? = null
+    private var detailSwitchIntent: DetailSwitchIntent? = null
+    private var detailSwitchJob: Job? = null
+
+    /** 捕获当前书的集数/进度意图：书架断点 > 正在播 > 历史断点 > 第 1 集 */
+    private fun captureDetailSwitchIntent(book: Book): DetailSwitchIntent {
+        val shelfItem = shelf.firstOrNull { it.key == book.id }
+        val historyItem = history.filter { it.bookKey == book.id }
+            .maxByOrNull { it.updatedAt }
+        val (index, pos, title) = when {
+            shelfItem != null -> Triple(
+                shelfItem.chapterIndex, shelfItem.positionSec, shelfItem.chapterTitle,
+            )
+            playerBook?.id == book.id -> Triple(
+                player.chapterIndex, player.positionSec.toInt(),
+                currentChapter?.title ?: playerChapterTitle,
+            )
+            historyItem != null -> Triple(
+                historyItem.chapterIndex, historyItem.positionSec,
+                historyItem.chapterTitle,
+            )
+            else -> Triple(0, 0, detailChapters.firstOrNull()?.title ?: "")
+        }
+        return DetailSwitchIntent(
+            originalBook = book,
+            chapterIndex = index.coerceAtLeast(0),
+            positionSec = pos.coerceAtLeast(0),
+            chapterTitle = title.ifEmpty {
+                detailChapters.getOrNull(index)?.title ?: ""
+            },
+            chapterCount = detailChapters.size.takeIf { it > 0 }
+                ?: book.chapterCount,
+            inShelf = shelfItem != null,
+        )
+    }
+
+    /**
+     * 打开换源弹层：其他启用源逐个搜同名书。
+     * 省积分开时付费插件不自动搜（行内「搜这个源」手动点才调用），
+     * 免费源打开即并发搜；同一本书重开弹层复用已搜结果不重复调用。
+     */
+    fun openDetailSwitch() {
+        val book = detailBook ?: return
+        val intent = captureDetailSwitchIntent(book)
+        detailSwitchIntent = intent
+        detailSwitchSubtitle = "当前「${book.sourceName}」· " +
+            if (intent.chapterIndex > 0 || intent.positionSec > 0) {
+                "换过去保留第 ${intent.chapterIndex + 1} 集进度"
+            } else {
+                "换过去从第 1 集开始"
+            }
+        detailSwitchError = null
+        detailSwitchOpen = true
+        val others = sources.filter { it.enabled && it.key != book.sourceKey }
+        if (detailSwitchForBookId == book.id &&
+            detailSwitchRows.map { it.sourceKey } == others.map { it.key }
+        ) {
+            return // 已搜过：复用候选，重开不重复调用（付费不重复扣分）
+        }
+        detailSwitchForBookId = book.id
+        detailSwitchRows.clear()
+        detailSwitchRows.addAll(others.map { source ->
+            DetailSwitchRow(
+                sourceKey = source.key,
+                sourceName = source.name,
+                paid = source.paid,
+                status = if (detailSwitchAutoSearch(settings.pointsSaver, source.paid)) {
+                    DetailSwitchStatus.Searching
+                } else {
+                    DetailSwitchStatus.WaitingPaid
+                },
+            )
+        })
+        val auto = others.filter {
+            detailSwitchAutoSearch(settings.pointsSaver, it.paid)
+        }
+        detailSwitchJob?.cancel()
+        detailSwitchJob = viewModelScope.launch {
+            kotlinx.coroutines.coroutineScope {
+                auto.map { source ->
+                    async { searchDetailSwitchRow(source, book) }
+                }.forEach { it.await() }
+            }
+        }
+    }
+
+    fun closeDetailSwitch() {
+        if (detailSwitchSelectingKey != null) return // 切换中不关，免状态半截
+        detailSwitchOpen = false
+    }
+
+    /** 手动搜某个源（省积分付费源点「搜这个源」、失败行点重试走这里） */
+    fun searchDetailSwitchSource(sourceKey: String) {
+        val book = detailBook ?: return
+        val source = sourceByKey(sourceKey) ?: return
+        val row = detailSwitchRows.firstOrNull { it.sourceKey == sourceKey }
+            ?: return
+        if (row.status == DetailSwitchStatus.Searching ||
+            row.status == DetailSwitchStatus.Found
+        ) {
+            return
+        }
+        updateDetailSwitchRow(sourceKey) {
+            it.copy(status = DetailSwitchStatus.Searching, error = null)
+        }
+        viewModelScope.launch { searchDetailSwitchRow(source, book) }
+    }
+
+    private fun updateDetailSwitchRow(
+        sourceKey: String,
+        transform: (DetailSwitchRow) -> DetailSwitchRow,
+    ) {
+        val i = detailSwitchRows.indexOfFirst { it.sourceKey == sourceKey }
+        if (i >= 0) detailSwitchRows[i] = transform(detailSwitchRows[i])
+    }
+
+    /** 单源搜同名书并挑候选；付费源同词结果走 30 分钟缓存不重复扣分 */
+    private suspend fun searchDetailSwitchRow(source: InstalledSource, original: Book) {
+        val kw = cleanBookTitle(original.title).ifEmpty { original.title }
+        val result = try {
+            val cacheKey = "${source.key}|$kw|1"
+            val cached = if (pointsSaverApplies(source)) {
+                paidSearchCache[cacheKey]?.takeIf { (at, _) ->
+                    PointsSaver.isFresh(
+                        at, System.currentTimeMillis(),
+                        PointsSaver.SEARCH_CACHE_TTL_MS,
+                    )
+                }?.second
+            } else {
+                null
+            }
+            val books = cached ?: run {
+                countPaidCall(source)
+                val found = kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                    engine.search(source, kw, 1)
+                } ?: throw IllegalStateException("这个源搜超时了")
+                if (pointsSaverApplies(source)) {
+                    paidSearchCache[cacheKey] = System.currentTimeMillis() to found
+                }
+                found
+            }
+            Result.success(matchSameBook(books, original))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+        if (detailSwitchForBookId != original.id) return
+        result.fold(
+            onSuccess = { candidate ->
+                if (candidate != null) bookCache[candidate.id] = candidate
+                updateDetailSwitchRow(source.key) {
+                    it.copy(
+                        status = if (candidate != null) {
+                            DetailSwitchStatus.Found
+                        } else {
+                            DetailSwitchStatus.NotFound
+                        },
+                        book = candidate,
+                        error = null,
+                    )
+                }
+            },
+            onFailure = { e ->
+                updateDetailSwitchRow(source.key) {
+                    it.copy(
+                        status = DetailSwitchStatus.Failed,
+                        book = null,
+                        error = friendlyError(e),
+                    )
+                }
+            },
+        )
+    }
+
+    /**
+     * 选候选换过去：先拉新源详情目录对集（对不上按原集号就近、秒数清零），
+     * 成功才跳新详情；原书在书架则书架条目一并迁到新源保留进度，
+     * 不在书架则记 detailResume 供「继续播放」/加入书架带上进度。
+     * 拉详情失败留在弹层报错，原详情不跳走。
+     */
+    fun selectDetailSwitch(row: DetailSwitchRow) {
+        val candidate = row.book ?: return
+        if (detailSwitchSelectingKey != null) return
+        val current = detailBook ?: return
+        val intent = detailSwitchIntent?.takeIf { it.originalBook.id == current.id }
+            ?: captureDetailSwitchIntent(current)
+        detailSwitchSelectingKey = row.sourceKey
+        detailSwitchError = null
+        viewModelScope.launch {
+            val result = try {
+                Result.success(fetchDetail(candidate))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            detailSwitchSelectingKey = null
+            result.onSuccess { (fullBook, chapters, desc) ->
+                val (mappedIndex, mappedPos) = mapDetailSwitchResume(
+                    chapters, intent.chapterTitle, intent.chapterIndex,
+                    intent.positionSec, intent.chapterCount,
+                )
+                val mappedChapter = chapters.getOrNull(mappedIndex)
+                detailResume = DetailResumeIntent(
+                    bookId = fullBook.id,
+                    chapterIndex = mappedIndex,
+                    positionSec = mappedPos,
+                    chapterTitle = mappedChapter?.title ?: "",
+                )
+                if (intent.inShelf) {
+                    // 书架迁移：删旧源条目、新源条目带映射后的集数/进度落盘
+                    val dur = mappedChapter?.durationSec ?: 0
+                    val fraction = if (dur > 0) {
+                        (mappedPos.toFloat() / dur).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val progress = if (chapters.isNotEmpty()) {
+                        ((mappedIndex + fraction) / chapters.size)
+                            .coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val entity = fullBook.toShelfEntity(
+                        chapterIndex = mappedIndex,
+                        chapterTitle = mappedChapter?.title ?: "",
+                        durationSec = dur,
+                        positionSec = mappedPos,
+                        progress = progress,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    viewModelScope.launch(Dispatchers.IO) {
+                        db.shelfDao().delete(intent.originalBook.id)
+                        db.shelfDao().upsert(entity)
+                    }
+                }
+                detailJob?.cancel()
+                detailBook = fullBook
+                detailChapters.clear(); detailChapters.addAll(chapters)
+                detailDescOrder = desc
+                detailLoading = false
+                detailError = null
+                screen = Screen.Detail
+                detailSwitchOpen = false
+                detailSwitchRows.clear()
+                detailSwitchForBookId = null
+                detailSwitchIntent = null
+            }.onFailure {
+                detailSwitchError =
+                    "换到「${row.sourceName}」失败：${friendlyError(it)}"
+            }
         }
     }
 
@@ -1909,14 +2375,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetchDetail(book: Book): Triple<Book, List<Chapter>, Boolean> {
         val source = sourceByKey(book.sourceKey) ?: currentSource
             ?: throw IllegalStateException("这本书的源已被删除，重新导入源后再试")
-        // 省积分：付费插件章节已缓存就复用（详情/续播/换源同集定位不重复扣分），
-        // 手动重试会先清缓存；章节更新靠重试刷新
-        if (pointsSaverApplies(source)) {
-            val cachedChapters = chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
-            val cachedBook = bookCache[book.id]
-            if (cachedChapters != null && cachedBook != null) {
-                return Triple(cachedBook, cachedChapters, false)
-            }
+        // 详情缓存全源复用（付费不重复扣分、免费重复进详情零等待），
+        // 手动重试会先清缓存；章节更新靠重试/追更刷新
+        val cachedChapters = chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
+        val cachedBook = bookCache[book.id]
+        if (cachedChapters != null && cachedBook != null) {
+            return Triple(cachedBook, cachedChapters, false)
         }
         countPaidCall(source)
         val detail = engine.details(source, book)
@@ -1944,12 +2408,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { db.shelfDao().delete(book.id) }
             } else {
                 val isCurrent = playerBook?.id == book.id
-                val chapter = if (isCurrent) currentChapter else null
+                // 换源保留的进度：加入书架时带上，不从第 1 集重记
+                val resume = detailResume?.takeIf { it.bookId == book.id }
+                val chapter = when {
+                    isCurrent -> currentChapter
+                    resume != null -> detailChapters
+                        .takeIf { detailBook?.id == book.id }
+                        ?.getOrNull(resume.chapterIndex)
+                    else -> null
+                }
                 val entity = book.toShelfEntity(
-                    chapterIndex = if (isCurrent) player.chapterIndex else 0,
-                    chapterTitle = chapter?.title ?: "",
+                    chapterIndex = when {
+                        isCurrent -> player.chapterIndex
+                        resume != null -> resume.chapterIndex
+                        else -> 0
+                    },
+                    chapterTitle = chapter?.title ?: resume?.chapterTitle ?: "",
                     durationSec = chapter?.durationSec ?: 0,
-                    positionSec = if (isCurrent) player.positionSec.toInt() else 0,
+                    positionSec = when {
+                        isCurrent -> player.positionSec.toInt()
+                        resume != null -> resume.positionSec
+                        else -> 0
+                    },
                     progress = if (isCurrent) bookProgress() else 0f,
                     updatedAt = System.currentTimeMillis(),
                 )
@@ -1989,8 +2469,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         get() {
             if (subtitleLines.isEmpty()) return null
             val pos = player.positionSec.toDouble()
+            // 只显示当前时间窗内的行：无真字幕/时间轴对不上就不显示，
+            // 不拿过期行硬撑（真机怪文「生物文件上传成功」挂整集）
             return subtitleLines.lastOrNull { pos >= it.startSec && pos < it.endSec }?.text
-                ?: subtitleLines.lastOrNull { pos >= it.startSec }?.text
         }
 
     val currentBook: Book? get() = playerBook
@@ -2111,6 +2592,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chapters: List<Chapter>? = null,
     ) {
         bookCache[book.id] = book
+        if (childLockedNow()) {
+            playerBook = book
+            playerLoading = false
+            playerError = childLockText()
+            if (screen != Screen.Player) playerOrigin = screen
+            screen = Screen.Player
+            return
+        }
         if (screen != Screen.Player) playerOrigin = screen
         screen = Screen.Player
         playerBook = book
@@ -2227,7 +2716,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 期间切了集，丢弃过期字幕
             if (playerBook?.id == book.id && currentChapter?.index == chapter.index) {
                 subtitleLines.clear()
-                subtitleLines.addAll(lines)
+                // 无真字幕不显示：少于 3 行、时间全挤在同一秒（插件没给时间轴
+                // 解析全落 0 秒）都当没有，不把怪文当字幕挂出来
+                val credible = lines.size >= 3 &&
+                    lines.map { it.startSec }.distinct().size >= 3 &&
+                    lines.maxOf { it.startSec } > 0.0
+                if (credible) subtitleLines.addAll(lines)
             }
         }
     }
@@ -2409,6 +2903,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             player = player.copy(playing = false)
             controller.pause()
             flushProgress()
+            return
+        }
+        if (childLockedNow()) {
+            playerError = childLockText()
             return
         }
         val key = "${book.id}:${player.chapterIndex}"
@@ -2628,6 +3126,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 player = p
             }
+            checkPlaybackGuards()
             if (!player.playing) continue
             pendingListenedSec++
             ticksSinceFlush++
@@ -2933,10 +3432,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- 拔耳机暂停 / 连蓝牙自动播放 ----
+    @Volatile private var lastBluetoothRemovedAt: Long = 0L
+
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
-            if (!settings.pauseOnHeadsetUnplug || !player.playing) return
+            if (settings.simultaneousEnhanced) return
+            // 蓝牙刚断开触发的 noisy 按蓝牙开关管，有线拔出按拔耳机开关管
+            val fromBluetooth =
+                System.currentTimeMillis() - lastBluetoothRemovedAt < 3_000
+            val shouldPause = if (fromBluetooth) {
+                settings.pauseOnBluetoothDisconnect
+            } else {
+                settings.pauseOnHeadsetUnplug
+            }
+            if (!shouldPause || !player.playing) return
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
             controller.pause()
@@ -2952,7 +3462,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                     it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
             }
-            if (bluetooth && playerBook != null) togglePlay()
+            if (bluetooth && playerBook != null && !childLockedNow()) togglePlay()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            val bluetooth = removedDevices.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+            }
+            if (!bluetooth) return
+            lastBluetoothRemovedAt = System.currentTimeMillis()
+            if (settings.simultaneousEnhanced) return
+            if (!settings.pauseOnBluetoothDisconnect || !player.playing) return
+            pausedAtMs = System.currentTimeMillis()
+            player = player.copy(playing = false)
+            controller.pause()
+            flushProgress()
         }
     }
 
@@ -3011,6 +3537,36 @@ fun rankByKeyword(books: List<Book>, keyword: String): List<Book> {
             .thenBy { it.index })
         .map { it.value }
 }
+
+/** 详情换源每源一行状态 */
+enum class DetailSwitchStatus { WaitingPaid, Searching, Found, NotFound, Failed }
+
+/** 详情换源候选行：源 + 付费标记 + 状态 + 同名候选书 */
+data class DetailSwitchRow(
+    val sourceKey: String,
+    val sourceName: String,
+    val paid: Boolean,
+    val status: DetailSwitchStatus,
+    val book: Book? = null,
+    val error: String? = null,
+)
+
+/** 换源后保留的集数/进度意图（新源详情按此继续播放） */
+data class DetailResumeIntent(
+    val bookId: String,
+    val chapterIndex: Int,
+    val positionSec: Int,
+    val chapterTitle: String,
+)
+
+private data class DetailSwitchIntent(
+    val originalBook: Book,
+    val chapterIndex: Int,
+    val positionSec: Int,
+    val chapterTitle: String,
+    val chapterCount: Int,
+    val inShelf: Boolean,
+)
 
 /** 自动换源候选：某源搜到的同名书 */
 data class SwitchCandidate(

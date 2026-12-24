@@ -4,6 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -43,18 +48,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.aaa0820.audiobook.data.SourceOrder
 import io.github.aaa0820.audiobook.data.fmtRelativeTime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.github.aaa0820.audiobook.source.InstalledSource
 
 /**
@@ -78,6 +94,88 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
     var showSubscriptions by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<InstalledSource?>(null) }
     var pendingBatchDelete by remember { mutableStateOf(false) }
+
+    // 长按拖动排序（2026-12-24 用户反馈书源不能移动）：拖动期间本地 orderedKeys
+    // 实时换位，松手 vm.reorderSources 落盘 sortOrder；非拖动时与 vm.sources 同步
+    // （导入/删除/更新重建列表）。聚合搜索与换源候选按 sources 顺序自动跟随。
+    val listState = rememberLazyListState()
+    var orderedKeys by remember { mutableStateOf(vm.sources.map { it.key }) }
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var lastDragEndAt by remember { mutableStateOf(0L) }
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(vm.sources.map { it.key }) {
+        if (draggingKey == null) orderedKeys = vm.sources.map { it.key }
+    }
+    val orderedSources = orderedKeys.mapNotNull { key ->
+        vm.sources.firstOrNull { it.key == key }
+    } + vm.sources.filter { it.key !in orderedKeys }
+
+    fun checkDragSwap() {
+        val key = draggingKey ?: return
+        val info = listState.layoutInfo
+        val dragging = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        val center = dragging.offset + dragOffsetY + dragging.size / 2f
+        val target = info.visibleItemsInfo.firstOrNull { item ->
+            val itemKey = item.key as? String
+            itemKey != null && itemKey != key && itemKey in orderedKeys &&
+                center >= item.offset && center < item.offset + item.size
+        } ?: return
+        val from = orderedKeys.indexOf(key)
+        val to = orderedKeys.indexOf(target.key as String)
+        if (from < 0 || to < 0 || from == to) return
+        orderedKeys = SourceOrder.moved(orderedKeys, from, to)
+        // 换位后布局偏移变到目标行原位置，补偿差值保持手指下视觉连续
+        dragOffsetY += dragging.offset - target.offset
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun onDragStart(key: String) {
+        if (batchMode) return
+        draggingKey = key
+        dragOffsetY = 0f
+        expandedKey = null
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun onDrag(deltaY: Float) {
+        if (draggingKey == null) return
+        dragOffsetY += deltaY
+        checkDragSwap()
+    }
+
+    fun onDragEnd() {
+        if (draggingKey == null) return
+        val keys = orderedKeys
+        draggingKey = null
+        dragOffsetY = 0f
+        lastDragEndAt = System.currentTimeMillis()
+        vm.reorderSources(keys)
+    }
+
+    // 拖到列表上下边缘自动滚动，边滚边换位（源多时能拖过一屏）
+    LaunchedEffect(draggingKey) {
+        if (draggingKey == null) return@LaunchedEffect
+        val edgePx = with(density) { 90.dp.toPx() }
+        while (true) {
+            val info = listState.layoutInfo
+            val dragging = info.visibleItemsInfo
+                .firstOrNull { it.key == draggingKey }
+            if (dragging != null) {
+                val center = dragging.offset + dragOffsetY + dragging.size / 2f
+                when {
+                    center < info.viewportStartOffset + edgePx ->
+                        listState.scrollBy(-14f)
+                    center > info.viewportEndOffset - edgePx ->
+                        listState.scrollBy(14f)
+                }
+                checkDragSwap()
+            }
+            delay(16)
+        }
+    }
 
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -207,7 +305,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         vm.importMessage?.let { message ->
             Text(
-                message, color = Palette.Primary, fontSize = 12.5.sp,
+                message, color = Palette.Primary, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
             )
         }
@@ -219,7 +317,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
             ) {
                 Text(
                     "已选 ${selectedKeys.size} 个",
-                    fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
                 BatchAction("全选") {
@@ -233,7 +331,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 BatchAction(
                     "删除", enabled = selectedKeys.isNotEmpty(),
-                    color = Color(0xFFD64545),
+                    color = Palette.Danger,
                 ) { pendingBatchDelete = true }
                 BatchAction("完成") {
                     batchMode = false
@@ -244,7 +342,8 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
         }
 
         LazyColumn(
-            Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 12.dp, end = 12.dp, top = 4.dp, bottom = 132.dp,
             ),
@@ -268,7 +367,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
             itemsIndexed(
-                vm.sources,
+                orderedSources,
                 key = { _, s -> s.key },
                 contentType = { _, _ -> "plugin" },
             ) { index, source ->
@@ -280,8 +379,19 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     expanded = expandedKey == source.key,
                     batchMode = batchMode,
                     selected = source.key in selectedKeys,
+                    dragging = draggingKey == source.key,
+                    dragOffsetY = if (draggingKey == source.key) dragOffsetY else 0f,
+                    onDragStart = { onDragStart(source.key) },
+                    onDrag = { onDrag(it) },
+                    onDragEnd = { onDragEnd() },
+                    modifier = Modifier.animateItem(),
                     onRowClick = {
-                        if (batchMode) {
+                        // 拖完松手不误触展开
+                        if (draggingKey != null ||
+                            System.currentTimeMillis() - lastDragEndAt < 300
+                        ) {
+                            // 刚拖完，忽略这次点击
+                        } else if (batchMode) {
                             selectedKeys = if (source.key in selectedKeys) {
                                 selectedKeys - source.key
                             } else {
@@ -299,7 +409,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
             if (vm.sources.isNotEmpty()) {
                 item {
                     Text(
-                        "共 ${vm.sources.size} 个插件 · 点行展开详情与设置，" +
+                        "共 ${vm.sources.size} 个插件 · 长按拖动排序，" +
                             "当前源用于首页与搜索取书",
                         color = Palette.Muted, fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp),
@@ -386,7 +496,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    sub.name, fontSize = 14.5.sp,
+                                    sub.name, fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -408,7 +518,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                                 },
                             ) { Text("同步") }
                             TextButton(onClick = { vm.deleteSubscription(sub.id) }) {
-                                Text("删除", color = Color(0xFFD64545))
+                                Text("删除", color = Palette.Danger)
                             }
                         }
                         HorizontalDivider(color = Palette.Outline)
@@ -437,7 +547,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     pendingDelete = null
                     if (expandedKey == source.key) expandedKey = null
                     vm.deleteSource(source.key)
-                }) { Text("删除", color = Color(0xFFD64545)) }
+                }) { Text("删除", color = Palette.Danger) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text("取消") }
@@ -456,7 +566,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     vm.deleteSources(selectedKeys)
                     selectedKeys = emptySet()
                     batchMode = false
-                }) { Text("删除", color = Color(0xFFD64545)) }
+                }) { Text("删除", color = Palette.Danger) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingBatchDelete = false }) { Text("取消") }
@@ -473,7 +583,7 @@ private fun BatchAction(
     onClick: () -> Unit,
 ) {
     Text(
-        label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+        label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
         color = if (enabled) color else Palette.Muted,
         modifier = Modifier
             .clickable(enabled = enabled, onClick = onClick)
@@ -490,19 +600,50 @@ private fun PluginRow(
     expanded: Boolean,
     batchMode: Boolean,
     selected: Boolean,
+    dragging: Boolean = false,
+    dragOffsetY: Float = 0f,
+    onDragStart: () -> Unit = {},
+    onDrag: (Float) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    modifier: Modifier = Modifier,
     onRowClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = if (dragging) dragOffsetY else 0f
+                shadowElevation = if (dragging) 14f else 0f
+                shape = RoundedCornerShape(12.dp)
+                clip = false
+            }
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (isCurrent) Palette.PrimaryContainer else Color.Transparent,
+                when {
+                    dragging -> Palette.Surface
+                    isCurrent -> Palette.PrimaryContainer
+                    else -> Color.Transparent
+                },
             )
             .padding(horizontal = 6.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onRowClick)
+            Modifier.fillMaxWidth()
+                // 长按整行拖动排序（批量管理时禁用）；手柄可直接拖，见行尾
+                .pointerInput(source.key, batchMode) {
+                    if (!batchMode) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { onDragStart() },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount.y)
+                        }
+                    }
+                }
+                .clickable(onClick = onRowClick)
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -548,7 +689,7 @@ private fun PluginRow(
                         Modifier.clip(RoundedCornerShape(999.dp))
                             .background(
                                 if (source.paid) {
-                                    Color(0xFFF97316)
+                                    Palette.AccentOrange
                                 } else {
                                     Palette.Surface2
                                 },
@@ -578,13 +719,13 @@ private fun PluginRow(
                             append(" · 今日调用 ${vm.pointsCallsToday[source.key] ?: 0} 次")
                         }
                     },
-                    color = Palette.Muted, fontSize = 12.5.sp,
+                    color = Palette.Muted, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (source.capabilities.isNotEmpty()) {
                     Text(
                         source.capabilities.joinToString(" · "),
-                        color = Palette.Muted, fontSize = 12.5.sp,
+                        color = Palette.Muted, fontSize = 12.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -594,7 +735,7 @@ private fun PluginRow(
                 onCheckedChange = { vm.setSourceEnabled(source.key, it) },
                 colors = SwitchDefaults.colors(
                     // 照 MusicFree 截图的橙色开关
-                    checkedTrackColor = Color(0xFFF97316),
+                    checkedTrackColor = Palette.AccentOrange,
                     checkedThumbColor = Color.White,
                 ),
             )
@@ -607,6 +748,30 @@ private fun PluginRow(
                 contentDescription = if (expanded) "收起详情" else "展开详情",
                 tint = Palette.Muted, modifier = Modifier.size(20.dp),
             )
+            if (!batchMode) {
+                // 拖动手柄：按住直接拖（整行长按也可拖）
+                Box(
+                    Modifier.size(width = 30.dp, height = 44.dp)
+                        .pointerInput(source.key) {
+                            detectDragGestures(
+                                onDragStart = { onDragStart() },
+                                onDragEnd = { onDragEnd() },
+                                onDragCancel = { onDragEnd() },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                onDrag(dragAmount.y)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.DragHandle,
+                        contentDescription = "拖动排序",
+                        tint = if (dragging) Palette.Primary else Palette.Muted,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
         }
 
         if (expanded && !batchMode) {
@@ -637,7 +802,7 @@ private fun PluginRow(
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (source.paid) "付费插件" else "免费插件",
-                            fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp, fontWeight = FontWeight.Medium,
                         )
                         Text(
                             when {
@@ -656,7 +821,7 @@ private fun PluginRow(
                         checked = source.paid,
                         onCheckedChange = { vm.setSourcePaid(source, it) },
                         colors = SwitchDefaults.colors(
-                            checkedTrackColor = Color(0xFFF97316),
+                            checkedTrackColor = Palette.AccentOrange,
                             checkedThumbColor = Color.White,
                         ),
                     )
@@ -677,7 +842,7 @@ private fun PluginRow(
                     if (isCurrent) {
                         Text(
                             "已是当前源", color = Palette.Muted,
-                            fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp, fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                     } else {
@@ -692,7 +857,7 @@ private fun PluginRow(
                         ) { vm.updatePlugin(source.key) }
                     }
                     Spacer(Modifier.weight(1f))
-                    DetailAction("删除", color = Color(0xFFD64545), onClick = onDelete)
+                    DetailAction("删除", color = Palette.Danger, onClick = onDelete)
                 }
             }
         }
@@ -707,7 +872,7 @@ private fun DetailAction(
     onClick: () -> Unit,
 ) {
     Text(
-        label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+        label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
         color = if (enabled) color else Palette.Muted,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))

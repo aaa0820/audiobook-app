@@ -28,14 +28,13 @@ import kotlinx.coroutines.withContext
  * 每本书不同色、同样走压深与过渡，方便原型阶段验证换书跟色。
  * 压深到亮度足够低保白色文字对比；换书 animateColorAsState 平滑过渡，不跳色。
  */
-@Composable
-fun rememberCoverColor(book: Book, darkenAmount: Float): Color =
-    darkenForContrast(rememberCoverBaseColor(book), darkenAmount)
-
 /** 封面主色原色（已动画）：播放器背景/弹层底/弹层点缀都从它派生，同源同过渡 */
 // 取色结果按封面 URL 缓存：详情/播放器来回进不重复下载+Palette，
 // 也不再每进一次跑 600ms 颜色动画拖整页重组（2026-12-24 性能修）
-private val coverColorCache = mutableMapOf<String, Color>()
+// 上限 64 本 LRU，防长听多书缓存无界涨
+private val coverColorCache = object : LinkedHashMap<String, Color>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Color>) = size > 64
+}
 
 @Composable
 fun rememberCoverBaseColor(book: Book): Color {
@@ -45,6 +44,8 @@ fun rememberCoverBaseColor(book: Book): Color {
     }
     LaunchedEffect(book.id, book.coverUrl) {
         val url = book.coverUrl ?: return@LaunchedEffect
+        // 首帧先显书卡信息+目录骨架，取色延后 120ms 不抢首帧
+        kotlinx.coroutines.delay(120)
         if (coverColorCache.containsKey(url)) return@LaunchedEffect
         val color = withContext(Dispatchers.IO) {
             // 取色失败（包括 Palette/Coil 抛 Error）只回退占位色，绝不崩详情/播放器
@@ -52,7 +53,8 @@ fun rememberCoverBaseColor(book: Book): Color {
                 val request = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false) // Palette 需要软件位图
-                    .size(256)
+                    .size(128) // 取色不需大图：解码像素 256²→128²，-75%
+                    .apply { coverHeaders(book).forEach { (k, v) -> setHeader(k, v) } }
                     .build()
                 val result = ImageLoader(context).execute(request) as? SuccessResult
                 val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap

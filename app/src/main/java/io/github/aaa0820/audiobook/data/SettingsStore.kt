@@ -25,7 +25,7 @@ data class PlaybackSettings(
     val autoSkipIntro: Boolean = true,
     val autoSkipOutro: Boolean = true,
     val wifiOnlyDownload: Boolean = true,
-    /** 预缓冲后面集数：0=关 / 1 / 3 / 5（用户 2026-12-24 定，默认 3） */
+    /** 预缓冲后面集数：0=关 / 1 / 3 / 5 / 9（照参考图可调到 9 集，默认 3） */
     val prefetchCount: Int = 3,
     /** 仅 Wi-Fi 预缓冲音频；流量下只预取地址不下音频，默认开不偷跑流量 */
     val prefetchWifiOnly: Boolean = true,
@@ -44,6 +44,26 @@ data class PlaybackSettings(
     val miniCollapsed: Boolean = true,
     /** 省积分模式（默认开）：只影响付费 vsaa 插件，免费源不变，见 PointsSaver */
     val pointsSaver: Boolean = true,
+    /** 追更数量：每天自动刷新书架前 N 本连载并显示更新集数，0=关，默认 2 */
+    val followUpdateCount: Int = 2,
+    /** 同时听：和其它软件一起出声；来电/语音等暂时打断会暂停一下，默认关 */
+    val simultaneousPlay: Boolean = false,
+    /** 同时听增强：任何打断都不暂停（开此项同时听自动生效），默认关 */
+    val simultaneousEnhanced: Boolean = false,
+    /** 蓝牙断开自动暂停（与有线拔耳机分开管），默认开 */
+    val pauseOnBluetoothDisconnect: Boolean = true,
+    /** 蓝牙耳机下一集键；耳机太灵敏误触下一集的可关，默认开 */
+    val bluetoothNextChapter: Boolean = true,
+    /** 夜间暂停：到点强制暂停（默认凌晨 2:00），默认关 */
+    val nightPauseEnabled: Boolean = false,
+    val nightPauseHour: Int = 2,
+    val nightPauseMinute: Int = 0,
+    /** 儿童锁：时段内禁止播放（默认 22:30 至次日 7:00），默认关 */
+    val childLockEnabled: Boolean = false,
+    val childLockStartHour: Int = 22,
+    val childLockStartMinute: Int = 30,
+    val childLockEndHour: Int = 7,
+    val childLockEndMinute: Int = 0,
 )
 
 class SettingsStore(private val context: Context) {
@@ -66,6 +86,20 @@ class SettingsStore(private val context: Context) {
         val searchHistory = stringPreferencesKey("search_history")
         val pointsSaver = booleanPreferencesKey("points_saver")
         val pointsCalls = stringPreferencesKey("points_calls_today")
+        val followUpdateCount = intPreferencesKey("follow_update_count")
+        val simultaneousPlay = booleanPreferencesKey("simultaneous_play")
+        val simultaneousEnhanced = booleanPreferencesKey("simultaneous_enhanced")
+        val pauseOnBluetoothDisconnect = booleanPreferencesKey("pause_on_bluetooth_disconnect")
+        val bluetoothNextChapter = booleanPreferencesKey("bluetooth_next_chapter")
+        val nightPauseEnabled = booleanPreferencesKey("night_pause_enabled")
+        val nightPauseHour = intPreferencesKey("night_pause_hour")
+        val nightPauseMinute = intPreferencesKey("night_pause_minute")
+        val childLockEnabled = booleanPreferencesKey("child_lock_enabled")
+        val childLockStartHour = intPreferencesKey("child_lock_start_hour")
+        val childLockStartMinute = intPreferencesKey("child_lock_start_minute")
+        val childLockEndHour = intPreferencesKey("child_lock_end_hour")
+        val childLockEndMinute = intPreferencesKey("child_lock_end_minute")
+        val followState = stringPreferencesKey("follow_state")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -89,6 +123,20 @@ class SettingsStore(private val context: Context) {
                 ?: d.themeMode,
             miniCollapsed = this[Keys.miniCollapsed] ?: d.miniCollapsed,
             pointsSaver = this[Keys.pointsSaver] ?: d.pointsSaver,
+            followUpdateCount = this[Keys.followUpdateCount] ?: d.followUpdateCount,
+            simultaneousPlay = this[Keys.simultaneousPlay] ?: d.simultaneousPlay,
+            simultaneousEnhanced = this[Keys.simultaneousEnhanced] ?: d.simultaneousEnhanced,
+            pauseOnBluetoothDisconnect = this[Keys.pauseOnBluetoothDisconnect]
+                ?: d.pauseOnBluetoothDisconnect,
+            bluetoothNextChapter = this[Keys.bluetoothNextChapter] ?: d.bluetoothNextChapter,
+            nightPauseEnabled = this[Keys.nightPauseEnabled] ?: d.nightPauseEnabled,
+            nightPauseHour = this[Keys.nightPauseHour] ?: d.nightPauseHour,
+            nightPauseMinute = this[Keys.nightPauseMinute] ?: d.nightPauseMinute,
+            childLockEnabled = this[Keys.childLockEnabled] ?: d.childLockEnabled,
+            childLockStartHour = this[Keys.childLockStartHour] ?: d.childLockStartHour,
+            childLockStartMinute = this[Keys.childLockStartMinute] ?: d.childLockStartMinute,
+            childLockEndHour = this[Keys.childLockEndHour] ?: d.childLockEndHour,
+            childLockEndMinute = this[Keys.childLockEndMinute] ?: d.childLockEndMinute,
         )
     }
 
@@ -111,6 +159,19 @@ class SettingsStore(private val context: Context) {
         this[Keys.themeMode] = next.themeMode.name
         this[Keys.miniCollapsed] = next.miniCollapsed
         this[Keys.pointsSaver] = next.pointsSaver
+        this[Keys.followUpdateCount] = next.followUpdateCount
+        this[Keys.simultaneousPlay] = next.simultaneousPlay
+        this[Keys.simultaneousEnhanced] = next.simultaneousEnhanced
+        this[Keys.pauseOnBluetoothDisconnect] = next.pauseOnBluetoothDisconnect
+        this[Keys.bluetoothNextChapter] = next.bluetoothNextChapter
+        this[Keys.nightPauseEnabled] = next.nightPauseEnabled
+        this[Keys.nightPauseHour] = next.nightPauseHour
+        this[Keys.nightPauseMinute] = next.nightPauseMinute
+        this[Keys.childLockEnabled] = next.childLockEnabled
+        this[Keys.childLockStartHour] = next.childLockStartHour
+        this[Keys.childLockStartMinute] = next.childLockStartMinute
+        this[Keys.childLockEndHour] = next.childLockEndHour
+        this[Keys.childLockEndMinute] = next.childLockEndMinute
     }
 
     suspend fun save(next: PlaybackSettings) {
@@ -138,5 +199,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun savePointsCalls(raw: String) {
         context.dataStore.edit { it[Keys.pointsCalls] = raw }
+    }
+
+    // ---- 追更状态（上次刷新日期 + 每本已知/新增集数，不进备份）----
+    val followStateRaw: Flow<String?> = context.dataStore.data.map { it[Keys.followState] }
+
+    suspend fun saveFollowState(raw: String) {
+        context.dataStore.edit { it[Keys.followState] = raw }
     }
 }
