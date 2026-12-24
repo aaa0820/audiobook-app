@@ -817,7 +817,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     homeBooks.clear(); homeBooks.addAll(books)
                 } else {
                     val known = homeBooks.map { it.id }.toSet()
-                    val fresh = ranked.filter { it.id !in known }
+                    val fresh = books.filter { it.id !in known }
                     homeBooks.addAll(fresh)
                     if (fresh.isEmpty()) homeEndReached = true
                 }

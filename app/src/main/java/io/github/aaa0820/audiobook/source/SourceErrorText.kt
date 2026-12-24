@@ -67,8 +67,9 @@ internal object SourceErrorText {
         val cleaned = raw.trim()
             .removePrefix("Error:").removePrefix("error:").trim()
         // 宿主中文网络报错被 JS 异常裹住时，只摘那一句
-        val network = Regex("网络请求失败：[^\\n]*?(?:检查网络或稍后再试)?")
+        val network = Regex("网络请求失败：[^\\n]*?检查网络或稍后再试")
             .find(cleaned)?.value?.trim()
+            ?: Regex("网络请求失败：[^\\n]+").find(cleaned)?.value?.trim()
         if (network != null) {
             val sentence = if (network.endsWith("检查网络或稍后再试")) {
                 network
