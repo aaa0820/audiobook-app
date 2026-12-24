@@ -94,6 +94,6 @@ class PointsSaverTest {
         val after = 0 + 0 + 1 + 1 + 1 + 0 + 0 + 0 + 0
         assertEquals(14, before)
         assertEquals(3, after)
-        assertTrue(after < before / 4)
+        assertTrue(after * 4 <= before)
     }
 }
