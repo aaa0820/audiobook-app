@@ -42,6 +42,8 @@ data class PlaybackSettings(
     val themeMode: ThemeMode = ThemeMode.System,
     /** 已废弃：迷你播放器默认就是悬浮胶囊（2026-12-24），字段保留兼容旧备份 */
     val miniCollapsed: Boolean = true,
+    /** 省积分模式（默认开）：只影响付费 vsaa 插件，免费源不变，见 PointsSaver */
+    val pointsSaver: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {
@@ -62,6 +64,8 @@ class SettingsStore(private val context: Context) {
         val themeMode = stringPreferencesKey("theme_mode")
         val miniCollapsed = booleanPreferencesKey("mini_collapsed")
         val searchHistory = stringPreferencesKey("search_history")
+        val pointsSaver = booleanPreferencesKey("points_saver")
+        val pointsCalls = stringPreferencesKey("points_calls_today")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -84,6 +88,7 @@ class SettingsStore(private val context: Context) {
                 ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
                 ?: d.themeMode,
             miniCollapsed = this[Keys.miniCollapsed] ?: d.miniCollapsed,
+            pointsSaver = this[Keys.pointsSaver] ?: d.pointsSaver,
         )
     }
 
@@ -105,6 +110,7 @@ class SettingsStore(private val context: Context) {
         this[Keys.cacheLimitMb] = next.cacheLimitMb
         this[Keys.themeMode] = next.themeMode.name
         this[Keys.miniCollapsed] = next.miniCollapsed
+        this[Keys.pointsSaver] = next.pointsSaver
     }
 
     suspend fun save(next: PlaybackSettings) {
@@ -122,5 +128,15 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveSearchHistory(list: List<String>) {
         context.dataStore.edit { it[Keys.searchHistory] = list.take(20).joinToString("\n") }
+    }
+
+    // ---- 付费插件今日调用计数（跨天清零，编解码见 PointsCallCodec）----
+    // 放在 SettingsStore 同一 DataStore，单独 key，不进备份（计数无恢复价值）。
+
+    /** 读今日计数原始串，解码/跨天判断在 VM（需注入今日日期便于测试口径一致） */
+    val pointsCallsRaw: Flow<String?> = context.dataStore.data.map { it[Keys.pointsCalls] }
+
+    suspend fun savePointsCalls(raw: String) {
+        context.dataStore.edit { it[Keys.pointsCalls] = raw }
     }
 }

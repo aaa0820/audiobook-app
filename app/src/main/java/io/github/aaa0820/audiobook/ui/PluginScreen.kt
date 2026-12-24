@@ -543,6 +543,24 @@ private fun PluginRow(
                             )
                         }
                     }
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (source.paid) {
+                                    Color(0xFFF97316)
+                                } else {
+                                    Palette.Surface2
+                                },
+                            )
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            if (source.paid) "付费" else "免费",
+                            color = if (source.paid) Color.White else Palette.Muted,
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
                 Text(
                     buildString {
@@ -556,6 +574,9 @@ private fun PluginRow(
                                     ".yqp 源"
                                 },
                         )
+                        if (source.paid) {
+                            append(" · 今日调用 ${vm.pointsCallsToday[source.key] ?: 0} 次")
+                        }
                     },
                     color = Palette.Muted, fontSize = 12.5.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -606,6 +627,44 @@ private fun PluginRow(
                             (source.author?.let { " · $it" } ?: "") +
                             if (source.isJavascript) " · JS 模块" else " · 声明式"
                     },
+                    color = Palette.Muted, fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (source.paid) "付费插件" else "免费插件",
+                            fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            when {
+                                source.paidOverride != -1 -> "手动标记，优先于自动判定"
+                                source.autoPaid -> "自动判定：调用付费接口"
+                                else -> "自动判定：未调用付费接口"
+                            } + if (source.paid) {
+                                " · 今日调用 ${vm.pointsCallsToday[source.key] ?: 0} 次"
+                            } else {
+                                ""
+                            },
+                            color = Palette.Muted, fontSize = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = source.paid,
+                        onCheckedChange = { vm.setSourcePaid(source, it) },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = Color(0xFFF97316),
+                            checkedThumbColor = Color.White,
+                        ),
+                    )
+                }
+                Text(
+                    "省积分模式（设置里开关，默认开）只管付费插件：" +
+                        "不进全部源搜索、首页不自动加载、关预缓冲、" +
+                        "字幕不自动取、自动换源不换付费。",
                     color = Palette.Muted, fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(4.dp))

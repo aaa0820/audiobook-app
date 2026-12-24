@@ -32,6 +32,8 @@ import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.HistoryEntity
 import io.github.aaa0820.audiobook.data.PlaybackSettings
+import io.github.aaa0820.audiobook.data.PointsCallCodec
+import io.github.aaa0820.audiobook.data.PointsSaver
 import io.github.aaa0820.audiobook.data.MusicFreeSubscription
 import io.github.aaa0820.audiobook.data.SettingsStore
 import io.github.aaa0820.audiobook.data.SourceData
@@ -244,7 +246,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 改设置统一入口：先更新界面状态，再落盘；缓存上限同步给 LRU 淘汰器 */
     fun updateSettings(transform: (PlaybackSettings) -> PlaybackSettings) {
+        val before = settings
         settings = transform(settings)
+        if (before.pointsSaver != settings.pointsSaver) {
+            // 省积分开关变化：首页自动/手动加载形态随之切换
+            maybeReloadHomeForce()
+        }
         PrefetchCache.setMaxCacheBytes(settings.cacheLimitMb * 1024L * 1024L)
         val snapshot = settings
         viewModelScope.launch { settingsStore.save(snapshot) }
@@ -262,7 +269,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             settingsStore.settings.collect { loaded ->
+                val saverChanged = settings.pointsSaver != loaded.pointsSaver
                 settings = loaded
+                if (saverChanged) maybeReloadHomeForce()
                 PrefetchCache.setMaxCacheBytes(loaded.cacheLimitMb * 1024L * 1024L)
                 if (!settingsLoaded) {
                     // 首次加载：播放器倍速跟默认倍速；之后改其他设置不覆盖临时调速
@@ -273,6 +282,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---- 省积分模式（只影响付费 vsaa 插件，见 data/PointsSaver）----
+    /** 付费插件今日调用次数（插件页展示；真实调用才计，缓存命中不计） */
+    val pointsCallsToday = mutableStateMapOf<String, Int>()
+    private var pointsCallsLoaded = false
+
+    init {
+        viewModelScope.launch {
+            settingsStore.pointsCallsRaw.collect { raw ->
+                if (pointsCallsLoaded) return@collect
+                pointsCallsLoaded = true
+                val decoded = PointsCallCodec.decode(raw, LocalDate.now().toString())
+                pointsCallsToday.clear()
+                pointsCallsToday.putAll(decoded)
+            }
+        }
+    }
+
+    /** 该源是否被省积分模式管住（开关开 + 付费标记） */
+    fun pointsSaverApplies(source: InstalledSource?): Boolean =
+        source != null && PointsSaver.applies(settings.pointsSaver, source.paid)
+
+    /** 真实调用付费插件时计数 +1 并落盘（跨天自动清零） */
+    private fun countPaidCall(source: InstalledSource) {
+        if (!source.paid) return
+        val today = LocalDate.now().toString()
+        // 日期已变（跨天未重启）：整表清零再计
+        val next = pointsCallsToday.toMutableMap()
+        next[source.key] = (next[source.key] ?: 0) + 1
+        pointsCallsToday.clear()
+        pointsCallsToday.putAll(next)
+        viewModelScope.launch {
+            settingsStore.savePointsCalls(PointsCallCodec.encode(today, next))
+        }
+    }
+
+    /** 插件页手动改付费/免费标记（优先于脚本自动判定） */
+    fun setSourcePaid(source: InstalledSource, paid: Boolean) {
+        val override = if (paid) PointsSaver.OVERRIDE_PAID else PointsSaver.OVERRIDE_FREE
+        val i = sources.indexOfFirst { it.key == source.key }
+        if (i >= 0) {
+            sources[i] = sources[i].copy(paid = paid, paidOverride = override)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.sourceDao().setPaidOverride(source.key, override)
+        }
+        maybeReloadHomeForce()
+    }
+
+    /** 付费源搜索结果缓存：key=sourceKey|关键词|页 -> (存入时刻, 结果) */
+    private val paidSearchCache = mutableMapOf<String, Pair<Long, List<Book>>>()
 
     // ---- 缓存占用 / 清理 ----
     var cacheUsageBytes by mutableStateOf(0L)
@@ -459,6 +519,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrNull()?.also { parsedPackageCache[entity.packagePath] = it }
         val match = fromPackage?.firstOrNull { it.key == entity.key }
         if (match != null) {
+            val autoPaid = entity.autoPaid || detectPaidInPackage(entity.packagePath)
             return match.copy(
                 enabled = entity.enabled,
                 format = entity.format,
@@ -467,6 +528,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ),
                 description = entity.description ?: match.manifest.description,
                 srcUrl = entity.srcUrl,
+                paid = PointsSaver.effectivePaid(autoPaid, entity.paidOverride),
+                autoPaid = autoPaid,
+                paidOverride = entity.paidOverride,
             )
         }
         return InstalledSource(
@@ -501,8 +565,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .ifEmpty { yqpCapabilities(entity.runtime == "javascript", false) },
             description = entity.description,
             srcUrl = entity.srcUrl,
+            paid = PointsSaver.effectivePaid(entity.autoPaid, entity.paidOverride),
+            autoPaid = entity.autoPaid,
+            paidOverride = entity.paidOverride,
         )
     }
+
+    /**
+     * 扫描插件包/脚本是否调用 vsaa 付费接口（只匹配域名标记，
+     * 不读不存密钥；.yqp 为 zip，脚本明文可直接扫字节串）。
+     * 旧装插件 autoPaid 未落库时靠此补判定，文件读不到按免费。
+     */
+    private fun detectPaidInPackage(packagePath: String): Boolean =
+        runCatching {
+            val bytes = File(packagePath).readBytes()
+            PointsSaver.detectPaidPlugin(String(bytes, Charsets.ISO_8859_1))
+        }.getOrDefault(false)
 
     /**
      * MusicFree 源恢复：不重跑 probe（贵），capabilities/description/srcUrl
@@ -513,6 +591,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun restoreMusicFreeSource(entity: SourceEntity): InstalledSource {
         val capabilities = entity.capabilities.split(',').filter { it.isNotEmpty() }
         val userVariables = decodeUserVariables(entity.moduleJson)
+        val autoPaid = entity.autoPaid || detectPaidInPackage(entity.packagePath)
         return InstalledSource(
             key = entity.key,
             pluginId = entity.pluginId,
@@ -551,6 +630,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             capabilities = capabilities,
             description = entity.description,
             srcUrl = entity.srcUrl,
+            paid = PointsSaver.effectivePaid(autoPaid, entity.paidOverride),
+            autoPaid = autoPaid,
+            paidOverride = entity.paidOverride,
         )
     }
 
@@ -603,6 +685,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 ).joinToString(","),
                                 description = s.manifest.description,
                                 srcUrl = s.manifest.updateManifestUrl,
+                                autoPaid = PointsSaver.detectPaidPlugin(
+                                    String(bytes, Charsets.ISO_8859_1),
+                                ),
+                                paidOverride = old?.paidOverride
+                                    ?: PointsSaver.OVERRIDE_AUTO,
                                 installedAt = old?.installedAt ?: now,
                                 updatedAt = now,
                             ),
@@ -873,6 +960,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 capabilities = meta.capabilities.joinToString(","),
                 description = meta.description?.takeIf { it.isNotBlank() },
                 srcUrl = srcUrl,
+                autoPaid = PointsSaver.detectPaidPlugin(script),
+                paidOverride = old?.paidOverride ?: PointsSaver.OVERRIDE_AUTO,
                 installedAt = old?.installedAt ?: now,
                 updatedAt = now,
             ),
@@ -1367,9 +1456,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val homeCategories: List<DiscoverCategory>
         get() = currentSource?.module?.categories ?: emptyList()
 
+    /** 省积分：当前源是付费插件时首页不自动取书，等用户点「加载首页」 */
+    var homeManualLoad by mutableStateOf(false)
+        private set
+
     private fun maybeReloadHome() {
         val source = currentSource
-        val stamp = source?.let { "${it.key}|${it.version}|${it.packagePath}" }
+        val stamp = source?.let {
+            "${it.key}|${it.version}|${it.packagePath}|${it.paid}|${settings.pointsSaver}"
+        }
         if (stamp == homeSourceStamp) return
         homeSourceStamp = stamp
         homeCategory = source?.module?.categories?.firstOrNull()
@@ -1377,8 +1472,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         homeError = null
         homeEndReached = false
         homePage = 0
+        if (pointsSaverApplies(source)) {
+            // 付费插件首页自动 discover 每次启动/切源都扣分，改手动加载
+            homeManualLoad = true
+            sectionJobs.values.forEach { it.cancel() }
+            sectionJobs.clear()
+            homeSections.clear()
+            return
+        }
+        homeManualLoad = false
         loadHomeSections(source)
         if (source != null && homeCategory != null && homeSections.isEmpty()) {
+            loadHomePage(reset = true)
+        }
+    }
+
+    /** 用户明确点加载（付费插件首页手动取书，计一次调用） */
+    fun loadHomeManually() {
+        val source = currentSource ?: return
+        homeManualLoad = false
+        loadHomeSections(source)
+        if (homeCategory != null && homeSections.isEmpty()) {
             loadHomePage(reset = true)
         }
     }
@@ -1386,6 +1500,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectHomeCategory(category: DiscoverCategory) {
         if (category.id == homeCategory?.id && homeBooks.isNotEmpty()) return
         homeCategory = category
+        homeManualLoad = false
         loadHomePage(reset = true)
     }
 
@@ -1399,6 +1514,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadMoreHome() {
         if (homeLoading || homeLoadingMore || homeEndReached) return
+        // 省积分：付费插件不滚到底自动翻页扣分（手动切分类/查看全部仍可）
+        if (pointsSaverApplies(currentSource)) return
         loadHomePage(reset = false)
     }
 
@@ -1416,6 +1533,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         homeError = null
         val page = homePage + 1
         homeJob = viewModelScope.launch {
+            countPaidCall(source)
             val result = runCatching { engine.discover(source, category.id, page) }
             // 期间切了源/分类，丢弃过期结果
             if (currentSource?.key != source.key || homeCategory?.id != category.id) {
@@ -1477,6 +1595,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         state.loading = true
         state.error = null
         sectionJobs[state.section.id] = viewModelScope.launch {
+            countPaidCall(source)
             val result = runCatching { engine.discover(source, categoryId, 1) }
             if (currentSource?.key != source.key || state.categoryId != categoryId) {
                 state.loading = false
@@ -1587,15 +1706,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 书名/作者/演播者命中关键词的排前面（源接口只搜书名的如实返回，
      * 本地按作者字段排序，不假装源支持作者搜）。
      */
+    /** 聚合搜索被省积分排除的付费源数（汇总行如实标注，不静默消失） */
+    var aggSkippedPaidCount by mutableStateOf(0)
+        private set
+
     private fun searchAll(kw: String) {
-        val enabled = sources.filter { it.enabled }
+        val (enabled, skippedPaid) = PointsSaver.filterAutoCandidates(
+            settings.pointsSaver, sources.filter { it.enabled },
+        ) { it.paid }
+        aggSkippedPaidCount = skippedPaid
         searchJob?.cancel()
         aggGroups.clear()
         aggGroups.addAll(enabled.map {
             AggSearchGroup(it.key, it.name, emptyList(), null, loading = true)
         })
         if (enabled.isEmpty()) {
-            searchError = "还没添加源，先点首页右上角插件图标导入"
+            searchError = if (skippedPaid > 0) {
+                "省积分模式：付费插件不参与全部源搜索，切到当前源单独搜"
+            } else {
+                "还没添加源，先点首页右上角插件图标导入"
+            }
             return
         }
         searchError = null
@@ -1605,6 +1735,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 enabled.map { source ->
                     async {
                         val result = try {
+                            countPaidCall(source)
                             val books = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                                 engine.search(source, kw, 1)
                             } ?: throw IllegalStateException("这个源搜超时了")
@@ -1638,6 +1769,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadMoreSearch() {
         if (searchLoading || searchLoadingMore || searchEndReached) return
+        // 省积分：付费插件搜索不滚到底自动翻页（同词结果已缓存 30 分钟）
+        if (pointsSaverApplies(currentSource)) return
         loadSearchPage(reset = false)
     }
 
@@ -1653,7 +1786,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val page = searchPage + 1
         val kw = searchedKeyword
         searchJob = viewModelScope.launch {
-            val result = runCatching { engine.search(source, kw, page) }
+            // 省积分：付费插件同词同页 30 分钟内命中缓存，不重复调用扣分
+            val cacheKey = "${source.key}|$kw|$page"
+            val cachedSearch = if (pointsSaverApplies(source)) {
+                paidSearchCache[cacheKey]?.takeIf { (at, _) ->
+                    PointsSaver.isFresh(
+                        at, System.currentTimeMillis(),
+                        PointsSaver.SEARCH_CACHE_TTL_MS,
+                    )
+                }?.second
+            } else {
+                null
+            }
+            val result = if (cachedSearch != null) {
+                Result.success(cachedSearch)
+            } else {
+                countPaidCall(source)
+                runCatching { engine.search(source, kw, page) }.also { r ->
+                    if (pointsSaverApplies(source)) {
+                        r.onSuccess { books ->
+                            paidSearchCache[cacheKey] =
+                                System.currentTimeMillis() to books
+                        }
+                    }
+                }
+            }
             if (searchedKeyword != kw) {
                 searchLoading = false; searchLoadingMore = false
                 return@launch
@@ -1708,7 +1865,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryDetail() {
-        detailBook?.let { loadDetail(it) }
+        // 手动重试明确要新数据：清该书章节缓存再拉
+        detailBook?.let {
+            chaptersCache.remove(it.id)
+            loadDetail(it)
+        }
     }
 
     private fun loadDetail(book: Book) {
@@ -1748,6 +1909,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetchDetail(book: Book): Triple<Book, List<Chapter>, Boolean> {
         val source = sourceByKey(book.sourceKey) ?: currentSource
             ?: throw IllegalStateException("这本书的源已被删除，重新导入源后再试")
+        // 省积分：付费插件章节已缓存就复用（详情/续播/换源同集定位不重复扣分），
+        // 手动重试会先清缓存；章节更新靠重试刷新
+        if (pointsSaverApplies(source)) {
+            val cachedChapters = chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
+            val cachedBook = bookCache[book.id]
+            if (cachedChapters != null && cachedBook != null) {
+                return Triple(cachedBook, cachedChapters, false)
+            }
+        }
+        countPaidCall(source)
         val detail = engine.details(source, book)
         val ordered = if (detail.chapterOrderDesc) {
             detail.chapters.reversed()
@@ -1910,13 +2081,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: return null
         val chapter = chapters.getOrNull(chapterIndex) ?: return null
         val source = sourceByKey(book.sourceKey) ?: currentSource ?: return null
+        // 省积分：付费插件已解析地址 2 小时内复用（下载/重播不重复扣分）；
+        // 播放失败会失效该集缓存，下次重新取址
+        if (pointsSaverApplies(source)) {
+            prefetchManager.peekResolved(
+                bookId, chapterIndex, PointsSaver.PAID_ADDRESS_TTL_MS,
+            )?.let { return it }
+        }
+        countPaidCall(source)
         val audio = engine.resolveAudio(source, book, chapter)
-        return ChapterAudio(
+        val chapterAudio = ChapterAudio(
             chapterIndex = chapterIndex,
             url = audio.url,
             headers = audio.headers,
             durationSec = chapter.durationSec,
         )
+        prefetchManager.storeResolved(bookId, chapterIndex, chapterAudio)
+        return chapterAudio
     }
 
     /**
@@ -1998,7 +2179,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerLoading = true
         playerError = null
         mediaKeyLoaded = null
-        val audio = prefetchManager.freshAudio(book.id, idx, chapterAudioProvider)
+        val audio = prefetchManager.freshAudio(
+            book.id, idx, chapterAudioProvider,
+            ttlMs = if (pointsSaverApplies(sourceByKey(book.sourceKey))) {
+                PointsSaver.PAID_ADDRESS_TTL_MS
+            } else {
+                PrefetchManager.ADDRESS_TTL_MS
+            },
+        )
             ?: throw IllegalStateException("拿不到这一集的播放地址，源可能已失效或需要登录")
         controller.play(
             mediaId = "${book.id}:$idx",
@@ -2030,6 +2218,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadSubtitles(book: Book, chapter: Chapter) {
         subtitleLines.clear()
         val source = sourceByKey(book.sourceKey) ?: currentSource ?: return
+        // 省积分：付费插件字幕不自动取（每集一次调用），播放器不占位
+        if (pointsSaverApplies(source)) return
+        countPaidCall(source)
         viewModelScope.launch {
             val lines = runCatching { engine.subtitles(source, book, chapter) }
                 .getOrDefault(emptyList())
@@ -2078,7 +2269,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 player.positionSec.toInt(),
             )
         }
-        val others = sources.filter { it.enabled && it.key !in switchTriedSources }
+        // 省积分：自动换源只去免费源搜，不自动扣付费插件积分
+        // （手动选候选仍可换付费，用户明确操作）
+        val (others, _) = PointsSaver.filterAutoCandidates(
+            settings.pointsSaver,
+            sources.filter { it.enabled && it.key !in switchTriedSources },
+        ) { it.paid }
         if (others.isEmpty()) {
             playerError = errorText
             playerLoading = false
@@ -2102,6 +2298,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 others.map { source ->
                     async {
                         switchTriedSources.add(source.key)
+                        countPaidCall(source)
                         val books = runCatching {
                             kotlinx.coroutines.withTimeoutOrNull(30_000) {
                                 engine.search(source, book.title, 1)
@@ -2534,6 +2731,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun ensureSkipAnalysis() {
         val book = playerBook ?: return
+        // 省积分：付费插件不自动分析跳片头（要预取相邻 3 集地址扣分），回退手动秒数
+        if (pointsSaverApplies(sourceByKey(book.sourceKey))) return
         if (skipStatus == SkipStatus.Analyzing) return
         if (skipBookId == book.id && skipDetection?.usable == true) return
         if (!settings.autoSkipIntro && !settings.autoSkipOutro) return
@@ -2649,10 +2848,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun schedulePrefetch() {
         val book = playerBook ?: return
+        // 省积分：付费插件关预缓冲（后面每集预取地址都扣分），下一集手动播再取
+        val paidSaver = pointsSaverApplies(sourceByKey(book.sourceKey))
         prefetchManager.schedule(
             bookId = book.id,
             fromChapter = player.chapterIndex,
-            count = settings.prefetchCount,
+            count = if (paidSaver) 0 else settings.prefetchCount,
             lastChapterIndex = playerChapters.lastIndex,
             wifiOnly = settings.prefetchWifiOnly,
             provider = chapterAudioProvider,

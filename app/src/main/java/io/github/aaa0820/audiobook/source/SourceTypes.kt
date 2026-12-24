@@ -140,4 +140,10 @@ data class InstalledSource(
     val description: String? = null,
     /** 插件更新地址（MusicFree srcUrl 或导入链接），更新插件时重拉 */
     val srcUrl: String? = null,
+    /** 有效付费标记（手动覆盖优先于脚本自动判定，见 PointsSaver） */
+    val paid: Boolean = false,
+    /** 脚本自动判定付费（调用 api.vsaa.cn） */
+    val autoPaid: Boolean = false,
+    /** 手动付费标记：-1=自动 / 0=免费 / 1=付费 */
+    val paidOverride: Int = -1,
 )

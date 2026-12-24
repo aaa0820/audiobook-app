@@ -260,6 +260,32 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
+        if (source != null && vm.homeManualLoad) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "省积分模式：付费插件首页不自动加载",
+                        color = Palette.Muted, fontSize = 13.5.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Palette.Primary)
+                            .clickable { vm.loadHomeManually() }
+                            .padding(horizontal = 26.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            "加载首页", color = Color.White,
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
         if (source != null && vm.homeSections.isNotEmpty()) {
             items(vm.homeSections, key = { it.section.id }) { state ->
                 HomeSectionBlock(vm, state)
@@ -298,7 +324,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                         }
                     }
                 }
-                list.isEmpty() && !vm.homeLoading -> item {
+                list.isEmpty() && !vm.homeLoading && !vm.homeManualLoad -> item {
                     Text(
                         "这个分类暂时没有书，换个分类看看",
                         color = Palette.Muted, fontSize = 13.sp,

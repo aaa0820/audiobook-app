@@ -148,6 +148,16 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 "清理",
             ) { vm.clearCache() }
 
+            SettingGroup("插件")
+            SwitchRow(
+                "省积分模式",
+                "默认开，只影响付费插件：不进全部源搜索、首页不自动加载、" +
+                    "关预缓冲、字幕不自动取、自动换源不换付费；" +
+                    "搜索/章节/播放地址走缓存。免费源不受影响",
+                vm.settings.pointsSaver,
+            ) { vm.updateSettings { s -> s.copy(pointsSaver = it) } }
+            SettingNote("插件页可改每个插件的付费/免费标记，并看今日调用次数。")
+
             SettingGroup("外观")
             SegmentedRow("深色模式") {
                 Segmented(

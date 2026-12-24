@@ -120,7 +120,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                             .padding(horizontal = 16.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            if (all) "$label · ${vm.sources.count { it.enabled }} 个" else label,
+                            if (all) "$label · ${vm.sources.count { it.enabled && !(vm.settings.pointsSaver && it.paid) }} 个" else label,
                             color = if (selected) Color.White else Palette.Text2,
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -216,7 +216,12 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                         g.books.isEmpty() -> "${g.sourceName} 无结果"
                         else -> "${g.sourceName} ${g.books.size}本"
                     }
-                } + if (disabledCount > 0) " · 另有 $disabledCount 个源未启用" else ""
+                } + if (disabledCount > 0) " · 另有 $disabledCount 个源未启用" else "" +
+                    if (vm.aggSkippedPaidCount > 0) {
+                        " · 省积分排除 ${vm.aggSkippedPaidCount} 个付费插件"
+                    } else {
+                        ""
+                    }
                 if (summary.isNotEmpty()) {
                     Text(
                         summary, color = Palette.Muted, fontSize = 12.sp,

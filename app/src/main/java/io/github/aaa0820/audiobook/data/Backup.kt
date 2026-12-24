@@ -101,6 +101,7 @@ object Backup {
             put("cacheLimitMb", s.cacheLimitMb)
             put("themeMode", s.themeMode.name)
             put("miniCollapsed", s.miniCollapsed)
+            put("pointsSaver", s.pointsSaver)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -145,6 +146,7 @@ object Backup {
             themeMode = ThemeMode.entries.firstOrNull { it.name == s.optString("themeMode") }
                 ?: d.themeMode,
             miniCollapsed = s.optBoolean("miniCollapsed", d.miniCollapsed),
+            pointsSaver = s.optBoolean("pointsSaver", d.pointsSaver),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

@@ -463,15 +463,32 @@ class PrefetchManager(private val context: Context) {
         resolvedKeysForSource(resolved.keys, sourceKey).forEach { resolved.remove(it) }
     }
 
+    /** 查已解析地址缓存（未过期才返回）；手动下载等直调路径复用，省付费调用 */
+    fun peekResolved(bookId: String, chapterIndex: Int, ttlMs: Long): ChapterAudio? {
+        val cached = resolved[PrefetchCache.cacheKey(bookId, chapterIndex)]
+            ?: return null
+        return cached.audio.takeIf {
+            System.currentTimeMillis() - cached.resolvedAtMs < ttlMs
+        }
+    }
+
+    /** 登记已解析地址进缓存（直调 resolveAudio 后回填，后续播放/下载复用） */
+    fun storeResolved(bookId: String, chapterIndex: Int, audio: ChapterAudio) {
+        resolved[PrefetchCache.cacheKey(bookId, chapterIndex)] =
+            ResolvedAudio(audio, System.currentTimeMillis())
+        PrefetchCache.registerHeaders(audio.url, audio.headers)
+    }
+
     suspend fun freshAudio(
         bookId: String,
         chapterIndex: Int,
         provider: (suspend (String, Int) -> ChapterAudio?)?,
+        ttlMs: Long = ADDRESS_TTL_MS,
     ): ChapterAudio? {
         val key = PrefetchCache.cacheKey(bookId, chapterIndex)
         val cached = resolved[key]
         if (cached != null &&
-            System.currentTimeMillis() - cached.resolvedAtMs < ADDRESS_TTL_MS
+            System.currentTimeMillis() - cached.resolvedAtMs < ttlMs
         ) {
             return cached.audio
         }

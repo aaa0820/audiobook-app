@@ -111,6 +111,12 @@ data class SourceEntity(
     val description: String? = null,
     /** 插件自带更新地址（MusicFree srcUrl）；订阅链接含密钥，绝不存这里（见 SourceData 加密区） */
     val srcUrl: String? = null,
+    /** 脚本自动判定付费（调用 api.vsaa.cn，导入/恢复时扫描，只存标记不存密钥） */
+    @ColumnInfo(defaultValue = "0")
+    val autoPaid: Boolean = false,
+    /** 手动付费标记：-1=自动判定 / 0=免费 / 1=付费（插件页可改，优先于自动） */
+    @ColumnInfo(defaultValue = "-1")
+    val paidOverride: Int = -1,
     val installedAt: Long,
     val updatedAt: Long,
 )
@@ -192,6 +198,9 @@ interface SourceDao {
     @Query("UPDATE sources SET enabled = :enabled WHERE key = :key")
     suspend fun setEnabled(key: String, enabled: Boolean)
 
+    @Query("UPDATE sources SET paidOverride = :paidOverride WHERE key = :key")
+    suspend fun setPaidOverride(key: String, paidOverride: Int)
+
     @Query("UPDATE sources SET isCurrent = CASE WHEN key = :key THEN 1 ELSE 0 END")
     suspend fun setCurrent(key: String)
 
@@ -207,7 +216,7 @@ interface SourceDao {
         ShelfEntity::class, HistoryEntity::class,
         SourceEntity::class, SkipCacheEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -231,6 +240,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 -> v5：sources 加付费标记（autoPaid/paidOverride），旧行自动判定待恢复扫描 */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE sources ADD COLUMN autoPaid INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE sources ADD COLUMN paidOverride INTEGER NOT NULL DEFAULT -1",
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -242,7 +263,7 @@ abstract class AppDatabase : RoomDatabase() {
             )
                 // 3->4 正式迁移（sources 加 format/capabilities/description/srcUrl），
                 // 书架/历史/源原样保留；fallback 只兜更早版本（无迁移路径时才破坏重建）。
-                .addMigrations(MIGRATION_3_4)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }
