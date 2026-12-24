@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -122,9 +123,15 @@ object PrefetchCache {
         private set
 
     private val headersByUrl = ConcurrentHashMap<String, Map<String, String>>()
+    /** 同域名兜底：重定向到同域新路径/签名参数变化时仍带上防盗链头 */
+    private val headersByHost = ConcurrentHashMap<String, Map<String, String>>()
 
     fun registerHeaders(url: String, headers: Map<String, String>) {
-        if (headers.isNotEmpty()) headersByUrl[url] = headers
+        if (headers.isEmpty()) return
+        // 按 OkHttp 规范化形态存：源给的地址常含未编码中文/空格，
+        // 请求时 request.url 已百分号编码，原文精确匹配会未命中（有听网教训）
+        headersByUrl[canonicalHeaderKey(url)] = headers
+        url.toHttpUrlOrNull()?.host?.let { headersByHost[it] = headers }
     }
 
     private fun cacheDir(context: Context) = File(context.cacheDir, "prefetch-cache")
@@ -171,9 +178,14 @@ object PrefetchCache {
     /** 上游 OkHttp 工厂：拦截器按 URL 注入源给的请求头 */
     fun upstreamFactory(): DataSource.Factory {
         val client = OkHttpClient.Builder()
+            // 老 CDN 对 HTTP/2 支持差会直接断流，音频流走 HTTP/1.1 足够稳
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request()
                 val headers = headersByUrl[request.url.toString()]
+                    ?: headersByHost[request.url.host]
                 if (headers.isNullOrEmpty()) {
                     chain.proceed(request)
                 } else {
@@ -415,9 +427,25 @@ class PrefetchManager(private val context: Context) {
      * 重新 resolveAudio 校验刷新。已缓冲进缓存的集播放时按
      * customCacheKey 命中缓存，地址过期也不影响秒开。
      */
-    /** 播放失败回滚：失效这一集的地址缓存，下次播放重新 resolveAudio 取址 */
+    /**
+     * 播放失败回滚：失效这一集的地址缓存，下次播放重新 resolveAudio 取址；
+     * 预缓冲可能把坏响应（防盗链错误页等）写进 SimpleCache，播放先读缓存
+     * 会一直 Source error，一并清掉该集缓存 span（手动下载已完成的不动）。
+     */
     fun invalidateResolved(bookId: String, chapterIndex: Int) {
-        resolved.remove(PrefetchCache.cacheKey(bookId, chapterIndex))
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+        resolved.remove(key)
+        val manualCompleted = key in manualKeys && runCatching {
+            downloadManager.currentDownloads.any {
+                it.request.id == key && it.state == Download.STATE_COMPLETED
+            }
+        }.getOrDefault(false)
+        if (!manualCompleted) {
+            activeKeys.remove(key)
+            runCatching { downloadManager.removeDownload(key) }
+            runCatching { PrefetchCache.getCache(context).removeResource(key) }
+            onStateChanged?.invoke(key, null)
+        }
     }
 
     /**
@@ -457,3 +485,11 @@ class PrefetchManager(private val context: Context) {
 /** resolved key 中属于某源的那些（bookId="$sourceKey|$bookUrl"，key="$bookId:$chapterIndex"） */
 internal fun resolvedKeysForSource(keys: Collection<String>, sourceKey: String): List<String> =
     keys.filter { it.startsWith("$sourceKey|") }
+
+/**
+ * 请求头注册表 key：OkHttp 规范化后的 URL 字符串，与请求时
+ * request.url.toString() 同形态。源地址含未编码中文/空格/已编码混排时
+ * 都归一到同一 key，防盗链头（Referer 等）才不会因编码形态未命中。
+ */
+internal fun canonicalHeaderKey(url: String): String =
+    url.trim().toHttpUrlOrNull()?.toString() ?: url.trim()

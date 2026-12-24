@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- usesCleartextTraffic=true：听书源音频常为 http 直链或 https 重定向到 http
+         （如有听网 oss-links），禁明文会 Source error；源由用户自己添加 -->
     <application
         android:name=".AudiobookApp"
         android:allowBackup="true"
@@ -18,7 +20,7 @@
         android:label="听书"
         android:supportsRtl="true"
         android:theme="@style/Theme.Audiobook"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="true"
         tools:targetApi="35">
 
         <activity
