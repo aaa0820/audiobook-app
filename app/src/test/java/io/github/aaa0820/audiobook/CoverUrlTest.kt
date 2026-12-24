@@ -35,3 +35,25 @@ class CoverUrlTest {
         )
     }
 }
+
+/** 封面请求头防防盗链：移动 UA + Referer（书页优先，无书页用图床根） */
+class CoverHeadersTest {
+    private fun book(bookUrl: String) = io.github.aaa0820.audiobook.data.Book(
+        id = "1", title = "修罗武神", author = "", narrator = "", sourceName = "",
+        category = "", chapterCount = 0, coverColor = 0, coverUrl = "https://img.example.com/c.jpg",
+        intro = "", plays = "", rating = "", updated = "", bookUrl = bookUrl,
+    )
+
+    @Test
+    fun refererPrefersBookPage() {
+        val h = io.github.aaa0820.audiobook.ui.coverHeaders(book("https://site.example.com/book/1"))
+        assertEquals("https://site.example.com/book/1", h["Referer"])
+        org.junit.Assert.assertTrue(h["User-Agent"]!!.contains("Mobile"))
+    }
+
+    @Test
+    fun refererFallsBackToCoverOrigin() {
+        val h = io.github.aaa0820.audiobook.ui.coverHeaders(book("internal-id"))
+        assertEquals("https://img.example.com/", h["Referer"])
+    }
+}

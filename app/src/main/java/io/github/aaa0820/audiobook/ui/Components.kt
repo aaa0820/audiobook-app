@@ -31,36 +31,76 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import io.github.aaa0820.audiobook.data.Book
 
-/** 封面：有真实封面图用 Coil 加载；原型纯色占位 + 书名，无渐变 */
+/** 封面请求头：图床防盗链常按 UA/Referer 拦默认 okhttp 请求（真机部分封面深色占位根因） */
+internal fun coverHeaders(book: Book): Map<String, String> {
+    val cover = book.coverUrl.orEmpty()
+    val referer = when {
+        book.bookUrl.startsWith("http") -> book.bookUrl
+        cover.startsWith("http") -> cover.substringBefore('/', cover) + "//" +
+            cover.substringAfter("://").substringBefore('/') + "/"
+        else -> ""
+    }
+    return buildMap {
+        put("User-Agent", "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+        put("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+        if (referer.isNotEmpty()) put("Referer", referer)
+    }
+}
+
+internal fun coverRequest(context: android.content.Context, book: Book, url: String, attempt: Int, sizePx: Int = 0): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(url)
+        .apply {
+            coverHeaders(book).forEach { (k, v) -> setHeader(k, v) }
+            if (sizePx > 0) size(sizePx, sizePx)
+            // 重试绕开失败缓存（Coil 会缓存失败结果，不绕开重试永远同一张坏图）
+            if (attempt > 0) {
+                memoryCachePolicy(CachePolicy.DISABLED)
+                diskCachePolicy(CachePolicy.DISABLED)
+            }
+        }
+        .build()
+
+/** 封面：带请求头加载、失败自动重试 2 次；占位浅色 + 书名首字，不再深色空块 */
 @Composable
 fun Cover(book: Book, width: Dp, height: Dp, titleSize: Int = 14, modifier: Modifier = Modifier) {
     Box(
         modifier
             .then(if (width.value > 0f) Modifier.size(width, height) else Modifier)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(book.coverColor)),
+            .background(Palette.Surface2),
+        contentAlignment = Alignment.Center,
     ) {
+        Text(
+            book.title.trim().take(1).ifEmpty { "听" },
+            color = Palette.Muted,
+            fontSize = (if (titleSize > 0) titleSize + 6 else 18).sp,
+            fontWeight = FontWeight.Bold,
+        )
         if (book.coverUrl != null) {
-            AsyncImage(
-                model = book.coverUrl,
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
-        } else {
-            Column(Modifier.padding(9.dp)) {
-                Text(
-                    book.title,
-                    color = Color.White,
-                    fontSize = titleSize.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = (titleSize * 1.3).sp,
+            val context = LocalContext.current
+            var attempt by remember(book.coverUrl) { mutableIntStateOf(0) }
+            key(attempt) {
+                AsyncImage(
+                    model = remember(book.coverUrl, attempt) {
+                        coverRequest(context, book, book.coverUrl, attempt)
+                    },
+                    contentDescription = book.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                    onError = { if (attempt < 2) attempt++ },
                 )
-                Spacer(Modifier.weight(1f))
-                Text(book.author, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
             }
         }
     }

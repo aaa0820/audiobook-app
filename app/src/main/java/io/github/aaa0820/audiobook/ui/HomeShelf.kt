@@ -52,7 +52,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.shelfListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 176.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 232.dp),
     ) {
         item {
             // 书架|历史两分区页签（用户 2026-12-24：播放历史转回书架，分开）
@@ -144,7 +144,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.homeListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 176.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 232.dp),
     ) {
         item {
             // 顶栏：左头像+等级徽章（点进等级页，成就在等级页内），右插件/设置图标
@@ -403,7 +403,7 @@ fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.categoryListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 176.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 232.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -528,7 +528,7 @@ fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
     }
 }
 
-/** x-rumi 首页分区：标题行（tabs 切换 + 查看全部）+ grid/list/rank 渲染；失败分区内重试 */
+/** x-rumi 首页分区：标题行（tabs 切换 + 查看全部）+ 统一三列网格渲染（rank 名次作封面角标）；失败分区内重试 */
 @Composable
 private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState) {
     val section = state.section
@@ -592,70 +592,35 @@ private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState)
                 "这个分区暂时没有书",
                 color = Palette.Muted, fontSize = 13.sp,
             )
-            section.style == "rank" -> state.books.forEachIndexed { index, book ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { vm.openDetail(book) }
-                        .padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${index + 1}",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (index < 3) Palette.Primary else Palette.Muted,
-                        modifier = Modifier.width(30.dp),
-                        textAlign = TextAlign.Center,
-                    )
-                    Cover(book, 44.dp, 44.dp, titleSize = 12)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            book.title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        val sub = bookSubLine(book.author, book.narrator)
-                        if (sub.isNotEmpty()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                sub, color = Palette.Muted, fontSize = 12.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-            section.style == "list" -> state.books.forEach { book ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { vm.openDetail(book) }
-                        .padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Cover(book, 56.dp, 56.dp, titleSize = 13)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            book.title, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        val sub = bookSubLine(book.author, book.narrator)
-                        if (sub.isNotEmpty()) {
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                sub, color = Palette.Muted, fontSize = 12.5.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-            else -> state.books.chunked(3).forEach { rowBooks ->
+            else -> state.books.withIndex().chunked(3).forEach { rowBooks ->
+                // 首页全改三列网格（用户 2026-12-24）：rank/list/grid 不分样式统一三列，
+                // rank 分区名次保留为封面左上角小标（前三风格色，其余深灰底）
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    rowBooks.forEach { book ->
+                    rowBooks.forEach { (index, book) ->
                         Column(Modifier.weight(1f).clickable { vm.openDetail(book) }) {
-                            Cover(
-                                book, 0.dp, 0.dp, titleSize = 15,
-                                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                            )
+                            Box {
+                                Cover(
+                                    book, 0.dp, 0.dp, titleSize = 15,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                )
+                                if (section.style == "rank") {
+                                    Box(
+                                        Modifier.align(Alignment.TopStart).padding(6.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (index < 3) Palette.Primary
+                                                else Color.Black.copy(alpha = 0.55f),
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            "${index + 1}",
+                                            color = Color.White, fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(7.dp))
                             Text(
                                 book.title,
@@ -666,6 +631,13 @@ private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState)
                                 lineHeight = 18.sp,
                                 modifier = Modifier.height(36.dp),
                             )
+                            val sub = bookSubLine(book.author, book.narrator)
+                            if (sub.isNotEmpty()) {
+                                Text(
+                                    sub, color = Palette.Muted, fontSize = 11.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     repeat(3 - rowBooks.size) { Spacer(Modifier.weight(1f)) }
