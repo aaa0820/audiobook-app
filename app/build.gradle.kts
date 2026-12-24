@@ -71,7 +71,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // 播放：Media3 ExoPlayer + MediaSessionService（后台/锁屏/通知控制）
     val media3 = "1.5.1"
@@ -87,9 +87,9 @@ dependencies {
     implementation("androidx.palette:palette-ktx:1.0.0")
 
     // 本地存储：Room 存书架/进度/源，DataStore 存设置
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     // 底栏磨砂：Haze 1.5.1（与 Compose BOM 2024.12 的 ui 1.7 对齐；2.x 需更高 compileSdk，
