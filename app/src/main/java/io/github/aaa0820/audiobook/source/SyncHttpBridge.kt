@@ -50,6 +50,7 @@ class SyncHttpBridge(
         contentType: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): SyncHttpResponse {
+        checkNotMainThread()
         val resolved = resolveUrl(url)
         checkAllowed(resolved)
         val httpUrl = resolved.toHttpUrlOrNull()
@@ -99,6 +100,19 @@ class SyncHttpBridge(
     }
 
     companion object {
+        /**
+         * 防回归守卫：同步网络绝不能跑主线程（真机曾因 QuickJS evaluate
+         * 未切线程抛 NetworkOnMainThreadException）。JVM 单测里 Looper 是
+         * stub，取不到就跳过，不误伤测试。
+         */
+        fun checkNotMainThread() {
+            val isMain = runCatching {
+                val main = android.os.Looper.getMainLooper()
+                main != null && android.os.Looper.myLooper() == main
+            }.getOrDefault(false)
+            check(!isMain) { "源同步网络不能在主线程执行，调用方须切到 IO 线程" }
+        }
+
         /** 全源共享一个 client：连接池复用，Cookie 按域隔离存储 */
         private val cookieStore = mutableMapOf<String, MutableList<Cookie>>()
         val sharedClient: OkHttpClient = OkHttpClient.Builder()

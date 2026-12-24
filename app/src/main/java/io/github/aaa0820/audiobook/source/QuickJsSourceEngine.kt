@@ -122,7 +122,11 @@ class QuickJsSourceEngine : SourceEngine {
         val script = withContext(jsDispatcher) { loadScript(source) }
         val code = PRELUDE.replaceFirst(FIELDS_PLACEHOLDER, fields.toString()) +
             "\n;\n" + script + "\n;\n" + invocation(entry)
+        // 必须切到 jsDispatcher 再 evaluate：QuickJs.create(dispatcher) 只决定
+        // 内部任务调度，evaluate 在调用线程同步执行，宿主 http 同步阻塞，
+        // 不切线程会在主线程抛 NetworkOnMainThreadException（真机已复现）。
         val result = withSourceTimeout(source, entry) {
+            withContext(jsDispatcher) {
             val quickJs = QuickJs.create(jsDispatcher)
             try {
                 quickJs.memoryLimit = 64L * 1024 * 1024
@@ -142,6 +146,7 @@ class QuickJsSourceEngine : SourceEngine {
                 } catch (ignored: Exception) {
                     // 关闭失败不掩盖原始结果/错误
                 }
+            }
             }
         }
         if (result == MISSING_ENTRY) {
