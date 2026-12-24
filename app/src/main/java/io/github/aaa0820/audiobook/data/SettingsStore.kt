@@ -40,6 +40,8 @@ data class PlaybackSettings(
     /** 预缓冲缓存上限 MB：200 / 500 / 1024 / 2048，LRU 清理最旧的，默认 500 */
     val cacheLimitMb: Int = 500,
     val themeMode: ThemeMode = ThemeMode.System,
+    /** 迷你播放器收起为左侧悬浮胶囊（用户 2026-12-24 定，记住状态） */
+    val miniCollapsed: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -58,6 +60,7 @@ class SettingsStore(private val context: Context) {
         val autoPlayBluetooth = booleanPreferencesKey("auto_play_on_bluetooth")
         val cacheLimitMb = intPreferencesKey("cache_limit_mb")
         val themeMode = stringPreferencesKey("theme_mode")
+        val miniCollapsed = booleanPreferencesKey("mini_collapsed")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -79,6 +82,7 @@ class SettingsStore(private val context: Context) {
             themeMode = this[Keys.themeMode]
                 ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
                 ?: d.themeMode,
+            miniCollapsed = this[Keys.miniCollapsed] ?: d.miniCollapsed,
         )
     }
 
@@ -99,6 +103,7 @@ class SettingsStore(private val context: Context) {
         this[Keys.autoPlayBluetooth] = next.autoPlayOnBluetooth
         this[Keys.cacheLimitMb] = next.cacheLimitMb
         this[Keys.themeMode] = next.themeMode.name
+        this[Keys.miniCollapsed] = next.miniCollapsed
     }
 
     suspend fun save(next: PlaybackSettings) {

@@ -100,6 +100,7 @@ object Backup {
             put("autoPlayOnBluetooth", s.autoPlayOnBluetooth)
             put("cacheLimitMb", s.cacheLimitMb)
             put("themeMode", s.themeMode.name)
+            put("miniCollapsed", s.miniCollapsed)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -143,6 +144,7 @@ object Backup {
             cacheLimitMb = s.optInt("cacheLimitMb", d.cacheLimitMb),
             themeMode = ThemeMode.entries.firstOrNull { it.name == s.optString("themeMode") }
                 ?: d.themeMode,
+            miniCollapsed = s.optBoolean("miniCollapsed", d.miniCollapsed),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

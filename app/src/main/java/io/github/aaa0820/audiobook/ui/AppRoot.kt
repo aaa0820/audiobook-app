@@ -27,7 +27,10 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -111,7 +114,7 @@ fun AppRoot(vm: AppViewModel) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
             ) {
-                if (vm.currentBook != null) {
+                if (vm.currentBook != null && !vm.settings.miniCollapsed) {
                     Box(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
@@ -156,6 +159,68 @@ fun AppRoot(vm: AppViewModel) {
                     }
                 }
             }
+        }
+        // 收起态：左下悬浮胶囊（圆形封面 / 播放键+进度环 / ×关闭，照参考图）
+        if (showChrome && vm.currentBook != null && vm.settings.miniCollapsed) {
+            MiniCapsule(
+                vm,
+                Modifier.align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, bottom = 84.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val book = vm.currentBook ?: return
+    val chapter = vm.currentChapter
+    Row(
+        modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Palette.Surface.copy(alpha = 0.96f))
+            .border(0.7.dp, Palette.Outline, RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 点封面展开回条形
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable { vm.setMiniCollapsed(false) }) {
+            Cover(book, 44.dp, 44.dp, titleSize = 0)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                progress = {
+                    val dur = vm.player.durationSec.takeIf { it > 0 }
+                        ?: chapter?.durationSec?.toFloat() ?: 0f
+                    if (dur > 0) (vm.player.positionSec / dur).coerceIn(0f, 1f) else 0f
+                },
+                modifier = Modifier.size(44.dp),
+                color = Palette.Primary,
+                trackColor = Palette.Surface2,
+                strokeWidth = 3.dp,
+            )
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).clickable { vm.togglePlay() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (vm.player.playing) "暂停" else "播放",
+                    tint = Palette.Text, modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(2.dp))
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).clickable { vm.closeMiniPlayer() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.Close, contentDescription = "关闭播放器",
+                tint = Palette.Muted, modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -216,6 +281,18 @@ private fun MiniPlayer(vm: AppViewModel) {
                     contentDescription = if (vm.player.playing) "暂停" else "播放",
                     // 圆底是 Palette.Text（深色模式变浅），图标用 Bg 保对比
                     tint = Palette.Bg, modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier.size(36.dp).clip(CircleShape)
+                    .clickable { vm.setMiniCollapsed(true) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "收起迷你播放器",
+                    tint = Palette.Muted, modifier = Modifier.size(22.dp),
                 )
             }
         }
