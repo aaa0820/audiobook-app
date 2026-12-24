@@ -102,8 +102,10 @@ class MutableLruEvictor(maxBytes: Long) : CacheEvictor {
     private fun evict(cache: Cache, requiredSpace: Long) {
         while (currentSize + requiredSpace > maxBytes && spans.isNotEmpty()) {
             // removeSpan 会回调 onSpanRemoved 更新 currentSize/spans；
-            // 被锁定的 span 删不掉时停下，下次写入再试，不死循环
-            if (!cache.removeSpan(spans.first())) break
+            // 被锁定的 span 删不掉（大小不变）时停下，下次写入再试，不死循环
+            val before = currentSize
+            cache.removeSpan(spans.first())
+            if (currentSize >= before) break
         }
     }
 }

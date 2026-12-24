@@ -127,7 +127,7 @@ class QuickJsSourceEngine : SourceEngine {
             try {
                 quickJs.memoryLimit = 64L * 1024 * 1024
                 quickJs.maxStackSize = 256L * 1024
-                quickJs.evaluationTimeoutMillis = timeoutBudgetMs(entry).toInt()
+                quickJs.evaluationTimeoutMillis = timeoutBudgetMs(entry)
                 quickJs.function<String>("__hostCall") { args ->
                     hostCall(source, args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String ?: "{}")
                 }

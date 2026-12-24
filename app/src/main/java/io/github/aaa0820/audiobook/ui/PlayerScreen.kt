@@ -50,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -209,14 +210,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     fmtTime(vm.player.positionSec),
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 12.sp,
-                    fontFeatureSettings = "tnum",
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     fmtTime(vm.player.durationSec.toInt().takeIf { it > 0 } ?: chapter?.durationSec ?: 0),
                     color = Color.White.copy(alpha = 0.55f),
                     fontSize = 12.sp,
-                    fontFeatureSettings = "tnum",
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
 
