@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,8 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import io.github.aaa0820.audiobook.data.Book
-import io.github.aaa0820.audiobook.data.fmtRelativeTime
-import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.toBook
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,7 +56,6 @@ import kotlinx.coroutines.launch
 /** 书架：Room shelf 真数据，点书用存的 sourceKey+bookUrl 重建 Book 进详情/续播 */
 @Composable
 fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
-    val continueItem = vm.shelf.firstOrNull()
     LazyColumn(
         state = vm.shelfListState,
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -86,47 +82,6 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        if (continueItem != null) {
-            val book = continueItem.toBook()
-            item {
-                SectionHead("继续收听", fmtRelativeTime(continueItem.updatedAt))
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        vm.playBook(book, continueItem.chapterIndex, continueItem.positionSec)
-                    }.padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Cover(book, 62.dp, 82.dp, titleSize = 13)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            book.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            "${continueItem.chapterTitle.ifEmpty { "第 ${continueItem.chapterIndex + 1} 集" }} · 已听 ${fmtTime(continueItem.positionSec)}",
-                            color = Palette.Muted, fontSize = 12.5.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(9.dp))
-                        LinearProgressIndicator(
-                            progress = { continueItem.progress },
-                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)),
-                            color = Palette.Primary,
-                            trackColor = Palette.Surface2,
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(Palette.Primary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "继续播放", tint = Color.White)
-                    }
-                }
-            }
-        }
         if (vm.shelf.isNotEmpty()) {
             item { SectionHead("我的书架", "${vm.shelf.size} 本") }
             item {
@@ -139,7 +94,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     userScrollEnabled = false,
                 ) {
-                    items(vm.shelf.drop(1), key = { it.key }) { item ->
+                    items(vm.shelf, key = { it.key }) { item ->
                         val book = item.toBook()
                         Column(Modifier.clickable { vm.openDetail(book) }) {
                             Cover(book, 104.dp, 136.dp, titleSize = 15, modifier = Modifier.fillMaxWidth().aspectRatio(104f / 136f))
