@@ -508,7 +508,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * MusicFree 源恢复：不重跑 probe（贵），capabilities/description/srcUrl
      * 取实体列，userVariables 从 moduleJson（JSON 数组）重建 settings，
      * manifest/module 合成（有推荐能力才给「推荐」分类；allowedHttpHosts
-     * 放行由运行时处理）。脚本本体在 packagePath（filesDir/musicfree/*.js）。
+     * 放行由运行时处理）。脚本本体在 packagePath（filesDir/musicfree/ 下的 .js 文件）。
      */
     private fun restoreMusicFreeSource(entity: SourceEntity): InstalledSource {
         val capabilities = entity.capabilities.split(',').filter { it.isNotEmpty() }
