@@ -224,6 +224,32 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                     Spacer(Modifier.height(6.dp))
                 }
+                // 自动换源候选：可手动选其他源同名书
+                if (vm.switchCandidates.isNotEmpty() && !vm.switchingSource) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "换源", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                        )
+                        vm.switchCandidates.take(4).forEach { candidate ->
+                            Box(
+                                Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable { vm.manualSwitchSource(candidate) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    candidate.sourceName,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 12.sp, maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 // 章节标题大字单行，原样显示不清洗（用户：书名就那样）
                 Text(
                     chapter?.title ?: vm.playerChapterTitle

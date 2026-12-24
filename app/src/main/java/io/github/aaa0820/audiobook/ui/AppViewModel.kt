@@ -42,6 +42,9 @@ import io.github.aaa0820.audiobook.data.dailyTasks
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.growthOf
 import io.github.aaa0820.audiobook.data.listenStats
+import io.github.aaa0820.audiobook.data.matchChapterIndex
+import io.github.aaa0820.audiobook.data.matchSameBook
+import io.github.aaa0820.audiobook.data.normalizeBookTitle
 import io.github.aaa0820.audiobook.data.toBook
 import io.github.aaa0820.audiobook.data.toHistoryItem
 import io.github.aaa0820.audiobook.data.toShelfEntity
@@ -1192,6 +1195,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var playerError by mutableStateOf<String?>(null)
         private set
 
+    /** 自动换源找到的同名书候选（播放器里可手动选） */
+    val switchCandidates = mutableStateListOf<SwitchCandidate>()
+    var switchingSource by mutableStateOf(false)
+        private set
+    private var switchJob: Job? = null
+    private var switchForKey: String? = null
+    private val switchTriedSources = mutableSetOf<String>()
+    private var switchOriginal: SwitchSnapshot? = null
+
     /** 当前集字幕行（源实现 subtitles 才有；无字幕为空，播放器不占位） */
     val subtitleLines = mutableStateListOf<io.github.aaa0820.audiobook.source.SubtitleLine>()
     val currentSubtitle: String?
@@ -1224,7 +1236,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         controller.onPlayerEvent = { _, _, _, state, error ->
             when {
                 error != null -> {
-                    playerError = error
                     player = player.copy(playing = false)
                     // 回滚未验证地址：失效该集缓存并卸媒体，再点播放重新取址装载
                     playerBook?.let {
@@ -1232,6 +1243,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     mediaKeyLoaded = null
                     flushProgress()
+                    handlePlaybackFailure(error)
                 }
                 state == Player.STATE_ENDED -> {
                     if (mediaKeyLoaded != null && !playerLoading && !advancing) {
@@ -1335,7 +1347,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 playerLoading = false
                 advancing = false
                 player = player.copy(playing = false)
-                playerError = friendlyError(e)
+                handlePlaybackFailure(friendlyError(e))
             }
         }
     }
@@ -1431,6 +1443,158 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerChapterTitle = ""
     }
 
+
+    /**
+     * 播放失败自动换源：同书名去其他启用源并发搜，匹配同名书，
+     * 定位同集（集号/标题）断点续播；逐个候选试，全部失败才报中文错误。
+     * 换源成功有轻提示可撤销（回原源），候选留播放器里可手动选。
+     */
+    private fun handlePlaybackFailure(errorText: String) {
+        val book = playerBook
+        if (book == null || switchingSource) {
+            if (!switchingSource) playerError = errorText
+            return
+        }
+        val chapter = currentChapter
+        val contextKey = normalizeBookTitle(book.title) + "|" +
+            (chapter?.title ?: playerChapterTitle) + "|" + player.chapterIndex
+        if (switchForKey != contextKey) {
+            // 新的一集/新书：重置尝试记录并存原快照供撤销
+            switchForKey = contextKey
+            switchTriedSources.clear()
+            switchTriedSources.add(book.sourceKey)
+            switchCandidates.clear()
+            switchOriginal = SwitchSnapshot(
+                book, playerChapters.toList(), player.chapterIndex,
+                player.positionSec.toInt(),
+            )
+        }
+        val others = sources.filter { it.enabled && it.key !in switchTriedSources }
+        if (others.isEmpty()) {
+            playerError = errorText
+            playerLoading = false
+            return
+        }
+        val original = switchOriginal ?: SwitchSnapshot(
+            book, playerChapters.toList(), player.chapterIndex,
+            player.positionSec.toInt(),
+        )
+        val failedTitle = chapter?.title ?: playerChapterTitle
+        val failedIndex = player.chapterIndex
+        val failedCount = playerChapters.size.takeIf { it > 0 } ?: book.chapterCount
+        val resumePos = player.positionSec.toInt()
+        switchingSource = true
+        playerLoading = true
+        playerError = "这一集播放失败，正在换源…"
+        switchJob?.cancel()
+        switchJob = viewModelScope.launch {
+            // 并发搜其他源同名书
+            val found = kotlinx.coroutines.coroutineScope {
+                others.map { source ->
+                    async {
+                        switchTriedSources.add(source.key)
+                        val books = runCatching {
+                            kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                                engine.search(source, book.title, 1)
+                            }
+                        }.getOrNull().orEmpty()
+                        matchSameBook(books, book)?.let {
+                            SwitchCandidate(source.key, source.name, it)
+                        }
+                    }
+                }.mapNotNull { it.await() }
+            }
+            if (switchForKey != contextKey) { switchingSource = false; return@launch }
+            switchCandidates.clear()
+            switchCandidates.addAll(found)
+            var switched = false
+            for (candidate in found) {
+                val ok = runCatching {
+                    val (fullBook, chapters, _) = fetchDetail(candidate.book)
+                    val idx = matchChapterIndex(
+                        chapters, failedTitle, failedIndex, failedCount,
+                    )
+                    if (idx < 0) return@runCatching false
+                    startChapter(fullBook, chapters, idx, resumePos)
+                    true
+                }.getOrDefault(false)
+                if (ok) {
+                    switched = true
+                    showSkipNotice("已换到「${candidate.sourceName}」继续播放") {
+                        undoSourceSwitch()
+                    }
+                    break
+                }
+            }
+            switchingSource = false
+            playerLoading = false
+            if (!switched) {
+                // 全部失败：恢复原书原集状态，报中文错误，候选留着可手动选
+                playerBook = original.book
+                playerChapters.clear(); playerChapters.addAll(original.chapters)
+                playerChapterTitle =
+                    original.chapters.getOrNull(original.chapterIndex)?.title ?: failedTitle
+                player = player.copy(
+                    bookId = original.book.id,
+                    chapterIndex = original.chapterIndex,
+                    positionSec = original.positionSec.toFloat(),
+                    playing = false,
+                )
+                mediaKeyLoaded = null
+                playerError = errorText
+            }
+        }
+    }
+
+    /** 撤销换源：回原源原集断点；这次再失败不自动换（尝试记录已含全部源） */
+    private fun undoSourceSwitch() {
+        val original = switchOriginal ?: return
+        sources.forEach { switchTriedSources.add(it.key) }
+        playBook(
+            original.book, original.chapterIndex, original.positionSec,
+            original.chapters.ifEmpty { null },
+        )
+    }
+
+    /** 手动选候选源换过去（同集定位+断点续播）；失败继续自动试其余候选 */
+    fun manualSwitchSource(candidate: SwitchCandidate) {
+        if (switchingSource) return
+        val book = playerBook ?: return
+        val failedTitle = currentChapter?.title ?: playerChapterTitle
+        val failedIndex = player.chapterIndex
+        val failedCount = playerChapters.size.takeIf { it > 0 } ?: book.chapterCount
+        val resumePos = player.positionSec.toInt()
+        if (switchOriginal == null) {
+            switchOriginal = SwitchSnapshot(
+                book, playerChapters.toList(), failedIndex, resumePos,
+            )
+        }
+        switchTriedSources.add(candidate.sourceKey)
+        switchingSource = true
+        playerLoading = true
+        playerError = "正在换到「${candidate.sourceName}」…"
+        switchJob?.cancel()
+        switchJob = viewModelScope.launch {
+            val ok = runCatching {
+                val (fullBook, chapters, _) = fetchDetail(candidate.book)
+                val idx = matchChapterIndex(chapters, failedTitle, failedIndex, failedCount)
+                if (idx < 0) return@runCatching false
+                startChapter(fullBook, chapters, idx, resumePos)
+                true
+            }.getOrDefault(false)
+            switchingSource = false
+            playerLoading = false
+            if (ok) {
+                playerError = null
+                showSkipNotice("已换到「${candidate.sourceName}」继续播放") {
+                    undoSourceSwitch()
+                }
+            } else {
+                handlePlaybackFailure("换到「${candidate.sourceName}」也播不了，换一集或检查网络试试")
+            }
+        }
+    }
+
     fun togglePlay() {
         val book = playerBook ?: return
         if (playerLoading) return
@@ -1443,6 +1607,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val key = "${book.id}:${player.chapterIndex}"
         if (playerError != null) {
+            // 手动重试：换源尝试记录清零，这次失败可再自动换一轮
+            switchTriedSources.clear()
+            switchForKey = null
             // 已报错：不 resume 坏媒体，重新 resolveAudio 取址+prepare 装载
             prefetchManager.invalidateResolved(book.id, player.chapterIndex)
             mediaKeyLoaded = null
@@ -2033,3 +2200,17 @@ fun rankByKeyword(books: List<Book>, keyword: String): List<Book> {
             .thenBy { it.index })
         .map { it.value }
 }
+
+/** 自动换源候选：某源搜到的同名书 */
+data class SwitchCandidate(
+    val sourceKey: String,
+    val sourceName: String,
+    val book: Book,
+)
+
+private data class SwitchSnapshot(
+    val book: Book,
+    val chapters: List<Chapter>,
+    val chapterIndex: Int,
+    val positionSec: Int,
+)
