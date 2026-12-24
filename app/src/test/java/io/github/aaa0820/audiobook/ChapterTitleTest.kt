@@ -1,5 +1,8 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.cleanChapterTitle
+import io.github.aaa0820.audiobook.data.mediaNotificationTitle
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -25,6 +28,56 @@ class ChapterTitleTest {
             "第5集 夜话",
             stripChapterBookPrefix("诡秘之主", "诡秘之主：诡秘之主 第5集 夜话"),
         )
+    }
+
+    @Test
+    fun narratorSuffixStrippedFromBookTitle() {
+        // 真机截图例：第一行带演播后缀、第二行带纯书名前缀
+        assertEquals("第九特区", cleanBookTitle("第九特区 | 头陀渊演播"))
+        assertEquals(
+            "七宗罪1",
+            stripChapterBookPrefix(
+                "第九特区 | 头陀渊演播",
+                "第九特区 七宗罪1（请订阅，转发，五星好评哦～）",
+            ),
+        )
+        assertEquals("大奉打更人", cleanBookTitle("大奉打更人 | 头陀渊领衔多人有声剧|畅听全集"))
+        assertEquals("神秘复苏", cleanBookTitle("神秘复苏|3D音效|紫襟领衔演播|悬疑惊悚"))
+        assertEquals("三体", cleanBookTitle("三体（刘慈欣著）"))
+        assertEquals("诡秘之主", cleanBookTitle("诡秘之主 - 爱潜水的乌贼著"))
+    }
+
+    @Test
+    fun parentheticalRemovedFromChapterTitle() {
+        assertEquals("七宗罪1", cleanChapterTitle("七宗罪1（请订阅，转发，五星好评哦～）"))
+        assertEquals("第1集 牢狱之灾", cleanChapterTitle("第1集【冒泡有奖】牢狱之灾（付费）"))
+        assertEquals("第2集", cleanChapterTitle("第2集 (试听)"))
+        assertEquals("（付费）", cleanChapterTitle("（付费）"))
+    }
+
+    @Test
+    fun notificationTitleIsCleanBookPlusChapter() {
+        // 锁屏截图例：书名带演播后缀、章节带书名前缀和括号广告
+        assertEquals(
+            "第九特区 七宗罪1",
+            mediaNotificationTitle(
+                "第九特区 | 头陀渊演播",
+                "第九特区 七宗罪1（请订阅，转发，五星好评哦～）",
+            ),
+        )
+        assertEquals(
+            "大奉打更人 第1集 牢狱之灾",
+            mediaNotificationTitle("大奉打更人 | 头陀渊领衔多人有声剧", "大奉打更人 第1集 牢狱之灾"),
+        )
+        assertEquals("三体", mediaNotificationTitle("三体（刘慈欣著）", "三体"))
+        assertEquals("第1集", mediaNotificationTitle("", "第1集（试听）"))
+    }
+
+    @Test
+    fun genuineBookTitleKept() {
+        assertEquals("我在精神病院学斩神", cleanBookTitle("我在精神病院学斩神"))
+        assertEquals("作者的书", cleanBookTitle("作者的书"))
+        assertEquals("", cleanBookTitle(""))
     }
 
     @Test

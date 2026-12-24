@@ -795,7 +795,7 @@ private fun ChapterRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                chapter.title.removeSuffix("（付费）"),
+                io.github.aaa0820.audiobook.data.cleanChapterTitle(chapter.title),
                 fontSize = 15.sp,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                 color = if (current) accentColor else Palette.Text,

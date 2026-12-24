@@ -225,7 +225,7 @@ abstract class AppDatabase : RoomDatabase() {
 
 fun ShelfEntity.toBook(): Book = Book(
     id = key,
-    title = title,
+    title = cleanBookTitle(title),
     author = author,
     narrator = narrator,
     sourceName = sourceName,
@@ -233,7 +233,7 @@ fun ShelfEntity.toBook(): Book = Book(
     chapterCount = chapterCount,
     coverColor = coverColor,
     coverUrl = coverUrl,
-    intro = intro,
+    intro = cleanBookIntro(intro),
     plays = plays,
     playsCount = playsCount,
     rating = rating,
@@ -246,7 +246,7 @@ fun ShelfEntity.toBook(): Book = Book(
 
 fun HistoryEntity.toBook(): Book = Book(
     id = bookKey,
-    title = title,
+    title = cleanBookTitle(title),
     author = author,
     narrator = narrator,
     sourceName = sourceName,
@@ -277,14 +277,14 @@ fun Book.toShelfEntity(
     sourceKey = sourceKey,
     bookUrl = bookUrl,
     urlAsIs = urlAsIs,
-    title = title,
+    title = cleanBookTitle(title),
     author = author,
     narrator = narrator,
     sourceName = sourceName,
     category = category,
     coverUrl = coverUrl,
     coverColor = coverColor,
-    intro = intro,
+    intro = cleanBookIntro(intro),
     plays = plays,
     playsCount = playsCount,
     rating = rating,

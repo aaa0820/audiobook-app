@@ -71,7 +71,7 @@ fun HistorySection(vm: AppViewModel) {
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "${item.chapterTitle.ifEmpty { "第 ${item.chapterIndex + 1} 集" }} · 已听 ${fmtTime(item.positionSec)}" +
+                        "${io.github.aaa0820.audiobook.data.cleanChapterTitle(item.chapterTitle).ifEmpty { "第 ${item.chapterIndex + 1} 集" }} · 已听 ${fmtTime(item.positionSec)}" +
                             if (item.durationSec > 0) " / ${fmtTime(item.durationSec)}" else "",
                         color = Palette.Muted, fontSize = 12.sp, maxLines = 1,
                     )

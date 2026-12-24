@@ -51,6 +51,7 @@ import io.github.aaa0820.audiobook.data.toShelfEntity
 import io.github.aaa0820.audiobook.player.ChapterAudio
 import io.github.aaa0820.audiobook.player.CommonSegmentFinder
 import io.github.aaa0820.audiobook.player.MediaCodecPcmExtractor
+import io.github.aaa0820.audiobook.player.PlaybackService
 import io.github.aaa0820.audiobook.player.PlayerController
 import io.github.aaa0820.audiobook.player.PlayerUiState
 import io.github.aaa0820.audiobook.player.PrefetchCache
@@ -1258,6 +1259,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        // 通知栏/锁屏/耳机上下集：服务自定义命令回调到这里解析同集直链
+        PlaybackService.chapterJumpHandler = { delta -> jumpChapter(delta) }
         viewModelScope.launch { tickLoop() }
     }
 
@@ -1395,7 +1398,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             audioUrl = audio.url,
             title = chapter.title,
             bookTitle = book.title,
-            narrator = book.narrator,
             coverUrl = book.coverUrl,
             startPositionSec = startSec.toLong(),
             cacheKey = PrefetchCache.cacheKey(book.id, idx),
@@ -1779,8 +1781,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         urlAsIs = book.urlAsIs,
                         title = book.title,
                         author = book.author,
-                        narrator = book.narrator,
-                        sourceName = book.sourceName,
+                                    sourceName = book.sourceName,
                         coverUrl = book.coverUrl,
                         coverColor = book.coverColor,
                         chapterCount = chapterCount,
@@ -2163,6 +2164,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        PlaybackService.chapterJumpHandler = null
         flushProgress()
         runCatching { getApplication<Application>().unregisterReceiver(noisyReceiver) }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)

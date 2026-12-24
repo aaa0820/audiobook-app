@@ -85,6 +85,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import io.github.aaa0820.audiobook.data.fmtTime
+import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.cleanChapterTitle
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import kotlinx.coroutines.delay
 
@@ -97,7 +99,7 @@ private val PlayerOrange = Color(0xFFF59A5C)
 /**
  * 播放器页（用户 2026-12-24 两张喜马拉雅沉浸参考图量着做）：
  * 上半封面大图约屏高 45%（1080 大图），下沿渐变融入封面取色深底；
- * 下半依次章节标题大字单行原样、书名|标签副行+收藏标、字幕行（有才显示）、
+ * 下半依次书名大字、章节名、字幕行（有才显示）、
  * 功能行五入口带小字、进度条整行、
  * 主控目录/上一集/大圆播放/下一集/定时。无弹幕/评论/在听/畅听条/商业卡。
  * 播完默认顺序连播，无连播模式入口。
@@ -196,7 +198,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
             }
-            // 下半：章节标题 / 书名|标签+收藏 / 字幕 / 功能行 / 进度 / 主控
+            // 下半：书名 / 章节名 / 字幕 / 功能行 / 进度 / 主控
             Column(
                 Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()
                     .padding(horizontal = 20.dp)
@@ -233,29 +235,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
                 // 只保留书名和章节名（用户 2026-12-24）：第一行书名大字，
-                // 第二行章节名，标签/作者/演播行全删，收藏标保留可点。
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        book.title,
-                        color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp,
-                        modifier = Modifier.weight(1f)
-                            .clickable { vm.openDetail(book) },
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    val inShelf = vm.isInShelf(book.id)
-                    Box(
-                        Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .clickable { vm.toggleShelf(book) }
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            if (inShelf) "已收藏" else "收藏",
-                            color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp,
-                        )
-                    }
-                }
+                // 第二行章节名，标签/作者/演播行全删；收藏标删（功能行已有加入书架）。
+                Text(
+                    cleanBookTitle(book.title),
+                    color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp,
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable { vm.openDetail(book) },
+                )
                 Spacer(Modifier.height(10.dp))
                 // 第二行章节名：剥掉与书名重复的前缀，只留集名
                 Text(
@@ -460,7 +447,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                         Spacer(Modifier.width(8.dp))
                                     }
                                     Text(
-                                        ch.title,
+                                        cleanChapterTitle(ch.title),
                                         fontSize = 14.5.sp,
                                         fontWeight = if (current) {
                                             FontWeight.Bold

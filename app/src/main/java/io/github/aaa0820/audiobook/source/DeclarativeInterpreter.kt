@@ -311,7 +311,7 @@ object DeclarativeInterpreter {
                 }
                 chapters += Chapter(
                     index = i,
-                    title = title,
+                    title = io.github.aaa0820.audiobook.data.cleanChapterTitle(title),
                     durationSec = if (durationPath.isEmpty()) 0 else SourceMapping.parseDurationSec(
                         SourceMapping.jsonPath(item, durationPath),
                     ),
@@ -398,8 +398,10 @@ object DeclarativeInterpreter {
                 val durationSpec = chaptersMapping.opt("duration")
                 chapters += Chapter(
                     index = i,
-                    title = SourceMapping.cleanText(
-                        fieldValueHtml(scope, chaptersMapping.opt("title") ?: "self", baseUrl),
+                    title = io.github.aaa0820.audiobook.data.cleanChapterTitle(
+                        SourceMapping.cleanText(
+                            fieldValueHtml(scope, chaptersMapping.opt("title") ?: "self", baseUrl),
+                        ),
                     ),
                     durationSec = if (durationSpec == null) 0 else SourceMapping.parseDurationSec(
                         fieldValueHtml(scope, durationSpec, baseUrl),

@@ -2,6 +2,9 @@ package io.github.aaa0820.audiobook.source
 
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
+import io.github.aaa0820.audiobook.data.cleanBookIntro
+import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.cleanChapterTitle
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -191,7 +194,7 @@ object SourceMapping {
         val x = o.optJSONObject("x")
         return Book(
             id = "$sourceKey|$bookUrl",
-            title = cleanText(firstString(o, "title", "name")).ifEmpty { "未命名" },
+            title = cleanBookTitle(cleanText(firstString(o, "title", "name"))).ifEmpty { "未命名" },
             author = cleanText(firstString(o, "author")),
             narrator = cleanText(firstString(o, "narrator", "announcer", "anchor")),
             sourceName = sourceName,
@@ -199,7 +202,7 @@ object SourceMapping {
             chapterCount = parseCount(x?.opt("chapterCount") ?: o.opt("chapterCount")),
             coverColor = DEFAULT_COVER_COLOR,
             coverUrl = cover.ifEmpty { null }?.let { resolveUrl(it, baseUrl) },
-            intro = cleanText(firstString(o, "description", "intro", "abstract", "desc")),
+            intro = cleanBookIntro(cleanText(firstString(o, "description", "intro", "abstract", "desc"))),
             plays = firstString(o, "plays", "playCount"),
             playsCount = parseCountLong(x?.opt("plays") ?: o.opt("playsCount")),
             rating = x?.let { valueToString(it.opt("rating")) }?.ifEmpty { null }
@@ -282,7 +285,7 @@ object SourceMapping {
             val rawTitle = cleanText(firstString(c, "title", "name"))
             chapters += Chapter(
                 index = i,
-                title = rawTitle,
+                title = cleanChapterTitle(rawTitle),
                 durationSec = parseDurationSec(
                     cx?.opt("durationSec") ?: c.opt("duration")
                         ?: c.opt("durationSec") ?: c.opt("length"),
@@ -303,11 +306,11 @@ object SourceMapping {
             sourceName = sourceName,
             baseUrl = baseUrl,
             original = original,
-            title = cleanText(firstString(o, "title", "name")),
+            title = cleanBookTitle(cleanText(firstString(o, "title", "name"))),
             author = cleanText(firstString(o, "author")),
             narrator = cleanText(firstString(o, "narrator", "announcer", "anchor")),
             cover = firstString(o, "cover", "coverUrl", "pic", "image"),
-            description = cleanText(firstString(o, "description", "intro", "abstract", "desc")),
+            description = cleanBookIntro(cleanText(firstString(o, "description", "intro", "abstract", "desc"))),
             chapters = chapters,
             chapterOrderDesc = desc,
             paidState = o.optJSONObject("x")?.optString("paid")
@@ -352,13 +355,13 @@ object SourceMapping {
             } else {
                 original.id
             },
-            title = title.ifEmpty { original.title },
+            title = cleanBookTitle(title.ifEmpty { original.title }),
             author = author.ifEmpty { original.author },
             narrator = narrator.ifEmpty { original.narrator },
             sourceName = sourceName.ifEmpty { original.sourceName },
             chapterCount = deduped.size,
             coverUrl = resolvedCover,
-            intro = description.ifEmpty { original.intro },
+            intro = cleanBookIntro(description.ifEmpty { original.intro }),
             sourceKey = effectiveSourceKey,
             paidState = paidState.ifEmpty { original.paidState },
         )

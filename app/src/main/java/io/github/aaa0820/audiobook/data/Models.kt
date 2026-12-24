@@ -119,14 +119,55 @@ private val INTRO_STAT_TOKEN = Regex(
 )
 
 /**
+ * 书名清洗：源常把演播/作者拼进书名（「第九特区 | 头陀渊演播」
+ * 「大奉打更人 | 头陀渊领衔多人有声剧」「三体（刘慈欣著）」），
+ * 只留纯书名。作者/演播已有独立字段另行显示。
+ * 只剥带演播/作者标记的后缀段，不误伤正文书名。
+ */
+fun cleanBookTitle(raw: String): String {
+    var text = raw.trim().trim('《', '》').trim()
+    if (text.isEmpty()) return text
+    // 「书名 | 演播段 | 标签段」：任一后续段带标记，只留第一段
+    val segments = text.split('|', '｜')
+    if (segments.size > 1 && segments.drop(1).any { TITLE_SUFFIX_MARK.containsMatchIn(it) }) {
+        text = segments.first().trim()
+    }
+    // 括号后缀：「三体（刘慈欣著）」「第九特区（头陀渊演播）」
+    text = text.replace(TITLE_PAREN_SUFFIX, "").trim()
+    // 分隔符后缀：「诡秘之主 - 爱潜水的乌贼著」「第九特区：头陀渊演播」
+    text = text.replace(TITLE_SEP_SUFFIX, "").trim()
+    return text.trim(' ', '-', '—', '·', '|', '｜', ':', '：').ifEmpty { raw.trim() }
+}
+
+private val TITLE_SUFFIX_MARK = Regex(
+    """演播|主播|播讲|朗读|领衔|有声剧|广播剧|作者|原著|出品|工作室|团队|著""",
+)
+private val TITLE_PAREN_SUFFIX = Regex(
+    """[（(][^（）()]*?(?:演播|主播|播讲|朗读|领衔|有声剧|广播剧|作者|原著|著)[^（）()]*?[）)]\s*$""",
+)
+private val TITLE_SEP_SUFFIX = Regex(
+    """\s*[-—–·:：]\s*[^|｜]*?(?:演播|主播|播讲|朗读|领衔[^|｜]*|有声剧|广播剧|作者|原著|著)\s*$""",
+)
+
+/**
  * 章节名剥书名前缀：源常把章节名拼成「大奉打更人 第1集 牢狱之灾」，
  * 播放器第一行已是书名，第二行只留集名「第1集 牢狱之灾」。
  * 只剥开头与书名完全重复的前缀（含《书名》写法），剥后清掉分隔符；
  * 剥完为空或不以书名开头则原样返回，不误伤正文章节名。
  */
+/** 章节名删括号内容：「七宗罪1（请订阅…）」→「七宗罪1」，全/半角圆括号与【】[]都删；删空则原样保留 */
+fun cleanChapterTitle(raw: String): String {
+    val cleaned = raw
+        .replace(Regex("""[（(【\[][^（）()【】\[\]]*[）)】\]]"""), "")
+        .replace(Regex("""\s+"""), " ")
+        .trim(' ', '-', '—', '·', '|', '｜', ':', '：', ',', '，')
+    return cleaned.ifEmpty { raw.trim() }
+}
+
 fun stripChapterBookPrefix(bookTitle: String, chapterTitle: String): String {
-    val book = bookTitle.trim().trim('《', '》')
-    var text = chapterTitle.trim()
+    // 按纯书名匹配：书名带演播后缀时章节前缀是纯书名，不清洗对不上
+    val book = cleanBookTitle(bookTitle)
+    var text = cleanChapterTitle(chapterTitle)
     if (book.isEmpty() || text.isEmpty()) return text
     while (true) {
         val rest = when {
@@ -142,6 +183,20 @@ fun stripChapterBookPrefix(bookTitle: String, chapterTitle: String): String {
         text = stripped
     }
     return text
+}
+
+/**
+ * 通知栏/锁屏媒体标题：第一行只留纯书名 + 章节名。
+ * 书名剥演播/作者后缀，章节剥书名前缀与括号内容，不带演播者等杂项。
+ */
+fun mediaNotificationTitle(bookTitle: String, chapterTitle: String): String {
+    val book = cleanBookTitle(bookTitle)
+    val chapter = stripChapterBookPrefix(bookTitle, chapterTitle)
+    return when {
+        book.isEmpty() -> chapter
+        chapter.isEmpty() || chapter == book -> book
+        else -> "$book $chapter"
+    }
 }
 
 /** 播放量文案：3200000 -> 320万；360000000 -> 3.6亿；不足一万原样 */

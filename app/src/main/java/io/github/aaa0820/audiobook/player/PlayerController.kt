@@ -134,7 +134,6 @@ class PlayerController(private val context: Context) {
         audioUrl: String,
         title: String,
         bookTitle: String,
-        narrator: String,
         coverUrl: String?,
         startPositionSec: Long,
         cacheKey: String? = null,
@@ -144,7 +143,7 @@ class PlayerController(private val context: Context) {
         PrefetchCache.registerHeaders(audioUrl, headers)
         val c = controller ?: return
         c.setMediaItem(
-            PlaybackService.mediaItem(mediaId, audioUrl, title, bookTitle, narrator, coverUrl, cacheKey),
+            PlaybackService.mediaItem(mediaId, audioUrl, title, bookTitle, coverUrl, cacheKey),
             startPositionSec * 1000,
         )
         c.prepare()
