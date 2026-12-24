@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,7 +71,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -85,6 +83,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.fmtTime
 import kotlinx.coroutines.delay
@@ -140,37 +140,26 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
 
     Box(Modifier.fillMaxSize().background(bgColor)) {
         Column(Modifier.fillMaxSize()) {
-            // 上半：封面大图约屏高 45%（照参考图量），下沿渐变融入取色深底
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.45f)) {
+            // 上半：封面全宽贴边约屏高 50%（照参考图量），下沿渐变融入取色深底。
+            // 不再有低清内缩卡分支（2026-12-24 真机 v1.0.51 仍内缩的根因）：
+            // AsyncImage 默认按约束取图、且与列表小图同 URL 时命中小图缓存，
+            // drawable.intrinsicWidth<360 误触发模糊底+圆角卡；源图再小也全宽 Crop，
+            // 并显式 ImageRequest size(1080) 绕开小图缓存、强制大图解码。
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.50f)) {
                 if (book.coverUrl != null) {
-                    val coverModel = remember(book.coverUrl) { upgradeCoverUrl(book.coverUrl) }
-                    var lowRes by remember(book.coverUrl) { mutableStateOf(false) }
+                    val context = LocalContext.current
+                    val coverModel = remember(book.coverUrl) {
+                        ImageRequest.Builder(context)
+                            .data(upgradeCoverUrl(book.coverUrl))
+                            .size(1080, 1080)
+                            .build()
+                    }
                     AsyncImage(
                         model = coverModel,
                         contentDescription = book.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                            .then(if (lowRes) Modifier.blur(40.dp) else Modifier),
-                        onSuccess = { state ->
-                            val d = state.result.drawable
-                            // 低清判定放宽（2026-12-24 真机大奉封面误触发内缩卡）：
-                            // 540/640 的源图全宽铺满只是略软，远好过内缩圆角卡；
-                            // 只有 <360 的真小图才走模糊底+清晰卡。
-                            if (d.intrinsicWidth in 1 until 360) lowRes = true
-                        },
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    if (lowRes) {
-                        AsyncImage(
-                            model = coverModel,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.align(Alignment.Center)
-                                .fillMaxHeight(0.82f)
-                                .aspectRatio(1f)
-                                .shadow(24.dp, RoundedCornerShape(16.dp))
-                                .clip(RoundedCornerShape(16.dp)),
-                        )
-                    }
                 } else {
                     Box(
                         Modifier.fillMaxSize().padding(28.dp),
@@ -215,7 +204,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             Column(
                 Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 10.dp, bottom = 40.dp),
+                    .padding(top = 12.dp, bottom = 18.dp),
             ) {
                 if (vm.playerError != null || vm.playerLoading) {
                     Text(
@@ -298,6 +287,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (book.intro.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        book.intro,
+                        color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                        lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 vm.currentSubtitle?.let { subtitle ->
                     Spacer(Modifier.height(18.dp))
                     Text(
@@ -372,7 +369,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         active = false,
                     ) { panel = Panel.More }
                 }
-                Spacer(Modifier.height(42.dp))
+                Spacer(Modifier.height(30.dp))
                 // 进度条两侧 ±15，时间在条下两端（照参考图）
                 val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
                     ?: chapter?.durationSec ?: 0
@@ -407,7 +404,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
-                Spacer(Modifier.height(44.dp))
+                Spacer(Modifier.height(34.dp))
                 // 主控：目录 / 上一集 / 大圆播放 / 下一集 / 定时
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1000,13 +997,13 @@ private fun speedBadgeText(s: Float): String =
  * 统一升到 1080，避免 290px 小图铺满全屏发糊；其他图床原样。
  */
 internal fun upgradeCoverUrl(url: String): String {
-    if (!url.contains("xmcdn.com")) return url
-    var out = url
+    // 不限图床：尺寸 token 一律升 1080（xmcdn columns/rows、_290x290、?w=&h= 等）。
+    // 原先只认 xmcdn.com，封面来自其他源/无尺寸参数时原样返回、与列表同 URL
+    // 命中小图缓存，是真机内缩卡的诱因之一。
+    return url
         .replace(Regex("columns=\\d+"), "columns=1080")
         .replace(Regex("rows=\\d+"), "rows=1080")
-        .replace(Regex("([_/!\\-])(\\d+)x(\\d+)(?=[./])"), "$1" + "1080x1080")
+        .replace(Regex("([_/!\\-])\\d+x\\d+(?=[./?&#]|$)"), "$1" + "1080x1080")
         .replace(Regex("([?&](?:w|width)=)\\d+"), "$1" + "1080")
         .replace(Regex("([?&](?:h|height)=)\\d+"), "$1" + "1080")
-    return out
 }
-
