@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,7 +81,7 @@ import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.fmtTime
 import kotlinx.coroutines.delay
 
-private enum class Panel { None, Sleep, Speed, Chapters, More }
+private enum class Panel { None, Chapters, More }
 
 private val SKIP_OPTIONS = listOf(0, 15, 30, 60)
 
@@ -185,31 +184,17 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
-                Spacer(Modifier.width(48.dp))
+                IconButton(onClick = { panel = Panel.More }) {
+                    Icon(
+                        Icons.Rounded.MoreHoriz,
+                        contentDescription = "更多",
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(26.dp))
             SquareCover(book)
-            Spacer(Modifier.height(18.dp))
-            // 功能行：定时 / 倍速 / 更多（评论月票等商业元素不加）
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                BottomTool(
-                    icon = Icons.Rounded.Timer,
-                    label = if (vm.player.sleepMinutes > 0) fmtTime(vm.player.sleepRemainSec) else "定时",
-                    active = vm.player.sleepMinutes > 0,
-                    badge = vm.player.sleepMinutes > 0,
-                    modifier = Modifier.weight(1f),
-                ) { panel = Panel.Sleep }
-                BottomTool(
-                    icon = Icons.Rounded.GraphicEq,
-                    label = "${trimSpeed(vm.player.speed)}x",
-                    active = vm.player.speed != 1f,
-                    modifier = Modifier.weight(1f),
-                ) { panel = Panel.Speed }
-                BottomTool(
-                    icon = Icons.Rounded.MoreHoriz, label = "更多", active = false,
-                    modifier = Modifier.weight(1f),
-                ) { panel = Panel.More }
-            }
             Spacer(Modifier.weight(1f))
             // 进度行：后退15 / 进度条 / 前进15，时长胶囊在下方
             val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
@@ -322,51 +307,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
         ) {
             Column(Modifier.padding(horizontal = 22.dp, vertical = 6.dp)) {
                 when (panel) {
-                    Panel.Sleep -> {
-                        SheetTitle(
-                            "定时关闭" + if (vm.player.sleepMinutes > 0) {
-                                " · 还剩 ${fmtTime(vm.player.sleepRemainSec)}"
-                            } else {
-                                ""
-                            },
-                            Icons.Rounded.Timer,
-                            iconTint = sheetAccent,
-                            textColor = Color.White,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp),
-                        ) {
-                            SLEEP_OPTIONS.forEach { m ->
-                                Chip(
-                                    if (m == 0) "关闭" else "$m 分钟",
-                                    active = vm.player.sleepMinutes == m,
-                                    activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
-                                ) { vm.setSleep(m) }
-                            }
-                        }
-                    }
-                    Panel.Speed -> {
-                        SheetTitle("播放倍速", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = Color.White)
-                        Spacer(Modifier.height(14.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp),
-                        ) {
-                            SPEEDS.forEach { s ->
-                                Chip(
-                                    "${trimSpeed(s)}x",
-                                    active = vm.player.speed == s,
-                                    activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
-                                ) { vm.setSpeed(s) }
-                            }
-                        }
-                    }
                     Panel.Chapters -> {
                         SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = sheetAccent, textColor = Color.White)
                         Spacer(Modifier.height(6.dp))
@@ -416,7 +356,52 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                     Panel.More -> {
                         SheetTitle("更多", Icons.Rounded.MoreHoriz, iconTint = sheetAccent, textColor = Color.White)
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(14.dp))
+                        // 定时与倍速收进更多（2026-12-24 用户定），复用原弹层逻辑
+                        Text(
+                            "定时关闭" + if (vm.player.sleepMinutes > 0) {
+                                " · 还剩 ${fmtTime(vm.player.sleepRemainSec)}"
+                            } else {
+                                ""
+                            },
+                            color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            SLEEP_OPTIONS.forEach { m ->
+                                Chip(
+                                    if (m == 0) "关闭" else "$m 分钟",
+                                    active = vm.player.sleepMinutes == m,
+                                    activeColor = sheetAccent,
+                                    inactiveColor = Color.White.copy(alpha = 0.12f),
+                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                ) { vm.setSleep(m) }
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            "播放倍速",
+                            color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            SPEEDS.forEach { sp ->
+                                Chip(
+                                    "${trimSpeed(sp)}x",
+                                    active = vm.player.speed == sp,
+                                    activeColor = sheetAccent,
+                                    inactiveColor = Color.White.copy(alpha = 0.12f),
+                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                ) { vm.setSpeed(sp) }
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
                         val detection = vm.skipDetection
                         Text(
                             when {
