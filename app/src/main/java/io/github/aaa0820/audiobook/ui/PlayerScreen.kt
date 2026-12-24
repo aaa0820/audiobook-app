@@ -3,8 +3,7 @@ package io.github.aaa0820.audiobook.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -193,39 +192,61 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
             }
-            Spacer(Modifier.height(26.dp))
+            // 纵向均衡：封面上方也分一份弹性留白，封面下移居中，
+            // 不再贴顶部、中间留一大片空（真机反馈 2026-12-24）
+            Spacer(Modifier.weight(0.55f))
             SquareCover(book)
             Spacer(Modifier.weight(1f))
             // 进度行：后退15 / 进度条 / 前进15，时长胶囊在下方
             val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
                 ?: chapter?.durationSec ?: 0
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Seek15Button(forward = false) {
-                    vm.seek((vm.player.positionSec - 15f).coerceAtLeast(0f))
+            // 时长胶囊压在进度条上跟随进度（照参考图）：白底深字，
+            // 圆心对齐拖动点，两端钳制不溢出轨道区
+            BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Seek15Button(forward = false) {
+                        vm.seek((vm.player.positionSec - 15f).coerceAtLeast(0f))
+                    }
+                    Box(Modifier.weight(1f)) {
+                        ProgressBar(
+                            positionSec = vm.player.positionSec,
+                            durationSec = durationSec,
+                            onSeek = { vm.seek(it) },
+                        )
+                    }
+                    Seek15Button(forward = true) {
+                        vm.seek(
+                            (vm.player.positionSec + 15f)
+                                .coerceAtMost(durationSec.coerceAtLeast(0).toFloat()),
+                        )
+                    }
                 }
-                Box(Modifier.weight(1f)) {
-                    ProgressBar(
-                        positionSec = vm.player.positionSec,
-                        durationSec = durationSec,
-                        onSeek = { vm.seek(it) },
-                    )
+                val fraction = if (durationSec > 0) {
+                    (vm.player.positionSec / durationSec).coerceIn(0f, 1f)
+                } else {
+                    0f
                 }
-                Seek15Button(forward = true) {
-                    vm.seek(
-                        (vm.player.positionSec + 15f)
-                            .coerceAtMost(durationSec.coerceAtLeast(0).toFloat()),
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                val capsuleWidth = 96.dp
+                val trackStart = 42.dp
+                val trackWidth = maxWidth - trackStart * 2
+                val capsuleX = (trackStart + trackWidth * fraction - capsuleWidth / 2)
+                    .coerceIn(trackStart, maxWidth - trackStart - capsuleWidth)
                 Box(
-                    Modifier.clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    Modifier.align(Alignment.CenterStart)
+                        .offset(x = capsuleX)
+                        .width(capsuleWidth)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White)
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         "${fmtTime(vm.player.positionSec)} / ${fmtTime(durationSec)}",
-                        color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp,
+                        color = Color.Black.copy(alpha = 0.75f), fontSize = 11.5.sp,
+                        maxLines = 1,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
@@ -525,7 +546,7 @@ private fun SkipSettingRow(
 @Composable
 private fun SquareCover(book: Book) {
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 46.dp).aspectRatio(0.78f)
+        Modifier.fillMaxWidth().padding(horizontal = 38.dp).aspectRatio(0.78f)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(book.coverColor)),
     ) {
@@ -608,20 +629,27 @@ private fun ProgressBar(positionSec: Float, durationSec: Int, onSeek: (Float) ->
     )
 }
 
-/** 进度两端后退/前进 15 秒 */
+/** 进度两端后退/前进 15 秒：数字 15 在图标里，下方无小字（照参考图） */
 @Composable
 private fun Seek15Button(forward: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
-            if (forward) Icons.Rounded.Forward10 else Icons.Rounded.Replay10,
+            Icons.Rounded.Replay,
             contentDescription = if (forward) "前进15秒" else "后退15秒",
-            tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(24.dp),
+            tint = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.size(30.dp)
+                .graphicsLayer { if (forward) scaleX = -1f },
         )
-        Text("15", color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp)
+        Text(
+            "15",
+            color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.offset(y = 2.dp),
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
     }
 }
 
