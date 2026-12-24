@@ -1,0 +1,192 @@
+name: Build
+
+# 第二阶段：push main / 手动触发都构建；先跑单元测试再出 arm64 release APK，
+# 校验版本/架构/权限/dex 引用完整性后，固定签名就绪时滚动发布 Release「latest」
+# （照 Yomari：固定直链 + version.json 供 App 内更新，不经 GitHub API）。
+# 未设签名 secret 时只出 artifact、不发 Release，避免 debug 签名首包与
+# 正式签名冲突导致无法覆盖安装。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-main
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android APK (arm64 release)
+    runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      # 仓库快照推送不含二进制 gradle-wrapper.jar，缺失时用 CI 的 gradle 现生成
+      - name: Ensure Gradle wrapper
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            gradle wrapper --gradle-version 8.11.1
+          fi
+          ls -l gradle/wrapper/
+
+      # 版本号自动递增：versionName=1.0.<run_number>，versionCode=1000000+run_number，
+      # 保证覆盖安装（同 Yomari）。只改 CI 工作区，不回写仓库。
+      - name: Set version from run number
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          sed -i "s/versionCode = [0-9]*/versionCode = $((1000000 + RUN_NUMBER))/" app/build.gradle.kts
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"1.0.$RUN_NUMBER\"/" app/build.gradle.kts
+          grep -E "versionCode|versionName" app/build.gradle.kts
+
+      # 签名：仓库 secret 里的固定 release 密钥（签名稳定，可覆盖安装）；
+      # 没设置时退回 debug 签名保证能装，但不发 Release（见 release job 条件）。
+      # secrets：ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD /
+      # ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD（key 密码与 store 相同可不设）
+      - name: Prepare signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.p12
+            {
+              echo "storeFile=release.p12"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=${KEY_ALIAS:-audiobook}"
+              echo "keyPassword=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } > keystore.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "使用固定 release 签名"
+          else
+            echo "::warning::未设置 ANDROID_KEYSTORE_BASE64 secret，退回 debug 签名且不发 Release：签名不稳定，覆盖安装可能失败。"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            KS="$HOME/.android/debug.keystore"
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$KS" ]; then
+              keytool -genkeypair -keystore "$KS" -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            {
+              echo "storeFile=$KS"
+              echo "storePassword=android"
+              echo "keyAlias=androiddebugkey"
+              echo "keyPassword=android"
+            } > keystore.properties
+          fi
+
+      # 先跑单元测试（.yqp 解析/源运行时映射/等级/备份/跳片头）再打包，测试不过不发包
+      - name: Unit test + build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest assembleRelease --stacktrace
+
+      - name: Verify APK
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+          echo "APK=$APK"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          BADGING=$("$BT/aapt" dump badging "$APK" | head -1)
+          echo "$BADGING"
+          echo "$BADGING" | grep -q "versionCode='$((1000000 + RUN_NUMBER))'" || { echo "versionCode 不符"; exit 1; }
+          echo "$BADGING" | grep -q "versionName='1.0.$RUN_NUMBER'" || { echo "versionName 不符"; exit 1; }
+          # 只打 arm64 校验
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/" || { echo "缺 arm64 原生库"; exit 1; }
+          if unzip -l "$APK" | grep -qE "lib/(armeabi|x86)"; then echo "混入了非 arm64 原生库"; exit 1; fi
+          # 播放服务与前台服务权限必须在包里
+          "$BT/aapt" dump permissions "$APK" | grep -q "FOREGROUND_SERVICE_MEDIA_PLAYBACK" || { echo "缺媒体前台服务权限"; exit 1; }
+          # 启动/引用完整性：Manifest 组件与 dex 类引用都在（防 R8 误删入口类导致打开闪退）
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest.txt
+          grep -q "MainActivity" manifest.txt || { echo "Manifest 缺 MainActivity"; exit 1; }
+          grep -q "PlaybackService" manifest.txt || { echo "Manifest 缺 PlaybackService"; exit 1; }
+          mkdir -p dexcheck && cd dexcheck && unzip -o -q "../$APK" 'classes*.dex'
+          for cls in MainActivity PlaybackService QuickJsSourceEngine DeclarativeInterpreter; do
+            if ! strings classes*.dex | grep -q "$cls"; then echo "dex 缺引用: $cls"; exit 1; fi
+          done
+          cd ..
+          "$BT/apksigner" verify --print-certs "$APK" | head -5
+          mkdir -p dist-release
+          cp "$APK" dist-release/audiobook-arm64.apk
+          rm -f release.p12 keystore.properties
+          ls -lh dist-release/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: audiobook-android-apk
+          path: dist-release/audiobook-arm64.apk
+          if-no-files-found: error
+
+  # 固定签名就绪才发 Release：滚动更新固定 tag「latest」，
+  # 下载直链永远不变：https://github.com/aaa0820/audiobook-app/releases/download/latest/audiobook-arm64.apk
+  release:
+    name: Publish Release (latest)
+    needs: [android]
+    if: needs.android.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish rolling latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=$(find artifacts -name "audiobook-arm64.apk" | head -1)
+          if [ -z "$APK" ]; then echo "产物缺失"; find artifacts -type f; exit 1; fi
+          ls -lh "$APK"
+          {
+            echo "听书 v1.0.${{ github.run_number }} · Build #${{ github.run_number }} · commit ${{ github.sha }}"
+            echo "run_id: ${{ github.run_id }}"
+            echo ""
+            echo "安卓：下载 audiobook-arm64.apk 直接安装（arm64 release，覆盖安装别卸载，数据保留）。"
+            echo "软件不带内容，源由用户自己添加（兼容元气听书 .yqp 插件）。"
+            echo ""
+            echo "固定直链（永远是最新版）：https://github.com/${{ github.repository }}/releases/download/latest/audiobook-arm64.apk"
+          } > notes.md
+          # version.json 随 Release 发布：App 查更新走固定直链读它，不经 GitHub API
+          SIZE=$(stat -c%s "$APK")
+          SHA256=$(sha256sum "$APK" | cut -d' ' -f1)
+          printf '{"versionName":"1.0.%s","version":"1.0.%s","buildNumber":%s,"runId":%s,"size":%s,"sha256":"%s","apkUrl":"https://github.com/%s/releases/download/latest/audiobook-arm64.apk","publishedAt":"%s"}\n' \
+            "${{ github.run_number }}" "${{ github.run_number }}" "${{ github.run_number }}" \
+            "${{ github.run_id }}" "$SIZE" "$SHA256" "${{ github.repository }}" \
+            "$(date -u +%FT%TZ)" > version.json
+          cat version.json
+          gh release delete latest --repo "${{ github.repository }}" --cleanup-tag --yes || true
+          gh release create latest "$APK" version.json \
+            --repo "${{ github.repository }}" \
+            --title "Build #${{ github.run_number }}" \
+            --notes-file notes.md \
+            --target "${{ github.sha }}"
+          echo "已发布：https://github.com/${{ github.repository }}/releases/tag/latest"
