@@ -1,7 +1,9 @@
 package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.data.Book
+import com.dokar.quickjs.binding.toJsObject
 import io.github.aaa0820.audiobook.source.DeclarativeInterpreter
+import io.github.aaa0820.audiobook.source.QuickJsSourceEngine
 import io.github.aaa0820.audiobook.source.HtmlEngine
 import io.github.aaa0820.audiobook.source.SourceCrypto
 import io.github.aaa0820.audiobook.source.SourceMapping
@@ -551,5 +553,47 @@ class SourceRuntimeTest {
         assertEquals("hello des", SourceCrypto.desDecrypt(desCipher, "12345678"))
         val desShort = SourceCrypto.desEncrypt("短密钥", "k")
         assertEquals("短密钥", SourceCrypto.desDecrypt(desShort, "k"))
+    }
+
+    /* ---------------- QuickJS 代码拼接与返回值归一化 ---------------- */
+
+    @Test
+    fun jsCodeAssemblyIncludesPreludeScriptAndInvocation() {
+        // 回归 v1.0.24：拼接的 + 被行尾注释吃掉时 evaluate 只跑 prelude，
+        // 返回 console 对象报 JsObject 转 String 失败，全部 JS 源入口一起坏。
+        val engine = QuickJsSourceEngine()
+        val fields = JSONObject().put("keyword", "价格\$100").put("page", 1)
+        val script = "function discover(ctx) { return [{ title: '甲' }]; }"
+        for (entry in listOf("discover", "search", "details", "resolveAudio", "subtitles")) {
+            val code = engine.buildJsCode(fields, script, entry)
+            assertTrue(code.contains("__hostCall"))
+            assertTrue(code.contains("价格\$100"))
+            assertTrue(code.contains(script))
+            assertTrue(code.contains("typeof $entry"))
+            assertTrue(code.contains("JSON.stringify"))
+            assertTrue(code.indexOf(script) > code.indexOf("__hostCall"))
+            assertTrue(code.indexOf("typeof $entry") > code.indexOf(script))
+        }
+    }
+
+    @Test
+    fun jsResultNormalizationCoversStringObjectArray() {
+        val engine = QuickJsSourceEngine()
+        assertEquals("[{\"title\":\"甲\"}]", engine.normalizeJsResult("[{\"title\":\"甲\"}]"))
+        assertEquals("null", engine.normalizeJsResult(null))
+        val obj = JSONObject(
+            engine.normalizeJsResult(
+                mapOf("title" to "甲", "chapters" to listOf(mapOf("title" to "第1集"))).toJsObject(),
+            ),
+        )
+        assertEquals("甲", obj.getString("title"))
+        assertEquals("第1集", obj.getJSONArray("chapters").getJSONObject(0).getString("title"))
+        val arr = org.json.JSONArray(
+            engine.normalizeJsResult(listOf(mapOf("title" to "乙"), 3, true, null)),
+        )
+        assertEquals("乙", arr.getJSONObject(0).getString("title"))
+        assertEquals(3, arr.getInt(1))
+        assertTrue(arr.getBoolean(2))
+        assertTrue(arr.isNull(3))
     }
 }

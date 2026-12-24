@@ -120,8 +120,7 @@ class QuickJsSourceEngine : SourceEngine {
         missingEntryAsEmpty: Boolean = false,
     ): String {
         val script = withContext(jsDispatcher) { loadScript(source) }
-        val code = PRELUDE.replace(FIELDS_PLACEHOLDER, fields.toString()) // 字面替换：书名/简介含 $ 时 replaceFirst 会按正则组抛错 +
-            "\n;\n" + script + "\n;\n" + invocation(entry)
+        val code = buildJsCode(fields, script, entry)
         // 必须切到 jsDispatcher 再 evaluate：QuickJs.create(dispatcher) 只决定
         // 内部任务调度，evaluate 在调用线程同步执行，宿主 http 同步阻塞，
         // 不切线程会在主线程抛 NetworkOnMainThreadException（真机已复现）。
@@ -135,7 +134,13 @@ class QuickJsSourceEngine : SourceEngine {
                 quickJs.function<String>("__hostCall") { args ->
                     hostCall(source, args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String ?: "{}")
                 }
-                quickJs.evaluate<String>(code, source.scriptPath ?: "${source.moduleId}.js")
+                // evaluate<Any?> 绕开 dokar 类型转换器：入口已在 JS 侧
+                // JSON.stringify 正常返回 String；万一拿到 JsObject/List
+                // （如拼接/脚本异常形态）也手动归一化，不抛
+                // "No such type converter JsObject to String"。
+                normalizeJsResult(
+                    quickJs.evaluate<Any?>(code, source.scriptPath ?: "${source.moduleId}.js"),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -171,6 +176,39 @@ class QuickJsSourceEngine : SourceEngine {
             "源「${source.name}」$entry 执行失败：${raw.take(300)}",
             e,
         )
+    }
+
+    internal fun buildJsCode(fields: JSONObject, script: String, entry: String): String {
+        // 字面替换：书名/简介含 $ 时 replaceFirst 会按正则组抛错。
+        // 注意拼接的 + 不能写在行尾注释里（v1.0.24 真机 bug：+ 被注释掉，
+        // evaluate 只跑了 prelude、返回 console 对象，报 JsObject 转 String 失败，
+        // 全部 JS 源入口 discover/search/details/resolveAudio/subtitles 一起坏）。
+        return PRELUDE.replace(FIELDS_PLACEHOLDER, fields.toString()) +
+            "\n;\n" + script + "\n;\n" + invocation(entry)
+    }
+
+    /** evaluate 返回值归一化为 JSON 字符串：String 直用，对象/数组递归转 JSON。 */
+    internal fun normalizeJsResult(value: Any?): String = when (value) {
+        null -> "null"
+        is String -> value
+        is Map<*, *> -> JSONObject().apply {
+            for ((k, v) in value) put(k.toString(), jsonValue(v))
+        }.toString()
+        is List<*> -> JSONArray().apply {
+            for (item in value) put(jsonValue(item))
+        }.toString()
+        is Number, is Boolean -> value.toString()
+        else -> JSONObject.quote(value.toString())
+    }
+
+    private fun jsonValue(value: Any?): Any = when (value) {
+        null -> JSONObject.NULL
+        is Map<*, *> -> JSONObject().apply {
+            for ((k, v) in value) put(k.toString(), jsonValue(v))
+        }
+        is List<*> -> JSONArray().apply { for (item in value) put(jsonValue(item)) }
+        is String, is Number, is Boolean -> value
+        else -> value.toString()
     }
 
     private fun invocation(entry: String): String =
