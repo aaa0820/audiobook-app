@@ -2,6 +2,9 @@ package io.github.aaa0820.audiobook.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -136,32 +139,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
 
         Column(
             Modifier.fillMaxSize().padding(padding)
-                .padding(horizontal = 28.dp)
-                .padding(top = 18.dp, bottom = 22.dp),
+                .padding(horizontal = 24.dp)
+                .padding(top = 14.dp, bottom = 20.dp),
         ) {
+            // 顶部：左收起、章节名大字、书名带箭头回详情（照参考图）
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        book.title,
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        "${book.narrator} 演播",
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    onClick = { vm.goBack() },
-                    modifier = Modifier.offset(x = 12.dp), // 负 padding 闪退，右移用 offset
-                ) {
+                IconButton(onClick = { vm.goBack() }) {
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "收起播放器",
@@ -169,89 +152,53 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         modifier = Modifier.size(28.dp),
                     )
                 }
-            }
-
-            Spacer(Modifier.height(92.dp))
-            SquareCover(book)
-            Spacer(Modifier.weight(1f))
-
-            Text(
-                chapter?.title ?: vm.playerChapterTitle
-                    .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
-                color = Color.White,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(5.dp))
-            Text(
-                when {
-                    vm.playerError != null -> vm.playerError!!
-                    vm.playerLoading -> "正在加载…"
-                    nextChapter != null -> "下一集 ${nextChapter.title}"
-                    else -> "已是最后一集 · 共 ${book.chapterCount} 集"
-                },
-                color = Color.White.copy(alpha = 0.55f),
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(Modifier.height(20.dp))
-            ProgressBar(
-                positionSec = vm.player.positionSec,
-                durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
-                    ?: chapter?.durationSec ?: 0,
-                onSeek = { vm.seek(it) },
-            )
-            Row(Modifier.fillMaxWidth()) {
-                Text(
-                    fmtTime(vm.player.positionSec),
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    fmtTime(vm.player.durationSec.toInt().takeIf { it > 0 } ?: chapter?.durationSec ?: 0),
-                    color = Color.White.copy(alpha = 0.55f),
-                    fontSize = 12.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SkipButton(
-                    icon = Icons.Rounded.SkipPrevious,
-                    contentDescription = "上一集",
-                    enabled = vm.player.chapterIndex > 0,
-                ) { vm.jumpChapter(-1) }
-                Spacer(Modifier.width(38.dp))
-                PlayPauseButton(playing = vm.player.playing, iconColor = bgColor) {
-                    vm.togglePlay()
+                Column(
+                    Modifier.weight(1f).padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        chapter?.title ?: vm.playerChapterTitle
+                            .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
+                        color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .clickable { vm.openDetail(book) }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            book.title, color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            Icons.Rounded.ChevronRight, contentDescription = "回详情",
+                            tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    if (vm.playerError != null || vm.playerLoading) {
+                        Text(
+                            vm.playerError ?: "正在加载…",
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1,
+                        )
+                    }
                 }
-                Spacer(Modifier.width(38.dp))
-                SkipButton(
-                    icon = Icons.Rounded.SkipNext,
-                    contentDescription = "下一集",
-                    enabled = nextChapter != null,
-                ) { vm.jumpChapter(1) }
+                Spacer(Modifier.width(48.dp))
             }
-
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(26.dp))
+            SquareCover(book)
+            Spacer(Modifier.height(18.dp))
+            // 功能行：定时 / 倍速 / 更多（评论月票等商业元素不加）
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 BottomTool(
-                    icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                    label = "章节",
-                    active = false,
+                    icon = Icons.Rounded.Timer,
+                    label = if (vm.player.sleepMinutes > 0) fmtTime(vm.player.sleepRemainSec) else "定时",
+                    active = vm.player.sleepMinutes > 0,
+                    badge = vm.player.sleepMinutes > 0,
                     modifier = Modifier.weight(1f),
-                ) { panel = Panel.Chapters }
+                ) { panel = Panel.Sleep }
                 BottomTool(
                     icon = Icons.Rounded.GraphicEq,
                     label = "${trimSpeed(vm.player.speed)}x",
@@ -259,22 +206,74 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     modifier = Modifier.weight(1f),
                 ) { panel = Panel.Speed }
                 BottomTool(
-                    icon = Icons.Rounded.Timer,
-                    label = if (vm.player.sleepMinutes > 0) {
-                        fmtTime(vm.player.sleepRemainSec)
-                    } else {
-                        "定时"
-                    },
-                    active = vm.player.sleepMinutes > 0,
-                    badge = vm.player.sleepMinutes > 0,
-                    modifier = Modifier.weight(1f),
-                ) { panel = Panel.Sleep }
-                BottomTool(
-                    icon = Icons.Rounded.MoreHoriz,
-                    label = "更多",
-                    active = false,
+                    icon = Icons.Rounded.MoreHoriz, label = "更多", active = false,
                     modifier = Modifier.weight(1f),
                 ) { panel = Panel.More }
+            }
+            Spacer(Modifier.weight(1f))
+            // 进度行：后退15 / 进度条 / 前进15，时长胶囊在下方
+            val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
+                ?: chapter?.durationSec ?: 0
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Seek15Button(forward = false) {
+                    vm.seek((vm.player.positionSec - 15f).coerceAtLeast(0f))
+                }
+                Box(Modifier.weight(1f)) {
+                    ProgressBar(
+                        positionSec = vm.player.positionSec,
+                        durationSec = durationSec,
+                        onSeek = { vm.seek(it) },
+                    )
+                }
+                Seek15Button(forward = true) {
+                    vm.seek(
+                        (vm.player.positionSec + 15f)
+                            .coerceAtMost(durationSec.coerceAtLeast(0).toFloat()),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        "${fmtTime(vm.player.positionSec)} / ${fmtTime(durationSec)}",
+                        color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            // 控制行：加书架 / 上一集 / 大圆播放 / 下一集 / 目录（带总章数）
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val inShelf = vm.isInShelf(book.id)
+                BottomTool(
+                    icon = if (inShelf) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                    label = if (inShelf) "已加书架" else "加书架",
+                    active = inShelf,
+                ) { vm.toggleShelf(book) }
+                SkipButton(
+                    icon = Icons.Rounded.SkipPrevious, contentDescription = "上一集",
+                    enabled = vm.player.chapterIndex > 0,
+                ) { vm.jumpChapter(-1) }
+                PlayPauseButton(playing = vm.player.playing, iconColor = bgColor) {
+                    vm.togglePlay()
+                }
+                SkipButton(
+                    icon = Icons.Rounded.SkipNext, contentDescription = "下一集",
+                    enabled = nextChapter != null,
+                ) { vm.jumpChapter(1) }
+                BottomTool(
+                    icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                    label = "目录 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount}",
+                    active = false,
+                ) { panel = Panel.Chapters }
             }
         }
         // 跳过轻提示：可撤销，5 秒自动消失
@@ -541,8 +540,8 @@ private fun SkipSettingRow(
 @Composable
 private fun SquareCover(book: Book) {
     Box(
-        Modifier.fillMaxWidth().aspectRatio(1f)
-            .clip(RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 46.dp).aspectRatio(0.78f)
+            .clip(RoundedCornerShape(16.dp))
             .background(Color(book.coverColor)),
     ) {
         if (book.coverUrl != null) {
@@ -622,6 +621,23 @@ private fun ProgressBar(positionSec: Float, durationSec: Int, onSeek: (Float) ->
         },
         modifier = Modifier.fillMaxWidth().height(24.dp),
     )
+}
+
+/** 进度两端后退/前进 15 秒 */
+@Composable
+private fun Seek15Button(forward: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            if (forward) Icons.Rounded.Forward10 else Icons.Rounded.Replay10,
+            contentDescription = if (forward) "前进15秒" else "后退15秒",
+            tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(24.dp),
+        )
+        Text("15", color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp)
+    }
 }
 
 /**

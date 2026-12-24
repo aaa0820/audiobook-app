@@ -18,14 +18,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -54,9 +55,9 @@ import io.github.aaa0820.audiobook.data.fmtTime
  * 详情/播放器与「我的」子页（历史/插件/播放设置/等级/成就）全屏带返回，不带底栏。
  *
  * 底栏磨砂（用户 2026-12-24 定，只底栏、其他页不加重毛玻璃）：内容层全屏延伸到
- * 底栏下方并注册为 Haze source，迷你播放器+三入口覆盖其上做背景模糊+半透明底，
+ * 底栏下方并注册为 Haze source，迷你播放器与三入口各自独立圆角卡覆盖其上做背景模糊+高不透明底，
  * 滚动时封面/文字在底栏下透出模糊；图标文字在模糊层之上绘制，对比不受影响，
- * 选中态仍风格色。各列表 contentPadding 底部留 132dp，滚到底最后一项不被底栏压住。
+ * 选中态仍风格色。各列表 contentPadding 底部留 176dp，滚到底最后一项不被底栏压住。
  * Haze 1.5.1：Android 12L(API 32)+ 真模糊，API 32 以下（含 minSdk 23）自动回退
  * 半透明 scrim（fallbackTint），不崩、不黑屏。
  */
@@ -101,26 +102,49 @@ fun AppRoot(vm: AppViewModel) {
             }
         }
         if (showChrome) {
+            // 底栏分层（2026-12-24 用户真机：整块磨砂糊、书名透出）：迷你播放器与
+            // 底栏各自独立圆角卡、间距分开；磨砂底 alpha 0.88 只透模糊不透文字，
+            // 细边框定界，选中态胶囊底。内容底部 padding 176dp 不被盖。
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .hazeEffect(
-                        state = hazeState,
-                        style = HazeStyle(
-                            backgroundColor = Color.Transparent,
-                            tint = HazeTint(Palette.Surface.copy(alpha = 0.55f)),
-                            blurRadius = 28.dp,
-                            noiseFactor = 0.08f,
-                            fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.92f)),
-                        ),
-                    )
                     .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
             ) {
                 if (vm.currentBook != null) {
-                    HorizontalDivider(color = Palette.Outline.copy(alpha = 0.7f))
-                    MiniPlayer(vm)
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .hazeEffect(
+                                state = hazeState,
+                                style = HazeStyle(
+                                    backgroundColor = Color.Transparent,
+                                    tint = HazeTint(Palette.Surface.copy(alpha = 0.88f)),
+                                    blurRadius = 24.dp,
+                                    noiseFactor = 0.04f,
+                                    fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.96f)),
+                                ),
+                            )
+                            .border(0.7.dp, Palette.Outline, RoundedCornerShape(16.dp)),
+                    ) { MiniPlayer(vm) }
                 }
-                HorizontalDivider(color = Palette.Outline.copy(alpha = 0.7f))
-                Row(Modifier.fillMaxWidth().height(58.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(60.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .hazeEffect(
+                            state = hazeState,
+                            style = HazeStyle(
+                                backgroundColor = Color.Transparent,
+                                tint = HazeTint(Palette.Surface.copy(alpha = 0.88f)),
+                                blurRadius = 24.dp,
+                                noiseFactor = 0.04f,
+                                fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.96f)),
+                            ),
+                        )
+                        .border(0.7.dp, Palette.Outline, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     NavItem("首页", Icons.Rounded.Home, vm.tab == Screen.Home) {
                         vm.selectTab(Screen.Home)
                     }
@@ -144,7 +168,10 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     onClick: () -> Unit,
 ) {
     Column(
-        Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 7.dp),
+        Modifier.weight(1f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) Palette.PrimaryContainer else Color.Transparent)
+            .clickable(onClick = onClick).padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
