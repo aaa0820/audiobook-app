@@ -97,7 +97,7 @@ fun ProfileScreen(vm: AppViewModel, padding: PaddingValues) {
                         progress = { Levels.progressInLevel(growth.total) },
                         modifier = Modifier.fillMaxWidth().height(4.dp)
                             .clip(RoundedCornerShape(999.dp)),
-                        color = Color(level.colorDeep),
+                        color = Palette.accentOnBg(level.colorDeep),
                         trackColor = Color(level.colorLight),
                     )
                     Spacer(Modifier.height(5.dp))

@@ -186,7 +186,7 @@ fun LevelChip(level: io.github.aaa0820.audiobook.data.LevelDef) {
     ) {
         Text(
             "LV${level.lv} ${level.title}",
-            color = Color(level.colorDeep),
+            color = Color(level.colorDeep), // 徽章底是浅色 colorLight，深浅模式都用深色字
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
         )

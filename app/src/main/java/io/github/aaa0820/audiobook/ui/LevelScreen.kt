@@ -143,7 +143,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                     Text(vm.account.nickname, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     if (viewed.lv == current.lv) {
                         Spacer(Modifier.width(8.dp))
-                        Text("当前等级", color = Color(current.colorDeep), fontSize = 12.sp)
+                        Text("当前等级", color = Palette.accentOnBg(current.colorDeep), fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -158,7 +158,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                     progress = { Levels.progressInLevel(growth.total) },
                     modifier = Modifier.fillMaxWidth().height(5.dp)
                         .clip(RoundedCornerShape(999.dp)),
-                    color = Color(current.colorDeep),
+                    color = Palette.accentOnBg(current.colorDeep),
                     trackColor = Color(current.colorLight),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -256,7 +256,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 "+${task.reward}",
-                                color = Color(current.colorDeep),
+                                color = Palette.accentOnBg(current.colorDeep),
                                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -270,12 +270,12 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Rounded.Check, contentDescription = null,
-                                tint = Color(current.colorDeep),
+                                tint = Palette.accentOnBg(current.colorDeep),
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(3.dp))
                             Text(
-                                "已完成", color = Color(current.colorDeep),
+                                "已完成", color = Palette.accentOnBg(current.colorDeep),
                                 fontSize = 13.sp, fontWeight = FontWeight.Medium,
                             )
                         }
@@ -294,7 +294,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Text(
-                                task.actionLabel, color = Color(current.colorDeep),
+                                task.actionLabel, color = Palette.accentOnBg(current.colorDeep),
                                 fontSize = 13.sp, fontWeight = FontWeight.Medium,
                             )
                         }
@@ -421,7 +421,7 @@ private fun BenefitCell(
         ) {
             Icon(
                 icon, contentDescription = null,
-                tint = Color(level.colorDeep), modifier = Modifier.size(26.dp),
+                tint = Palette.accentOnBg(level.colorDeep), modifier = Modifier.size(26.dp),
             )
         }
         Spacer(Modifier.height(8.dp))

@@ -10,7 +10,9 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,8 +54,22 @@ object Palette {
         private set
     var Outline by mutableStateOf(Color(0xFFECECE8))
         private set
+    var isDark by mutableStateOf(false)
+        private set
+
+    /** 等级深色等点缀色作文字/图标时：深色底上提亮保对比，浅色原样 */
+    fun accentOnBg(deep: Long): Color {
+        val c = Color(deep)
+        if (!isDark) return c
+        return Color(
+            red = c.red + (1f - c.red) * 0.45f,
+            green = c.green + (1f - c.green) * 0.45f,
+            blue = c.blue + (1f - c.blue) * 0.45f,
+        )
+    }
 
     fun apply(dark: Boolean) {
+        isDark = dark
         if (dark) {
             Bg = Color(0xFF101114)
             Surface = Color(0xFF1A1C20)
@@ -152,6 +168,11 @@ fun AppTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -> Unit
         colorScheme = if (dark) darkScheme() else lightScheme(),
         shapes = shapes,
         typography = typography,
-        content = content,
-    )
+    ) {
+        // 默认文字/图标色跟主题走：不写 color 的 Text/Icon 用 LocalContentColor，
+        // 不提供时默认黑色，深色底上看不清（2026-12-24 真机插件页源名黑字）
+        CompositionLocalProvider(LocalContentColor provides Palette.Text) {
+            content()
+        }
+    }
 }
