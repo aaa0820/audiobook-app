@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.ui.bookSubLine
 import io.github.aaa0820.audiobook.ui.rankByKeyword
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -27,6 +28,14 @@ class AggSearchTest {
             listOf("三体", "刘慈欣短篇集", "另一本", "无关的书"),
             ranked.map { it.title },
         )
+    }
+
+    @Test
+    fun subLineSeparatesAuthorAndNarrator() {
+        assertEquals("刘慈欣 著 · 三体宇宙 演播", bookSubLine("刘慈欣", "三体宇宙"))
+        assertEquals("三体宇宙 演播", bookSubLine("", "三体宇宙"))
+        assertEquals("刘慈欣 著", bookSubLine("刘慈欣", ""))
+        assertEquals("", bookSubLine(" ", ""))
     }
 
     @Test

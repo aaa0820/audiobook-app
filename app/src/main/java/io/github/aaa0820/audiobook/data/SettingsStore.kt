@@ -40,8 +40,8 @@ data class PlaybackSettings(
     /** 预缓冲缓存上限 MB：200 / 500 / 1024 / 2048，LRU 清理最旧的，默认 500 */
     val cacheLimitMb: Int = 500,
     val themeMode: ThemeMode = ThemeMode.System,
-    /** 迷你播放器收起为左侧悬浮胶囊（用户 2026-12-24 定，记住状态） */
-    val miniCollapsed: Boolean = false,
+    /** 已废弃：迷你播放器默认就是悬浮胶囊（2026-12-24），字段保留兼容旧备份 */
+    val miniCollapsed: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {

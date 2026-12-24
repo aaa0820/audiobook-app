@@ -1420,11 +1420,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 迷你播放器展开条形 / 收起胶囊，状态落盘记住 */
-    fun setMiniCollapsed(collapsed: Boolean) {
-        updateSettings { it.copy(miniCollapsed = collapsed) }
-    }
-
     /** 胶囊 ×：停止播放并关闭迷你播放器（进度已落盘，历史里可续播） */
     fun closeMiniPlayer() {
         flushProgress()

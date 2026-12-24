@@ -27,10 +27,8 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -40,9 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -51,15 +49,14 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import io.github.aaa0820.audiobook.data.fmtTime
 
 /**
  * 简单干净的壳：白底、细线分层；底栏三入口（首页/书架/我的，用户 2026-12-24 定，
- * 记录统计/播放历史/插件都进「我的」），迷你播放器一条细栏。
+ * 记录统计/播放历史/插件都进「我的」），迷你播放器默认左下悬浮胶囊。
  * 详情/播放器与「我的」子页（历史/插件/播放设置/等级/成就）全屏带返回，不带底栏。
  *
  * 底栏磨砂（用户 2026-12-24 定，只底栏、其他页不加重毛玻璃）：内容层全屏延伸到
- * 底栏下方并注册为 Haze source，迷你播放器与三入口各自独立圆角卡覆盖其上做背景模糊+高不透明底，
+ * 底栏下方并注册为 Haze source，底栏独立圆角卡覆盖其上做背景模糊+高不透明底，胶囊白色悬浮其上方左侧，
  * 滚动时封面/文字在底栏下透出模糊；图标文字在模糊层之上绘制，对比不受影响，
  * 选中态仍风格色。各列表 contentPadding 底部留 176dp，滚到底最后一项不被底栏压住。
  * Haze 1.5.1：Android 12L(API 32)+ 真模糊，API 32 以下（含 minSdk 23）自动回退
@@ -116,8 +113,8 @@ fun AppRoot(vm: AppViewModel) {
             }
         }
         if (showChrome) {
-            // 底栏分层（2026-12-24 用户真机：整块磨砂糊、书名透出）：迷你播放器与
-            // 底栏各自独立圆角卡、间距分开；磨砂底 alpha 0.88 只透模糊不透文字，
+            // 底栏分层（2026-12-24 用户真机：整块磨砂糊、书名透出）：底栏独立圆角卡，
+            // 磨砂底 alpha 0.88 只透模糊不透文字，
             // 细边框定界，选中态胶囊底。内容底部 padding 176dp 不被盖。
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -125,23 +122,6 @@ fun AppRoot(vm: AppViewModel) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
             ) {
-                if (vm.currentBook != null && !vm.settings.miniCollapsed) {
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .hazeEffect(
-                                state = hazeState,
-                                style = HazeStyle(
-                                    backgroundColor = Color.Transparent,
-                                    tint = HazeTint(Palette.Surface.copy(alpha = 0.88f)),
-                                    blurRadius = 24.dp,
-                                    noiseFactor = 0.04f,
-                                    fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.96f)),
-                                ),
-                            )
-                            .border(0.7.dp, Palette.Outline, RoundedCornerShape(16.dp)),
-                    ) { MiniPlayer(vm) }
-                }
                 Row(
                     Modifier.fillMaxWidth().height(60.dp)
                         .clip(RoundedCornerShape(20.dp))
@@ -168,8 +148,9 @@ fun AppRoot(vm: AppViewModel) {
                 }
             }
         }
-        // 收起态：左下悬浮胶囊（圆形封面 / 播放键+进度环 / ×关闭，照参考图）
-        if (showChrome && vm.currentBook != null && vm.settings.miniCollapsed) {
+        // 迷你播放器默认就是左下悬浮胶囊（用户 2026-12-24「直接这样」，不再用整条条形）：
+        // 白色圆角胶囊 / 左圆封面 / 中间播放键+进度环 / 右 × 关闭，悬浮底栏上方左侧。
+        if (showChrome && vm.currentBook != null) {
             MiniCapsule(
                 vm,
                 Modifier.align(Alignment.BottomStart)
@@ -184,50 +165,55 @@ fun AppRoot(vm: AppViewModel) {
 private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
     val book = vm.currentBook ?: return
     val chapter = vm.currentChapter
+    // 照参考图量：胶囊约屏宽 1/3、高 56dp（132x56dp），圆封面 46dp、
+    // 播放进度环 38dp、× 触区 30dp；白色底+轻阴影，悬浮不占满整行。
     Row(
         modifier
+            .shadow(8.dp, RoundedCornerShape(999.dp), clip = false)
             .clip(RoundedCornerShape(999.dp))
-            .background(Palette.Surface.copy(alpha = 0.96f))
+            .background(Palette.Surface)
             .border(0.7.dp, Palette.Outline, RoundedCornerShape(999.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .clickable { vm.openPlayer() }
+            .height(56.dp)
+            .padding(start = 5.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 点封面展开回条形
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable { vm.setMiniCollapsed(false) }) {
-            Cover(book, 44.dp, 44.dp, titleSize = 0)
+        // 点封面（或胶囊空白处）进全屏播放器
+        Box(Modifier.size(46.dp).clip(CircleShape).clickable { vm.openPlayer() }) {
+            Cover(book, 46.dp, 46.dp, titleSize = 0)
         }
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
                 progress = {
                     val dur = vm.player.durationSec.takeIf { it > 0 }
                         ?: chapter?.durationSec?.toFloat() ?: 0f
                     if (dur > 0) (vm.player.positionSec / dur).coerceIn(0f, 1f) else 0f
                 },
-                modifier = Modifier.size(44.dp),
-                color = Palette.Primary,
+                modifier = Modifier.size(38.dp),
+                color = Palette.Text,
                 trackColor = Palette.Surface2,
-                strokeWidth = 3.dp,
+                strokeWidth = 2.5.dp,
             )
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable { vm.togglePlay() },
+                Modifier.size(34.dp).clip(CircleShape).clickable { vm.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (vm.player.playing) "暂停" else "播放",
-                    tint = Palette.Text, modifier = Modifier.size(22.dp),
+                    tint = Palette.Text, modifier = Modifier.size(20.dp),
                 )
             }
         }
         Spacer(Modifier.width(2.dp))
         Box(
-            Modifier.size(36.dp).clip(CircleShape).clickable { vm.closeMiniPlayer() },
+            Modifier.size(30.dp).clip(CircleShape).clickable { vm.closeMiniPlayer() },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 Icons.Rounded.Close, contentDescription = "关闭播放器",
-                tint = Palette.Muted, modifier = Modifier.size(20.dp),
+                tint = Palette.Muted, modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -260,59 +246,3 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     }
 }
 
-@Composable
-private fun MiniPlayer(vm: AppViewModel) {
-    val book = vm.currentBook ?: return
-    val chapter = vm.currentChapter
-    Column {
-        Row(
-            Modifier.fillMaxWidth().clickable { vm.openPlayer() }
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Cover(book, 40.dp, 40.dp, titleSize = 0)
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Text(chapter?.title ?: vm.playerChapterTitle.ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" }, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${book.title} · ${fmtTime(vm.player.positionSec)}",
-                    color = Palette.Muted, fontSize = 11.5.sp, maxLines = 1,
-                )
-            }
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).background(Palette.Text)
-                    .clickable { vm.togglePlay() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (vm.player.playing) "暂停" else "播放",
-                    // 圆底是 Palette.Text（深色模式变浅），图标用 Bg 保对比
-                    tint = Palette.Bg, modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            Box(
-                Modifier.size(36.dp).clip(CircleShape)
-                    .clickable { vm.setMiniCollapsed(true) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "收起迷你播放器",
-                    tint = Palette.Muted, modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-        LinearProgressIndicator(
-            progress = {
-                val dur = vm.player.durationSec.takeIf { it > 0 }
-                    ?: chapter?.durationSec?.toFloat() ?: 0f
-                if (dur > 0) (vm.player.positionSec / dur).coerceIn(0f, 1f) else 0f
-            },
-            modifier = Modifier.fillMaxWidth().height(2.dp),
-            color = Palette.Primary,
-            trackColor = Palette.Surface2,
-        )
-    }
-}

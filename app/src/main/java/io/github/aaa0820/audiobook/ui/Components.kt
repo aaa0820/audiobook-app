@@ -2,7 +2,9 @@ package io.github.aaa0820.audiobook.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -94,6 +96,13 @@ fun SectionHead(title: String, trailing: String? = null) {
     }
 }
 
+/** 作者/演播分开标注，空字段不留分隔符（作者空时不再出现「· 三体宇宙 演播」） */
+internal fun bookSubLine(author: String, narrator: String): String =
+    listOfNotNull(
+        author.trim().takeIf { it.isNotEmpty() }?.let { "$it 著" },
+        narrator.trim().takeIf { it.isNotEmpty() }?.let { "$it 演播" },
+    ).joinToString(" · ")
+
 /** 书目行：封面 + 书名 + 一行信息，靠留白和细线分层，不堆卡片 */
 @Composable
 fun BookRow(book: Book, leading: String? = null, onClick: () -> Unit) {
@@ -115,10 +124,45 @@ fun BookRow(book: Book, leading: String? = null, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(book.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
-            Text("${book.author} · ${book.narrator} 演播", color = Palette.Muted, fontSize = 12.sp, maxLines = 1)
+            val sub = bookSubLine(book.author, book.narrator)
+            if (sub.isNotEmpty()) {
+                Text(sub, color = Palette.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (book.updated.isNotEmpty()) Text(book.updated, color = Palette.Muted, fontSize = 12.sp, maxLines = 1)
         }
     }
+}
+
+
+/** 三列网格书卡：封面 + 书名 + 作者演播小字（搜索结果/聚合分组共用） */
+@Composable
+fun BookGridRow(books: List<Book>, onClick: (Book) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        books.forEach { book ->
+            Column(Modifier.weight(1f).clickable { onClick(book) }) {
+                Cover(
+                    book, 0.dp, 0.dp, titleSize = 15,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    book.title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
+                    modifier = Modifier.height(36.dp),
+                )
+                val sub = bookSubLine(book.author, book.narrator)
+                if (sub.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        sub, color = Palette.Muted, fontSize = 11.5.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        repeat(3 - books.size) { Spacer(Modifier.weight(1f)) }
+    }
+    Spacer(Modifier.height(16.dp))
 }
 
 /** 「我的」子页头：返回 + 标题居中 + 右侧动作（等级页「规则」、成就页分享图标） */

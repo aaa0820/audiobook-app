@@ -71,12 +71,14 @@ import io.github.aaa0820.audiobook.data.fmtTime
 @Composable
 fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
     var keyword by remember { mutableStateOf(vm.searchedKeyword) }
+    // 聚合搜索每源默认只露前 3 条，展开看全部（换关键词重置）
+    var expandedGroups by remember(vm.searchedKeyword) { mutableStateOf<Set<String>>(emptySet()) }
     val searched = vm.searchedKeyword.isNotEmpty() && keyword.trim() == vm.searchedKeyword
     val results = vm.searchResults
     LazyColumn(
         state = vm.searchListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 176.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 224.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,8 +197,8 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 if (vm.homeBooks.isNotEmpty()) SectionHead("大家都在听")
             }
-            items(vm.homeBooks.take(5), key = { it.id }) { book ->
-                BookRow(book) { vm.openDetail(book) }
+            items(vm.homeBooks.take(6).chunked(3)) { rowBooks ->
+                BookGridRow(rowBooks) { vm.openDetail(it) }
             }
         } else if (vm.currentSource != null && vm.searchAllSources) {
             item {
@@ -204,6 +206,22 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                     "“${vm.searchedKeyword}”的结果 · 全部源",
                     if (vm.aggLoading) "搜索中…" else "${vm.aggGroups.sumOf { it.books.size }} 本",
                 )
+                // 每个启用源的状态一眼可见：失败/无结果不静默消失，未启用的也点明
+                val disabledCount = vm.sources.count { !it.enabled }
+                val summary = vm.aggGroups.joinToString(" · ") { g ->
+                    when {
+                        g.loading -> "${g.sourceName} 搜索中"
+                        g.error != null -> "${g.sourceName} 失败"
+                        g.books.isEmpty() -> "${g.sourceName} 无结果"
+                        else -> "${g.sourceName} ${g.books.size}本"
+                    }
+                } + if (disabledCount > 0) " · 另有 $disabledCount 个源未启用" else ""
+                if (summary.isNotEmpty()) {
+                    Text(
+                        summary, color = Palette.Muted, fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    )
+                }
             }
             vm.aggGroups.forEach { group ->
                 item(key = "agg-head-${group.sourceKey}") {
@@ -241,8 +259,43 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
-                items(group.books, key = { "agg-${it.id}" }) { book ->
-                    BookRow(book) { vm.openDetail(book) }
+                val expanded = group.sourceKey in expandedGroups
+                val visibleBooks = if (expanded) group.books else group.books.take(3)
+                items(
+                    visibleBooks.chunked(3),
+                    key = { row -> "agg-${group.sourceKey}-${row.first().id}" },
+                ) { rowBooks ->
+                    BookGridRow(rowBooks) { vm.openDetail(it) }
+                }
+                if (group.books.size > 3) {
+                    item(key = "agg-expand-${group.sourceKey}") {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable {
+                                    expandedGroups = if (expanded) {
+                                        expandedGroups - group.sourceKey
+                                    } else {
+                                        expandedGroups + group.sourceKey
+                                    }
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (expanded) "收起" else "展开 ${group.sourceName} 全部 ${group.books.size} 本",
+                                color = Palette.Primary, fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Icon(
+                                if (expanded) Icons.Rounded.KeyboardArrowUp
+                                else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = Palette.Primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         } else if (vm.currentSource != null) {
@@ -292,8 +345,8 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
             }
-            items(results, key = { it.id }) { book ->
-                BookRow(book) { vm.openDetail(book) }
+            items(results.chunked(3), key = { row -> row.first().id }) { rowBooks ->
+                BookGridRow(rowBooks) { vm.openDetail(it) }
             }
             if (results.isNotEmpty()) {
                 item {

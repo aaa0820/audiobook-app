@@ -613,8 +613,7 @@ private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState)
                             book.title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        val sub = listOf(book.narrator, book.author)
-                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        val sub = bookSubLine(book.author, book.narrator)
                         if (sub.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -638,8 +637,7 @@ private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState)
                             book.title, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        val sub = listOf(book.narrator, book.author)
-                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        val sub = bookSubLine(book.author, book.narrator)
                         if (sub.isNotEmpty()) {
                             Spacer(Modifier.height(3.dp))
                             Text(
