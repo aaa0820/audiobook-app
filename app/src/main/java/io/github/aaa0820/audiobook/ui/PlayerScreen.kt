@@ -140,9 +140,10 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 .padding(horizontal = 24.dp)
                 .padding(top = 14.dp, bottom = 20.dp),
         ) {
-            // 顶部：左收起、章节名大字、书名带箭头回详情（照参考图）
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                IconButton(onClick = { vm.goBack() }) {
+            // 顶部照参考图：收起箭头左上单独一行（更多在右上），
+            // 下面章节名左对齐大字、书名左对齐小字带箭头，不居中挤一行
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.goBack() }, modifier = Modifier.offset(x = (-12).dp)) {
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "收起播放器",
@@ -150,40 +151,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         modifier = Modifier.size(28.dp),
                     )
                 }
-                Column(
-                    Modifier.weight(1f).padding(top = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        chapter?.title ?: vm.playerChapterTitle
-                            .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
-                        color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Row(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .clickable { vm.openDetail(book) }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            book.title, color = Color.White.copy(alpha = 0.75f),
-                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            Icons.Rounded.ChevronRight, contentDescription = "回详情",
-                            tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    if (vm.playerError != null || vm.playerLoading) {
-                        Text(
-                            vm.playerError ?: "正在加载…",
-                            color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1,
-                        )
-                    }
-                }
-                IconButton(onClick = { panel = Panel.More }) {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { panel = Panel.More }, modifier = Modifier.offset(x = 12.dp)) {
                     Icon(
                         Icons.Rounded.MoreHoriz,
                         contentDescription = "更多",
@@ -191,6 +160,36 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         modifier = Modifier.size(26.dp),
                     )
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                chapter?.title ?: vm.playerChapterTitle
+                    .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
+                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(5.dp))
+            Row(
+                Modifier.clip(RoundedCornerShape(999.dp))
+                    .clickable { vm.openDetail(book) }
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    book.title, color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Icons.Rounded.ChevronRight, contentDescription = "回详情",
+                    tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(16.dp),
+                )
+            }
+            if (vm.playerError != null || vm.playerLoading) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    vm.playerError ?: "正在加载…",
+                    color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1,
+                )
             }
             // 纵向均衡：封面上方也分一份弹性留白，封面下移居中，
             // 不再贴顶部、中间留一大片空（真机反馈 2026-12-24）
