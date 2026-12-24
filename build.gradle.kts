@@ -1,7 +1,7 @@
 // 顶层构建文件：插件版本在此统一声明，app 模块只 apply。
 // 版本线参考精排阅读器（AGP 8.7.2 / compileSdk 35）与 Yomari CI。
 plugins {
-    id("com.android.application") version "8.10.1" apply false
+    id("com.android.application") version "8.12.3" apply false
     id("org.jetbrains.kotlin.android") version "2.4.21" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
     id("com.google.devtools.ksp") version "2.3.14" apply false
@@ -46,4 +46,11 @@ gradle.buildFinished {
             }
         }
     }
+}
+
+// CI 的 gradle 8.11.1 只用来生成 wrapper jar；wrapper 本体升到 8.14.3
+// （KSP 2.3 / AGP 8.12 需要 Gradle 8.13+），gradlew 实际下载此版本。
+tasks.wrapper {
+    gradleVersion = "8.14.3"
+    distributionType = Wrapper.DistributionType.BIN
 }
