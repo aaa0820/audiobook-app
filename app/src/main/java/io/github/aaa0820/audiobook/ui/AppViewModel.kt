@@ -489,6 +489,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { installed ->
+                // 导入/更新源：失效该源旧地址与章节缓存，否则更新后仍拿旧坏地址播
+                installed.forEach { s ->
+                    prefetchManager.invalidateResolvedForSource(s.key)
+                    chaptersCache.keys.removeAll { it.startsWith("${s.key}|") }
+                }
+                if (playerBook?.sourceKey in installed.map { it.key }.toSet()) {
+                    mediaKeyLoaded = null
+                }
                 importMessage =
                     "已导入 ${installed.size} 个源：${installed.joinToString("、") { it.name }}"
             }.onFailure {
@@ -513,6 +521,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteSource(key: String) {
+        prefetchManager.invalidateResolvedForSource(key)
+        chaptersCache.keys.removeAll { it.startsWith("$key|") }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 val entity = db.sourceDao().get(key) ?: return@withContext
@@ -854,6 +864,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 error != null -> {
                     playerError = error
                     player = player.copy(playing = false)
+                    // 回滚未验证地址：失效该集缓存并卸媒体，再点播放重新取址装载
+                    playerBook?.let {
+                        prefetchManager.invalidateResolved(it.id, player.chapterIndex)
+                    }
+                    mediaKeyLoaded = null
                     flushProgress()
                 }
                 state == Player.STATE_ENDED -> {
@@ -1055,7 +1070,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val key = "${book.id}:${player.chapterIndex}"
-        if (mediaKeyLoaded == key && controller.currentMediaId == key) {
+        if (playerError != null) {
+            // 已报错：不 resume 坏媒体，重新 resolveAudio 取址+prepare 装载
+            prefetchManager.invalidateResolved(book.id, player.chapterIndex)
+            mediaKeyLoaded = null
+            playBook(
+                book, player.chapterIndex, player.positionSec.toInt(),
+                playerChapters.toList().ifEmpty { null },
+            )
+        } else if (mediaKeyLoaded == key && controller.currentMediaId == key) {
             // 暂停 5 秒以上再续播：往回退设置秒数接上剧情
             val pausedLong = pausedAtMs > 0 &&
                 System.currentTimeMillis() - pausedAtMs >= 5_000

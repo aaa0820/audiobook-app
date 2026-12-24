@@ -415,6 +415,20 @@ class PrefetchManager(private val context: Context) {
      * 重新 resolveAudio 校验刷新。已缓冲进缓存的集播放时按
      * customCacheKey 命中缓存，地址过期也不影响秒开。
      */
+    /** 播放失败回滚：失效这一集的地址缓存，下次播放重新 resolveAudio 取址 */
+    fun invalidateResolved(bookId: String, chapterIndex: Int) {
+        resolved.remove(PrefetchCache.cacheKey(bookId, chapterIndex))
+    }
+
+    /**
+     * 源导入/更新后失效该源全部地址缓存：bookId 形如 "$sourceKey|$bookUrl"，
+     * resolved key 为 "$bookId:$chapterIndex"，按 "$sourceKey|" 前缀清。
+     * 不清的话更新源后 10 分钟内仍拿旧源解析的坏地址播。
+     */
+    fun invalidateResolvedForSource(sourceKey: String) {
+        resolvedKeysForSource(resolved.keys, sourceKey).forEach { resolved.remove(it) }
+    }
+
     suspend fun freshAudio(
         bookId: String,
         chapterIndex: Int,
@@ -439,3 +453,7 @@ class PrefetchManager(private val context: Context) {
         const val ADDRESS_TTL_MS = 10 * 60 * 1000L
     }
 }
+
+/** resolved key 中属于某源的那些（bookId="$sourceKey|$bookUrl"，key="$bookId:$chapterIndex"） */
+internal fun resolvedKeysForSource(keys: Collection<String>, sourceKey: String): List<String> =
+    keys.filter { it.startsWith("$sourceKey|") }
