@@ -40,7 +40,10 @@ class SkipDetectionTest {
             }
             t += seg
         }
-        return FloatArray(sec * sr) { out[it] }
+        val arr = out.toFloatArray()
+        // 分段截断会少几个样本，补零/截断到精确长度
+        return if (arr.size >= sec * sr) arr.copyOf(sec * sr)
+        else arr + FloatArray(sec * sr - arr.size)
     }
 
     private fun noisy(samples: FloatArray, seed: Int, gain: Float = 1f): FloatArray {
