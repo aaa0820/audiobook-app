@@ -68,12 +68,13 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
     val searched = vm.searchedKeyword.isNotEmpty() && keyword.trim() == vm.searchedKeyword
     val results = vm.searchResults
     LazyColumn(
-        Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 132.dp),
+        state = vm.searchListState,
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 132.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { vm.screen = Screen.Home }) {
+                IconButton(onClick = { vm.goBack() }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                 }
                 Box(
@@ -258,7 +259,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                         .padding(top = 4.dp, bottom = 26.dp),
                 ) {
                     IconButton(
-                        onClick = { vm.screen = vm.tab },
+                        onClick = { vm.goBack() },
                         modifier = Modifier.padding(start = (-14).dp),
                     ) {
                         Icon(

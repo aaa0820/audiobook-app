@@ -67,13 +67,13 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
     Box(Modifier.fillMaxSize().padding(padding)) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(18.dp),
         ) {
             item(span = { GridItemSpan(3) }) {
                 Column {
-                    SubPageHead("收听成就", onBack = { vm.screen = Screen.Profile }) {
+                    SubPageHead("收听成就", onBack = { vm.goBack() }) {
                         Box(
                             Modifier.size(40.dp).clip(RoundedCornerShape(999.dp))
                                 .clickable { share() },

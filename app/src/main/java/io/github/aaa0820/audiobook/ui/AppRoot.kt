@@ -1,5 +1,8 @@
 package io.github.aaa0820.audiobook.ui
 
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -30,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +65,20 @@ fun AppRoot(vm: AppViewModel) {
     val showChrome = vm.screen == Screen.Home || vm.screen == Screen.Shelf ||
         vm.screen == Screen.Search || vm.screen == Screen.Profile
     val hazeState = remember { HazeState() }
+    // 系统返回键与界面返回按钮同一套逻辑（BackLogic）；首页双击退出
+    val context = LocalContext.current
+    var lastBackAt = remember { 0L }
+    BackHandler {
+        if (!vm.goBack()) {
+            val now = System.currentTimeMillis()
+            if (now - lastBackAt < 2000) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackAt = now
+                Toast.makeText(context, "再按一次退出", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     // 底栏覆盖内容，内容不再吃 Scaffold 底 inset；各页 padding 传零，底部留白走 contentPadding
     val padding = PaddingValues(0.dp)
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -87,9 +106,9 @@ fun AppRoot(vm: AppViewModel) {
                     .hazeEffect(
                         state = hazeState,
                         style = HazeStyle(
-                            backgroundColor = Palette.Bg,
-                            tint = HazeTint(Palette.Surface.copy(alpha = 0.72f)),
-                            blurRadius = 24.dp,
+                            backgroundColor = Color.Transparent,
+                            tint = HazeTint(Palette.Surface.copy(alpha = 0.55f)),
+                            blurRadius = 28.dp,
                             noiseFactor = 0.08f,
                             fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.92f)),
                         ),
@@ -103,13 +122,13 @@ fun AppRoot(vm: AppViewModel) {
                 HorizontalDivider(color = Palette.Outline.copy(alpha = 0.7f))
                 Row(Modifier.fillMaxWidth().height(58.dp)) {
                     NavItem("首页", Icons.Rounded.Home, vm.tab == Screen.Home) {
-                        vm.tab = Screen.Home; vm.screen = Screen.Home
+                        vm.selectTab(Screen.Home)
                     }
                     NavItem("书架", Icons.Rounded.MenuBook, vm.tab == Screen.Shelf) {
-                        vm.tab = Screen.Shelf; vm.screen = Screen.Shelf
+                        vm.selectTab(Screen.Shelf)
                     }
                     NavItem("我的", Icons.Rounded.Person, vm.tab == Screen.Profile) {
-                        vm.tab = Screen.Profile; vm.screen = Screen.Profile
+                        vm.selectTab(Screen.Profile)
                     }
                 }
             }
@@ -147,7 +166,7 @@ private fun MiniPlayer(vm: AppViewModel) {
     val chapter = vm.currentChapter
     Column {
         Row(
-            Modifier.fillMaxWidth().clickable { vm.screen = Screen.Player }
+            Modifier.fillMaxWidth().clickable { vm.openPlayer() }
                 .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

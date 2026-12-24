@@ -62,8 +62,9 @@ import kotlinx.coroutines.launch
 fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
     val continueItem = vm.shelf.firstOrNull()
     LazyColumn(
-        Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 132.dp),
+        state = vm.shelfListState,
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 132.dp),
     ) {
         item {
             Text("书架", style = MaterialTheme.typography.headlineSmall)
@@ -169,8 +170,9 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     val categories = vm.homeCategories
     val list = vm.homeBooks
     LazyColumn(
-        Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 132.dp),
+        state = vm.homeListState,
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 132.dp),
     ) {
         item {
             SearchCapsule { vm.screen = Screen.Search }

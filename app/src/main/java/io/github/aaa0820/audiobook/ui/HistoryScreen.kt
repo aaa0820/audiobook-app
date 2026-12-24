@@ -38,10 +38,10 @@ fun HistoryScreen(vm: AppViewModel, padding: PaddingValues) {
     val history = vm.historyBooks
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp),
     ) {
         item {
-            SubPageHead("播放历史", onBack = { vm.screen = Screen.Profile })
+            SubPageHead("播放历史", onBack = { vm.goBack() })
             Text(
                 "${history.size} 条 · 点一条从断点继续播放",
                 color = Palette.Muted, fontSize = 12.5.sp,

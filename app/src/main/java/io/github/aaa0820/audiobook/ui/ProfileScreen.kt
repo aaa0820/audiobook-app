@@ -70,8 +70,9 @@ fun ProfileScreen(vm: AppViewModel, padding: PaddingValues) {
     var editing by remember { mutableStateOf(false) }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 132.dp),
+        state = vm.profileListState,
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 132.dp),
     ) {
         item {
             // 账号卡：点头像/昵称/等级区进等级页，铅笔改昵称与头像色
@@ -278,10 +279,10 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
 
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp),
     ) {
         item {
-            SubPageHead("插件", onBack = { vm.screen = Screen.Profile })
+            SubPageHead("插件", onBack = { vm.goBack() })
             Text(
                 "兼容元气听书 .yqp 插件，单源包和多源包都能导入。点源设为当前源，首页与搜索按当前源取书。",
                 color = Palette.Muted, fontSize = 12.5.sp,
@@ -380,10 +381,10 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
 
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 40.dp),
     ) {
         item {
-            SubPageHead("设置", onBack = { vm.screen = Screen.Profile })
+            SubPageHead("设置", onBack = { vm.goBack() })
 
             SettingGroup("播放")
             SegmentedRow("默认倍速") {

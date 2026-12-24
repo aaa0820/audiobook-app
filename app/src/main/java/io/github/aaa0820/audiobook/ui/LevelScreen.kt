@@ -80,11 +80,11 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         Modifier.fillMaxSize().padding(padding)
             .background(Color(current.colorLight).copy(alpha = 0.45f)),
-        contentPadding = PaddingValues(bottom = 36.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
     ) {
         item {
             Box(Modifier.padding(horizontal = 10.dp)) {
-                SubPageHead("我的等级", onBack = { vm.screen = Screen.Profile }) {
+                SubPageHead("我的等级", onBack = { vm.goBack() }) {
                     Text(
                         "规则", fontSize = 15.sp,
                         modifier = Modifier.clickable { showRules = true }

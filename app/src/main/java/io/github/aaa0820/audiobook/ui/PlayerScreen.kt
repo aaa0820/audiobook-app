@@ -104,7 +104,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Text(
                     "去首页挑一本开始听吧",
                     color = Palette.Muted, fontSize = 13.sp,
-                    modifier = Modifier.clickable { vm.screen = vm.tab },
+                    modifier = Modifier.clickable { vm.goBack() },
                 )
             }
         }
@@ -159,7 +159,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
                 IconButton(
-                    onClick = { vm.screen = vm.tab },
+                    onClick = { vm.goBack() },
                     modifier = Modifier.padding(end = (-12).dp),
                 ) {
                     Icon(

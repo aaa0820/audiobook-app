@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -87,6 +88,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf(Screen.Home)
     /** 当前底栏入口，搜索/详情/播放器等子页不改变它，选中态不跳 */
     var tab by mutableStateOf(Screen.Home)
+    /** 详情/播放器来处，返回时回原页面（见 BackLogic） */
+    private var detailOrigin: Screen? = null
+    private var playerOrigin: Screen? = null
+    /** 列表滚动状态放 VM，详情返回列表时保留滚动位置 */
+    val homeListState = LazyListState()
+    val shelfListState = LazyListState()
+    val searchListState = LazyListState()
+    val profileListState = LazyListState()
+
+    fun selectTab(target: Screen) {
+        tab = target
+        screen = target
+    }
+
+    /** 迷你播放器进播放器：记来处，返回回当时页面 */
+    fun openPlayer() {
+        if (screen != Screen.Player) playerOrigin = screen
+        screen = Screen.Player
+    }
+
+    /**
+     * 统一返回（系统返回键与界面返回按钮共用）。
+     * 返回 true=已处理；false=在首页，调用方做双击退出。
+     */
+    fun goBack(): Boolean {
+        val target = BackLogic.target(screen, tab, detailOrigin, playerOrigin)
+            ?: return false
+        screen = target
+        if (target == Screen.Home || target == Screen.Shelf ||
+            target == Screen.Profile
+        ) {
+            tab = target
+        }
+        return true
+    }
 
     private val db = AppDatabase.get(app)
     private val engine: SourceEngine = QuickJsSourceEngine()
@@ -689,6 +725,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val bookCache = mutableMapOf<String, Book>()
 
     fun openDetail(book: Book) {
+        if (screen != Screen.Detail) detailOrigin = screen
         bookCache[book.id] = book
         val sameBook = detailBook?.id == book.id
         detailBook = book
@@ -887,6 +924,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chapters: List<Chapter>? = null,
     ) {
         bookCache[book.id] = book
+        if (screen != Screen.Player) playerOrigin = screen
         screen = Screen.Player
         playerBook = book
         playerLoading = true
