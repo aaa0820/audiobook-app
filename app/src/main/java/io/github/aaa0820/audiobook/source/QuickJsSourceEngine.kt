@@ -120,7 +120,7 @@ class QuickJsSourceEngine : SourceEngine {
         missingEntryAsEmpty: Boolean = false,
     ): String {
         val script = withContext(jsDispatcher) { loadScript(source) }
-        val code = PRELUDE.replaceFirst(FIELDS_PLACEHOLDER, fields.toString()) +
+        val code = PRELUDE.replace(FIELDS_PLACEHOLDER, fields.toString()) // 字面替换：书名/简介含 $ 时 replaceFirst 会按正则组抛错 +
             "\n;\n" + script + "\n;\n" + invocation(entry)
         // 必须切到 jsDispatcher 再 evaluate：QuickJs.create(dispatcher) 只决定
         // 内部任务调度，evaluate 在调用线程同步执行，宿主 http 同步阻塞，
@@ -138,12 +138,13 @@ class QuickJsSourceEngine : SourceEngine {
                 quickJs.evaluate<String>(code, source.scriptPath ?: "${source.moduleId}.js")
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                throw mapJsError(source, entry, e)
+            } catch (t: Throwable) {
+                // 源脚本/宿主桥抛 Error（如 NoClassDefFound）也映射成错误态，不崩 App
+                throw mapJsError(source, entry, t)
             } finally {
                 try {
                     quickJs.close()
-                } catch (ignored: Exception) {
+                } catch (ignored: Throwable) {
                     // 关闭失败不掩盖原始结果/错误
                 }
             }
@@ -156,7 +157,7 @@ class QuickJsSourceEngine : SourceEngine {
         return result
     }
 
-    private fun mapJsError(source: InstalledSource, entry: String, e: Exception): Exception {
+    private fun mapJsError(source: InstalledSource, entry: String, e: Throwable): Exception {
         val raw = (e.message ?: e.javaClass.simpleName).trim()
         if (raw.contains("interrupt", ignoreCase = true) ||
             raw.contains("timeout", ignoreCase = true)

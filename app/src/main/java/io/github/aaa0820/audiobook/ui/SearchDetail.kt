@@ -58,7 +58,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextAlign
+import io.github.aaa0820.audiobook.player.PrefetchState
 import io.github.aaa0820.audiobook.player.PrefetchStatus
+import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.Chapter
+import androidx.compose.foundation.layout.offset
 import io.github.aaa0820.audiobook.data.fmtTime
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -231,7 +235,6 @@ private val HOT_WORDS = listOf("三体", "江湖", "睡前故事", "相声", "�
  * 白底圆角上沿目录区（只留「目录」页签）+ 底部固定双按钮。
  * 参考图里的会员条、月票、更多主播版本、分享、书评/找相似不做。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
     val book = vm.detailBook
@@ -241,14 +244,67 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         return
     }
-    val chapters = vm.detailChapters
-    var introExpanded by remember(book.id) { mutableStateOf(false) }
-    val shown = if (vm.detailDescOrder) chapters.reversed() else chapters
     val shelfItem = vm.shelf.firstOrNull { it.key == book.id }
-    val isCurrent = vm.player.bookId == book.id
+    DetailContent(
+        book = book,
+        chapters = vm.detailChapters.toList(),
+        padding = padding,
+        loading = vm.detailLoading,
+        error = vm.detailError,
+        descOrder = vm.detailDescOrder,
+        shelfAdded = shelfItem != null,
+        shelfChapterIndex = shelfItem?.chapterIndex ?: 0,
+        shelfPositionSec = shelfItem?.positionSec ?: 0,
+        isCurrent = vm.player.bookId == book.id,
+        currentChapterIndex = vm.player.chapterIndex,
+        downloadMessage = vm.downloadMessage,
+        onBack = { vm.goBack() },
+        onRetry = { vm.retryDetail() },
+        onToggleOrder = { vm.detailDescOrder = !vm.detailDescOrder },
+        onToggleShelf = { vm.toggleShelf(book) },
+        onPlay = { idx, pos, chs -> vm.playBook(book, idx, pos, chs) },
+        onToggleDownload = { ch -> vm.toggleDownload(book, ch) },
+        isDownloaded = { idx -> vm.isDownloaded(book.id, idx) },
+        downloadState = { idx -> vm.downloadState(book.id, idx) },
+        prefetchState = { idx -> vm.prefetchState(book.id, idx) },
+    )
+}
+
+/**
+ * 详情内容（纯参数、无 ViewModel 依赖，可 Robolectric 渲染测试）。
+ * 数据可能来自源的异常返回：空字段/空标签/超长标题都要能渲染不崩。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailContent(
+    book: Book,
+    chapters: List<Chapter>,
+    padding: PaddingValues,
+    loading: Boolean = false,
+    error: String? = null,
+    descOrder: Boolean = false,
+    shelfAdded: Boolean = false,
+    shelfChapterIndex: Int = 0,
+    shelfPositionSec: Int = 0,
+    isCurrent: Boolean = false,
+    currentChapterIndex: Int = -1,
+    downloadMessage: String? = null,
+    onBack: () -> Unit = {},
+    onRetry: () -> Unit = {},
+    onToggleOrder: () -> Unit = {},
+    onToggleShelf: () -> Unit = {},
+    onPlay: (Int, Int, List<Chapter>?) -> Unit = { _, _, _ -> },
+    onToggleDownload: (Chapter) -> Unit = {},
+    isDownloaded: (Int) -> Boolean = { false },
+    downloadState: (Int) -> PrefetchState? = { null },
+    prefetchState: (Int) -> PrefetchState? = { null },
+) {
+    var introExpanded by remember(book.id) { mutableStateOf(false) }
+    val shown = if (descOrder) chapters.reversed() else chapters
     val headerColor = rememberCoverColor(book, darkenAmount = 0.42f)
     val accentColor = rememberCoverAccent(book)
-    val tags = book.tags.ifEmpty { listOf(book.category) }
+    val tags = book.tags.filter { it.isNotBlank() }
+        .ifEmpty { listOf(book.category).filter { it.isNotBlank() } }
 
     Box(Modifier.fillMaxSize().padding(padding).background(headerColor)) {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -259,8 +315,9 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                         .padding(top = 4.dp, bottom = 26.dp),
                 ) {
                     IconButton(
-                        onClick = { vm.goBack() },
-                        modifier = Modifier.padding(start = (-14).dp),
+                        onClick = onBack,
+                        // 负 padding 会抛 IllegalArgumentException 闪退（真机已复现），左移用 offset
+                        modifier = Modifier.offset(x = (-14).dp),
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
@@ -290,7 +347,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        book.narrator.take(1),
+                                        book.narrator.take(1).ifEmpty { "听" },
                                         color = Color.White,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -298,7 +355,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                                 }
                                 Spacer(Modifier.width(7.dp))
                                 Text(
-                                    "${book.narrator} 演播",
+                                    "${book.narrator.ifEmpty { "未知主播" }} 演播",
                                     color = Color.White.copy(alpha = 0.88f),
                                     fontSize = 13.5.sp,
                                     maxLines = 1,
@@ -307,7 +364,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                             }
                             Spacer(Modifier.height(5.dp))
                             Text(
-                                "${book.author} 著 · ${book.sourceName}",
+                                "${book.author.ifEmpty { "未知作者" }} 著 · ${book.sourceName}",
                                 color = Color.White.copy(alpha = 0.62f),
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -334,7 +391,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                     Text("简介", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        book.intro,
+                        book.intro.ifEmpty { "暂无简介" },
                         color = Color.White.copy(alpha = 0.88f),
                         fontSize = 14.sp,
                         lineHeight = 22.sp,
@@ -398,7 +455,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                         Row(
                             Modifier.clip(RoundedCornerShape(999.dp))
-                                .clickable { vm.detailDescOrder = !vm.detailDescOrder }
+                                .clickable { onToggleOrder() }
                                 .padding(horizontal = 6.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -410,7 +467,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                             )
                             Spacer(Modifier.width(3.dp))
                             Text(
-                                if (vm.detailDescOrder) "正序" else "倒序",
+                                if (descOrder) "正序" else "倒序",
                                 color = Palette.Text2,
                                 fontSize = 13.sp,
                             )
@@ -419,7 +476,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
 
-            if (vm.detailLoading) {
+            if (loading) {
                 item {
                     Column(
                         Modifier.fillMaxWidth().background(Palette.Surface)
@@ -432,7 +489,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
             }
-            if (vm.detailError != null && chapters.isEmpty()) {
+            if (error != null && chapters.isEmpty()) {
                 item {
                     Column(
                         Modifier.fillMaxWidth().background(Palette.Surface)
@@ -440,7 +497,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            vm.detailError ?: "目录加载失败",
+                            error ?: "目录加载失败",
                             color = Palette.Muted, fontSize = 13.5.sp,
                             textAlign = TextAlign.Center,
                         )
@@ -448,7 +505,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                         Box(
                             Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(accentColor)
-                                .clickable { vm.retryDetail() }
+                                .clickable { onRetry() }
                                 .padding(horizontal = 26.dp, vertical = 10.dp),
                         ) {
                             Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -457,11 +514,11 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
             items(shown, key = { it.index }) { ch ->
-                val current = isCurrent && vm.player.chapterIndex == ch.index
-                val downloaded = vm.isDownloaded(book.id, ch.index)
+                val current = isCurrent && currentChapterIndex == ch.index
+                val downloaded = isDownloaded(ch.index)
                 Row(
                     Modifier.fillMaxWidth().background(Palette.Surface)
-                        .clickable { vm.playBook(book, ch.index, 0, chapters.toList()) }
+                        .clickable { onPlay(ch.index, 0, chapters) }
                         .padding(horizontal = 18.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -490,7 +547,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                                 Spacer(Modifier.width(4.dp))
                                 Text(fmtTime(ch.durationSec), color = Palette.Muted, fontSize = 12.sp)
                             }
-                            val dl = vm.downloadState(book.id, ch.index)
+                            val dl = downloadState(ch.index)
                             if (dl?.status == PrefetchStatus.Downloading) {
                                 Spacer(Modifier.width(12.dp))
                                 Text(
@@ -506,7 +563,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                                 Text("正在播放", color = accentColor, fontSize = 12.sp)
                             }
                             // 预缓冲标识：已缓冲秒开 / 缓冲中进度（真状态，见 Prefetch.kt）
-                            when (val pf = vm.prefetchState(book.id, ch.index)) {
+                            when (val pf = prefetchState(ch.index)) {
                                 null -> Unit
                                 else -> {
                                     Spacer(Modifier.width(12.dp))
@@ -539,7 +596,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                             }
                         }
                     }
-                    IconButton(onClick = { vm.toggleDownload(book, ch) }) {
+                    IconButton(onClick = { onToggleDownload(ch) }) {
                         Icon(
                             if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                             contentDescription = if (downloaded) "已下载，点击删除" else "下载本集",
@@ -563,7 +620,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.Surface),
         ) {
-            vm.downloadMessage?.let { msg ->
+            downloadMessage?.let { msg ->
                 Text(
                     msg, color = Palette.Primary, fontSize = 12.5.sp,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
@@ -576,7 +633,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
-                    onClick = { vm.toggleShelf(book) },
+                    onClick = onToggleShelf,
                     modifier = Modifier.weight(0.92f).height(50.dp),
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -586,24 +643,23 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 ) {
                     Icon(
-                        if (shelfItem != null) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
+                        if (shelfAdded) Icons.Rounded.LibraryAddCheck else Icons.Rounded.LibraryAdd,
                         contentDescription = null,
                         modifier = Modifier.size(19.dp),
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        if (shelfItem != null) "已加入" else "加入书架",
+                        if (shelfAdded) "已加入" else "加入书架",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Button(
                     onClick = {
-                        vm.playBook(
-                            book,
-                            shelfItem?.chapterIndex ?: 0,
-                            shelfItem?.positionSec ?: 0,
-                            chapters.toList().ifEmpty { null },
+                        onPlay(
+                            shelfChapterIndex,
+                            shelfPositionSec,
+                            chapters.ifEmpty { null },
                         )
                     },
                     modifier = Modifier.weight(1.08f).height(50.dp),

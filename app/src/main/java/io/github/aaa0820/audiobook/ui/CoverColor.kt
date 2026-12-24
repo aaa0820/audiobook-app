@@ -40,7 +40,8 @@ fun rememberCoverBaseColor(book: Book): Color {
     LaunchedEffect(book.id, book.coverUrl) {
         val url = book.coverUrl ?: return@LaunchedEffect
         extracted = withContext(Dispatchers.IO) {
-            runCatching {
+            // 取色失败（包括 Palette/Coil 抛 Error）只回退占位色，绝不崩详情/播放器
+            try {
                 val request = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false) // Palette 需要软件位图
@@ -48,8 +49,13 @@ fun rememberCoverBaseColor(book: Book): Color {
                     .build()
                 val result = ImageLoader(context).execute(request) as? SuccessResult
                 val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                bitmap?.let { extractColor(it) }
-            }.getOrNull()
+                bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    ?.let { extractColor(it) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                null
+            }
         }
     }
     val base = extracted ?: Color(book.coverColor)

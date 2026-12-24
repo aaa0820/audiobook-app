@@ -744,7 +744,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailError = null
         detailChapters.clear()
         detailJob = viewModelScope.launch {
-            val result = runCatching { fetchDetail(book) }
+            // 源 details 抛任何 Throwable（含 Error）都进错误态可重试，不闪退
+            val result = try {
+                Result.success(fetchDetail(book))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
             if (detailBook?.id != book.id) {
                 detailLoading = false
                 return@launch

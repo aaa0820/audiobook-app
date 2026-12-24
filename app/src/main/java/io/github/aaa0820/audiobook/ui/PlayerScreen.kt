@@ -160,7 +160,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 IconButton(
                     onClick = { vm.goBack() },
-                    modifier = Modifier.padding(end = (-12).dp),
+                    modifier = Modifier.offset(x = 12.dp), // 负 padding 闪退，右移用 offset
                 ) {
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
