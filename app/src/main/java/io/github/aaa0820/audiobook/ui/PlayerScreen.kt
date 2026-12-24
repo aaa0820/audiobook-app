@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -136,7 +138,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
         }
 
         Column(
-            Modifier.fillMaxSize().padding(padding)
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(padding)
                 .padding(horizontal = 24.dp)
                 .padding(top = 14.dp, bottom = 20.dp),
         ) {

@@ -34,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -85,9 +87,19 @@ fun AppRoot(vm: AppViewModel) {
     }
     // 底栏覆盖内容，内容不再吃 Scaffold 底 inset；各页 padding 传零，底部留白走 contentPadding
     val padding = PaddingValues(0.dp)
+    // 播放器/详情沉浸：背景铺满到状态栏下（不吃 statusBarsPadding），
+    // 内容层各自加状态栏留白；状态栏透明+浅色图标（深底），离开恢复主题明暗
+    val immersive = vm.screen == Screen.Player || vm.screen == Screen.Detail
+    SideEffect {
+        (context as? Activity)?.window?.let { window ->
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = if (immersive) false else !Palette.isDark
+            controller.isAppearanceLightNavigationBars = if (immersive) false else !Palette.isDark
+        }
+    }
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
         Box(
-            Modifier.fillMaxSize().statusBarsPadding()
+            Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())
                 .then(if (showChrome) Modifier.hazeSource(hazeState) else Modifier)
         ) {
             when (vm.screen) {
