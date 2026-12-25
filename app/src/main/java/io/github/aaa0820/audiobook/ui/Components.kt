@@ -45,6 +45,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.cleanPersonName
 
 /** 封面请求头：图床防盗链常按 UA/Referer 拦默认 okhttp 请求（真机部分封面深色占位根因） */
 internal fun coverHeaders(book: Book): Map<String, String> {
@@ -142,11 +143,14 @@ fun SectionHead(title: String, trailing: String? = null) {
 }
 
 /** 作者/演播分开标注，空字段不留分隔符（作者空时不再出现「· 三体宇宙 演播」） */
-internal fun bookSubLine(author: String, narrator: String): String =
-    listOfNotNull(
-        author.trim().takeIf { it.isNotEmpty() }?.let { "$it 著" },
-        narrator.trim().takeIf { it.isNotEmpty() }?.let { "$it 演播" },
+internal fun bookSubLine(author: String, narrator: String): String {
+    val a = cleanPersonName(author)
+    val n = cleanPersonName(narrator)
+    return listOfNotNull(
+        a.takeIf { it.isNotEmpty() }?.let { "$it 著" },
+        n.takeIf { it.isNotEmpty() && it != a }?.let { "$it 演播" },
     ).joinToString(" · ")
+}
 
 /** 书目行：封面 + 书名 + 一行信息，靠留白和细线分层，不堆卡片 */
 

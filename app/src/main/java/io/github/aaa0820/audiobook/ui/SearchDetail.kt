@@ -63,6 +63,7 @@ import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.cleanBookIntro
 import io.github.aaa0820.audiobook.data.cleanBookTitle
+import io.github.aaa0820.audiobook.data.cleanPersonName
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import io.github.aaa0820.audiobook.data.Chapter
 import androidx.compose.foundation.layout.offset
@@ -571,8 +572,11 @@ private fun AggResultRow(sourceName: String, book: Book, onClick: () -> Unit) {
                     book.updated == "连载中" -> "连载中"
                     else -> null
                 },
-                book.narrator.trim().takeIf { it.isNotEmpty() }?.let { "$it 演播" },
-                book.author.trim().takeIf { it.isNotEmpty() }?.let { "$it 著" },
+                cleanPersonName(book.narrator).takeIf { it.isNotEmpty() }
+                    ?.let { "$it 演播" },
+                cleanPersonName(book.author)
+                    .takeIf { it.isNotEmpty() && it != cleanPersonName(book.narrator) }
+                    ?.let { "$it 著" },
             ).joinToString(" · ").ifEmpty { book.category }
             if (sub.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
@@ -784,9 +788,7 @@ fun DetailContent(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val authorLine = listOf(book.author, book.narrator)
-                                .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-                                .joinToString(" · ")
+                            val authorLine = bookSubLine(book.author, book.narrator)
                             if (authorLine.isNotEmpty()) {
                                 Spacer(Modifier.height(5.dp))
                                 Text(

@@ -172,6 +172,31 @@ private val TITLE_SEP_SUFFIX = Regex(
  * 只剥开头与书名完全重复的前缀（含《书名》写法），剥后清掉分隔符；
  * 剥完为空或不以书名开头则原样返回，不误伤正文章节名。
  */
+/**
+ * 作者/演播人名净化：源字段常自带后缀（narrator="头陀渊演播"、
+ * author="刘慈欣著"、"演播：头陀渊"），显示层统一剥掉再按
+ * 「XX 著 · YY 演播」拼，避免「头陀渊演播 演播」重复。
+ * 首页网格/排行榜/搜索/书架/详情共用，源给什么不等于显示什么。
+ */
+fun cleanPersonName(raw: String): String {
+    var text = raw.trim()
+    if (text.isEmpty()) return text
+    text = text.replace(PERSON_PREFIX, "").trim()
+    // 「头陀渊演播 | 都市」类：只留第一段
+    val segments = text.split(*TITLE_SEPARATORS)
+    if (segments.size > 1 && segments.first().isNotBlank()) {
+        text = segments.first().trim()
+    }
+    text = text.replace(PERSON_SUFFIX, "").trim()
+    return text.trim(' ', '-', '—', '·', ':', '：', *TITLE_SEPARATORS)
+        .ifEmpty { raw.trim() }
+}
+
+private val PERSON_PREFIX = Regex("""^(?:作者|演播|主播|播讲|朗读|原著)\s*[:：]\s*""")
+private val PERSON_SUFFIX = Regex(
+    """\s*(?:领衔演播|领衔主播|演播|主播|播讲|朗读|领衔|作者|原著|著)\s*$""",
+)
+
 /** 章节名删括号内容：「七宗罪1（请订阅…）」→「七宗罪1」，全/半角圆括号与【】[]都删；删空则原样保留 */
 fun cleanChapterTitle(raw: String): String {
     val cleaned = raw

@@ -2,6 +2,7 @@ package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.cleanChapterTitle
+import io.github.aaa0820.audiobook.data.cleanPersonName
 import io.github.aaa0820.audiobook.data.mediaNotificationTitle
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import org.junit.Assert.assertEquals
@@ -76,6 +77,18 @@ class ChapterTitleTest {
                 "我的治愈系游戏-第01集 玩游戏吗？ 玩之前先开颅",
             ),
         )
+    }
+
+    @Test
+    fun personNameSuffixStripped() {
+        // 作者/演播字段自带后缀，显示层剥掉再拼「XX 著 · YY 演播」
+        assertEquals("头陀渊", cleanPersonName("头陀渊演播"))
+        assertEquals("头陀渊", cleanPersonName("演播：头陀渊"))
+        assertEquals("头陀渊", cleanPersonName("头陀渊领衔"))
+        assertEquals("刘慈欣", cleanPersonName("刘慈欣著"))
+        assertEquals("紫襟", cleanPersonName("紫襟主播"))
+        assertEquals("头陀渊", cleanPersonName("头陀渊演播 丨 都市"))
+        assertEquals("", cleanPersonName(""))
     }
 
     @Test

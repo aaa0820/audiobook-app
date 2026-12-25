@@ -784,7 +784,7 @@ private fun HomeBookCard(book: Book, modifier: Modifier = Modifier, onClick: () 
             overflow = TextOverflow.Ellipsis,
             lineHeight = 17.sp,
         )
-        val sub = book.narrator.trim().ifEmpty { book.author.trim() }
+        val sub = bookSubLine(book.author, book.narrator)
         if (sub.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text(
