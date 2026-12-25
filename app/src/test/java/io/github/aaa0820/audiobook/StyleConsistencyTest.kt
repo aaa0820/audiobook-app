@@ -121,14 +121,15 @@ class StyleConsistencyTest {
             home.contains("homeSourceShortName(source?.name)") &&
             home.contains(".clickable { showSourceSheet = true }"))
         // 用户照 ts-agk 弹窗图「我想这里直接换源」，后强调「和我上面发的一样」：
-        // 不是底部抽屉，是顶栏下方贴右浮层（宽约屏宽82%/背景变暗/小灰字标题/
+        // 不是底部抽屉，是源胶囊下方贴左浮层（用户「靠左」左边缘15dp对齐胶囊/宽约屏宽82%/背景变暗/小灰字标题/
         // 行无卡片底、只有当前行有框）；真数据/启用的在前/当前高亮/
         // 点行直接设当前源关浮层/底部插件管理独立一个框入口不丢功能
         assertFalse("选择站源不是底部抽屉", home.contains("ModalBottomSheet("))
         assertTrue("选择站源顶栏下浮层", home.contains("\"选择站源\"") &&
             home.contains("Dialog(") &&
             home.contains(".fillMaxWidth(0.82f)") &&
-            home.contains("Alignment.TopEnd") &&
+            home.contains("Alignment.TopStart") &&
+            home.contains("padding(top = 58.dp, start = 15.dp") &&
             home.contains("Color.Black.copy(alpha = 0.45f)") &&
             home.contains("vm.sources.sortedByDescending { it.enabled }"))
         assertTrue("浮层量图尺寸", home.contains("Modifier.size(36.dp)") &&
@@ -226,7 +227,7 @@ class StyleConsistencyTest {
         assertTrue("两排胶囊真分类拆分", home.contains("homeCategoryRows(categories)"))
         assertTrue("金竖条分区标题", home.contains("HomeSectionHead("))
         assertTrue("封面网格照参考图比例", home.contains("aspectRatio(0.75f)"))
-        assertTrue("排行榜排行列表", home.contains("section.style == \"rank\""))
+        assertFalse("首页单网格无排行榜分区", home.contains("HomeSectionBlock"))
         assertFalse("旧横幅轮播已删", home.contains("HomeBanner"))
         assertFalse("旧分类按钮白卡已删", home.contains("HomeCategoryButtons"))
         assertFalse("旧红下划线页签已删", home.contains("HomeCategoryTab"))

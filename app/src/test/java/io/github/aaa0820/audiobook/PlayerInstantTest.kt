@@ -45,17 +45,24 @@ class PlayerInstantTest {
         assertTrue(src("player/PlaybackService.kt").contains("setBufferDurationsMs(15_000, 50_000, 350, 800)"))
     }
 
-    /** 全屏封面+底部渐变（2026-12-25 用户选定）：封面铺满、渐变托底、无大片空白 */
-    @Test fun fullscreenCoverWithBottomGradient() {
+    /** 播放器改回原样（2026-12-25 用户）：上半封面约屏高 50% + 下半取色深底，
+     * 撤掉全屏封面+底部渐变；标题净化保留 */
+    @Test fun playerLayoutRevertedToOriginal() {
         val player = src("ui/PlayerScreen.kt")
-        assertTrue(player.contains("全屏封面"))
-        assertTrue(player.contains("Box(Modifier.fillMaxSize())"))
-        assertTrue(player.contains("bottomColor.copy(alpha = 0.88f)"))
-        assertTrue(player.contains("align(Alignment.BottomCenter)"))
-        // 标题与功能行之间固定紧凑间距，不再 weight 撑空白
-        assertTrue(player.contains("Spacer(Modifier.height(22.dp))"))
-        assertTrue(!player.contains("fillMaxHeight(0.50f)"))
-        assertTrue(!player.contains("fillMaxHeight(0.58f)"))
+        assertTrue(player.contains("fillMaxHeight(0.50f)"))
+        assertTrue(player.contains("Spacer(Modifier.weight(1f))"))
+        assertTrue(!player.contains("bottomColor"))
+        assertTrue(!player.contains("全屏封面"))
+        // 标题净化不撤：第一行纯书名、第二行剥书名前缀的章节名
+        assertTrue(player.contains("cleanBookTitle(book.title)"))
+        assertTrue(player.contains("stripChapterBookPrefix("))
+        // 书名+章节名两行居中（2026-12-25 用户「把字体放到中间」），只此两处
+        assertEquals(2, player.split("textAlign = TextAlign.Center").size - 1)
+        // 往下 14dp、字大、强调金色（同日「往下点，字大点，强调色」）：
+        // 书名 28sp 浅金、章节 17sp 同色系稍浅
+        assertTrue(player.contains("Spacer(Modifier.height(14.dp))"))
+        assertTrue(player.contains("color = Palette.HomeGoldLight, fontSize = 28.sp"))
+        assertTrue(player.contains("Palette.HomeGoldLight.copy(alpha = 0.78f), fontSize = 17.sp"))
     }
 
     /** 目录弹层定位不到播放集（2026-12-25 真机播第12集弹层从第1集开始） */

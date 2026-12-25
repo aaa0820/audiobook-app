@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,11 +99,11 @@ private enum class Panel { None, Chapters, Sleep, Speed, Skip }
 
 
 /**
- * 播放器页（2026-12-25 用户选「全屏封面+底部渐变」）：
- * 封面铺满全屏（1080 大图），底部深色渐变（透明→深棕黑）托住
- * 书名大字、章节名、字幕行（有才显示）、功能行五入口带小字、
- * 金色进度条整行、金色大圆播放主控，整体紧凑排满下半屏，
- * 标题与功能行之间不留大片空白。无弹幕/评论/在听/畅听条/商业卡。
+ * 播放器页（用户 2026-12-24 两张喜马拉雅沉浸参考图量着做）：
+ * 上半封面大图约屏高 45%（1080 大图），下沿渐变融入封面取色深底；
+ * 下半依次书名大字、章节名、字幕行（有才显示）、
+ * 功能行五入口带小字、进度条整行、
+ * 主控目录/上一集/大圆播放/下一集/定时。无弹幕/评论/在听/畅听条/商业卡。
  * 播完默认顺序连播，无连播模式入口。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -139,18 +140,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     val sheetColor = darkenForContrast(baseColor, 0.38f)
     val sheetAccent = lighten(darkenForContrast(baseColor, 0.18f), 0.28f)
 
-    val hasSubtitles = vm.subtitleLines.isNotEmpty()
-    // 底部渐变最深处：封面取色再压深，保证白字可读
-    val bottomColor = darkenForContrast(baseColor, 0.72f)
     Box(Modifier.fillMaxSize().background(bgColor)) {
+        Column(Modifier.fillMaxSize()) {
             // 上半：封面全宽贴边约屏高 50%（照参考图量），下沿渐变融入取色深底。
             // 不再有低清内缩卡分支（2026-12-24 真机 v1.0.51 仍内缩的根因）：
             // AsyncImage 默认按约束取图、且与列表小图同 URL 时命中小图缓存，
             // drawable.intrinsicWidth<360 误触发模糊底+圆角卡；源图再小也全宽 Crop，
             // 并显式 ImageRequest size(1080) 绕开小图缓存、强制大图解码。
-            // 全屏封面（2026-12-25 用户选定）：铺满整屏，
-            // 底部渐变托住标题/功能行/进度/主控
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.50f)) {
                 // 封面首帧不闪字：底层用迷你/详情同款原图请求（已缓存，首帧即图），
                 // 上层升大图好了再淡入盖上；书名占位只在无封面/两层都失败时出现。
                 // 原先只有升大图一层+书名垫底，大图未缓存时先出字后出图。
@@ -204,17 +201,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                 }
-                // 顶部轻压保状态栏可读；底部深色渐变（透明→深棕黑）
-                // 托住书名/章节/功能行/进度/主控，白字可读
+                // 顶部轻压保状态栏可读；下沿渐变融入深底（参考图封面与底色无硬边）
                 Box(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.32f),
-                            0.18f to Color.Transparent,
-                            0.40f to Color.Transparent,
-                            0.62f to bottomColor.copy(alpha = 0.55f),
-                            0.82f to bottomColor.copy(alpha = 0.88f),
-                            1f to bottomColor,
+                            0.22f to Color.Transparent,
+                            0.62f to Color.Transparent,
+                            0.88f to bgColor.copy(alpha = 0.72f),
+                            1f to bgColor,
                         ),
                     ),
                 )
@@ -234,11 +229,9 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
             }
-            // 底部区：书名 / 章节名 / 字幕 / 功能行 / 进度 / 主控，
-            // 贴底紧凑排布，标题与功能行之间不留大片空白
+            // 下半：书名 / 章节名 / 字幕 / 功能行 / 进度 / 主控
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .navigationBarsPadding()
+                Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(top = 12.dp, bottom = 18.dp),
             ) {
@@ -274,10 +267,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 // 只保留书名和章节名（用户 2026-12-24）：第一行书名大字，
                 // 第二行章节名，标签/作者/演播行全删；收藏标删（功能行已有加入书架）。
+                // 两行居中（用户 2026-12-25「把字体放到中间」）；再往下移 14dp、
+                // 字加大、书名强调金色（同日「往下点，字大点，强调色」）。
+                Spacer(Modifier.height(14.dp))
                 Text(
                     cleanBookTitle(book.title),
-                    color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp,
+                    color = Palette.HomeGoldLight, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp,
                     modifier = Modifier.fillMaxWidth()
                         .clickable { vm.openDetail(book) },
                 )
@@ -289,26 +286,21 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         chapter?.title ?: vm.playerChapterTitle
                             .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
                     ),
-                    color = Color.White.copy(alpha = 0.82f), fontSize = 15.sp,
+                    color = Palette.HomeGoldLight.copy(alpha = 0.78f), fontSize = 17.sp,
                     fontWeight = FontWeight.Normal,
+                    textAlign = TextAlign.Center,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (hasSubtitles) {
-                    // 字幕区固定高度：行与行之间的空隙不让功能行上下跳
+                vm.currentSubtitle?.let { subtitle ->
                     Spacer(Modifier.height(18.dp))
-                    Box(Modifier.fillMaxWidth().height(48.dp)) {
-                        vm.currentSubtitle?.let { subtitle ->
-                            Text(
-                                subtitle,
-                                color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp,
-                                lineHeight = 24.sp, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    Text(
+                        subtitle,
+                        color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp,
+                        lineHeight = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.weight(1f))
                 // 功能行五入口带小字（照参考图）：定时 / 跳过头尾(开启橙色) / 倍速 / 目录 / 加入书架
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -419,6 +411,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
             }
+        }
         // 跳过轻提示：可撤销，5 秒自动消失
         val notice = vm.skipNotice
         if (notice != null) {
@@ -428,7 +421,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             }
             Row(
                 Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = 252.dp)
+                    .padding(bottom = 108.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),

@@ -31,7 +31,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Settings
@@ -163,9 +162,10 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
  * 中间大圆角搜索框、右白色设置钮（齿轮，设置唯一入口，点进设置页；
  * 2026-12-25 用户拍板「喜马挪左边，右边改设置」，原左金色耳机等级钮去掉，
  * 等级走「我的」头像行）；
- * 搜索下两排横滑分类胶囊（白底、选中浅金底金字）：第一排「热门推荐」+频道类
- * 真分类，第二排「全部」+题材类真分类，两排不重复、不编造二级分类，
- * 源分类太少时第二排自动隐藏；下方金色竖条分区标题+三列紧凑封面网格
+ * 搜索下两排横滑分类胶囊（白底、选中浅金底金字）：第一排「热门推荐」
+ * （源默认分类）+频道类真分类，第二排题材类真分类，两排不重复、不编造二级分类，
+ * 源分类太少时第二排自动隐藏；下方单个金色竖条标题+三列长网格连续滚动分页
+ * （2026-12-25 用户长截图定版：不再小编精选/排行榜等重复分区）
  * （2026-12-25 用户「小说紧凑一点」：封面宽高比 0.78->0.95、书名 15->14sp、
  * 间距全面收紧，360dp 宽单项约 196->160dp），
  * 封面左上 VIP/免费徽章只在源声明 paidState 时显示。
@@ -176,7 +176,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
  * 分类胶囊 13->12sp（高约 32->28dp）、分区标题 17->15sp、查看全部 12->11sp，
  * 行间距亦按量图：顶行->胶囊约 16dp、两排胶囊间约 14dp、胶囊->标题约 24dp、标题->网格约 24dp。播放量永不显示，
  * 底栏首页/书架/我的三入口（2026-12-25 用户加「我的」），省积分模式不变（付费插件不自动加载）。
- * 点分类真过滤到该分类网格，「热门推荐/全部」回分区；无源/无分类空状态引导导入。
+ * 点分类真过滤分页，「热门推荐」回默认分类；无源/无分类空状态引导导入。
  */
 @Composable
 fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
@@ -254,53 +254,46 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     onImport = { vm.goImportSource() },
                 )
             } else {
-                // 两排分类胶囊：第一排热门推荐+频道类、第二排全部+题材类（真分类拆分不重复）
+                // 两排分类胶囊：第一排热门推荐（默认分类）+频道类、第二排题材类；
+                // 默认分类只以「热门推荐」出现一次，其余真分类各出现一次
                 val (channelCats, genreCats) = homeCategoryRows(categories)
+                val defaultId = vm.homeDefaultCategory?.id
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (vm.homeHasSections) {
-                        HomeCategoryPill("热门推荐", active = !vm.homeCategorySelected) {
-                            vm.selectHomeAll()
-                        }
+                    HomeCategoryPill("热门推荐", active = vm.homeOnDefaultCategory) {
+                        vm.selectHomeAll()
                     }
-                    channelCats.forEach { cat ->
+                    channelCats.filter { it.id != defaultId }.forEach { cat ->
                         HomeCategoryPill(
-                            cat.name,
-                            active = vm.homeShowCategoryGrid &&
-                                cat.id == vm.homeCategory?.id,
+                            homeGenreLabel(cat.name),
+                            active = cat.id == vm.homeCategory?.id,
                         ) { vm.selectHomeCategory(cat) }
                     }
                 }
-                if (genreCats.isNotEmpty()) {
+                val genreShown = genreCats.filter { it.id != defaultId }
+                if (genreShown.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (vm.homeHasSections) {
-                            HomeCategoryPill("全部", active = !vm.homeCategorySelected) {
-                                vm.selectHomeAll()
-                            }
-                        }
-                        genreCats.forEach { cat ->
+                        genreShown.forEach { cat ->
                             HomeCategoryPill(
                                 homeGenreLabel(cat.name),
-                                active = vm.homeShowCategoryGrid &&
-                                    cat.id == vm.homeCategory?.id,
+                                active = cat.id == vm.homeCategory?.id,
                             ) { vm.selectHomeCategory(cat) }
                         }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                if (vm.homeShowCategoryGrid) {
-                    // 分类网格分区标题：金色竖条+分类名+查看全部（照参考图）
-                    HomeSectionHead(vm.homeCategory?.name ?: "热门推荐") {
-                        vm.openCategoryList()
-                    }
-                    Spacer(Modifier.height(24.dp))
-                }
+                // 单网格标题：默认分类叫「热门推荐」，其余显分类名；不再查看全部（网格本身分页全量）
+                HomeSectionHead(
+                    if (vm.homeOnDefaultCategory) "热门推荐"
+                    else vm.homeCategory?.name ?: "热门推荐",
+                )
+                Spacer(Modifier.height(24.dp))
             }
         }
         if (source != null && vm.homeManualLoad) {
@@ -329,15 +322,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        if (source != null && vm.homeSections.isNotEmpty() && !vm.homeCategorySelected) {
-            items(
-                vm.homeSections,
-                key = { it.section.id }, contentType = { "homeSection" },
-            ) { state ->
-                HomeSectionBlock(vm, state)
-            }
-        }
-        if (source != null && categories.isNotEmpty() && vm.homeShowCategoryGrid) {
+        if (source != null && categories.isNotEmpty()) {
             when {
                 vm.homeLoading && list.isEmpty() -> item {
                     Column(
@@ -438,8 +423,8 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 选择站源浮层（2026-12-25 用户照 ts-agk 弹窗图：「我想这里直接换源」，
- * 后又强调「和我上面发的一样」）：不是底部抽屉，是顶栏下方贴右浮出的
- * 大圆角面板（量参考图 921px≈360dp：面板宽约屏宽 82%、右边距约 11dp、
+ * 后又强调「和我上面发的一样」）：不是底部抽屉，是左源胶囊下方贴左浮出的
+ * 大圆角面板（2026-12-25 用户「靠左」：左边缘与源胶囊对齐 15dp、面板宽约屏宽 82%、
  * 顶部小灰字「选择站源」约 13sp、行高约 64dp、图标约 36dp、
  * 源名约 15sp、说明约 12sp、单选圈约 20dp），背景首页变暗、点空白关闭。
  * 已装插件真数据，启用的在前；只有当前源一行有浅金底+描边框+
@@ -468,7 +453,7 @@ private fun SourceSwitchSheet(
             decorFitsSystemWindows = false,
         ),
     ) {
-        // 全屏变暗背景：点空白关闭，面板贴右浮在顶栏下方（照参考图）
+        // 全屏变暗背景：点空白关闭，面板贴左浮在源胶囊下方（用户「靠左」）
         Box(
             Modifier.fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.45f))
@@ -480,8 +465,8 @@ private fun SourceSwitchSheet(
                 ),
         ) {
             Column(
-                Modifier.align(Alignment.TopEnd)
-                    .padding(top = 58.dp, end = 11.dp, bottom = 16.dp)
+                Modifier.align(Alignment.TopStart)
+                    .padding(top = 58.dp, start = 15.dp, bottom = 16.dp)
                     .fillMaxWidth(0.82f)
                     .widthIn(max = 330.dp)
                     .clip(RoundedCornerShape(16.dp))
@@ -815,6 +800,15 @@ internal fun homeSourceShortName(name: String?): String {
         .ifEmpty { n }.take(4)
 }
 
+/** 首页默认分类（热门推荐）：优先推荐/热门类真分类，否则第一个；无分类返回 null */
+internal fun homeDefaultCategoryOf(
+    categories: List<DiscoverCategory>,
+): DiscoverCategory? {
+    val hotNames = listOf("热门推荐", "推荐", "热门", "排行榜", "热播榜", "男生听", "男频小说", "男频")
+    return hotNames.firstNotNullOfOrNull { name -> categories.firstOrNull { it.name == name } }
+        ?: categories.firstOrNull()
+}
+
 /**
  * 两排胶囊分类拆分：频道类（推荐/小说/相声评书等）进第一排，
  * 其余题材/榜单类进第二排；每个真分类只出现一次，不编造二级分类。
@@ -825,11 +819,20 @@ internal fun homeCategoryRows(
 ): Pair<List<DiscoverCategory>, List<DiscoverCategory>> {
     val channelNames = setOf(
         "推荐", "小说", "相声评书", "历史", "财经", "儿童", "英语", "男生听", "女生听",
-        "男频", "女频", "情节", "广播剧", "个人成长", "商业财经", "人文国学", "图书",
+        "男频", "女频", "男频小说", "女频小说", "情节", "广播剧", "个人成长", "商业财经", "人文国学", "图书",
         "健康", "情感生活", "曲艺戏曲", "娱乐", "音乐", "外语", "二次元", "广播电台",
         "影视原声", "免费", "完结",
     )
+    // 第一排顺序照参考图：热门推荐（默认分类）后紧跟男频/女频，再小说/相声评书等
+    val channelOrder = listOf(
+        "推荐", "热门推荐", "热门", "男频小说", "女频小说", "男频", "女频",
+        "小说", "情节", "相声评书", "历史", "财经", "商业财经", "儿童", "英语",
+        "男生听", "女生听", "广播剧", "个人成长", "人文国学", "图书", "健康",
+        "情感生活", "曲艺戏曲", "娱乐", "音乐", "外语", "二次元", "广播电台",
+        "影视原声", "免费", "完结",
+    )
     val channel = categories.filter { it.name in channelNames }
+        .sortedBy { channelOrder.indexOf(it.name).takeIf { i -> i >= 0 } ?: channelOrder.size }
     val genre = categories.filter { it.name !in channelNames }
     // 全是频道类或全是题材类时不拆：单排全显，避免一排空着
     return if (channel.isEmpty() || genre.isEmpty()) categories to emptyList()
@@ -860,216 +863,6 @@ private fun HomeEmptyState(title: String, desc: String, onImport: () -> Unit) {
                 .padding(horizontal = 28.dp, vertical = 11.dp),
         ) {
             Text("去导入插件", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-/**
- * 分类全部列表（首页「查看全部」进）：当前分类 discover 分页全量，
- * 数据与首页同 homeBooks，滚到底自动下一页；返回回首页（BackLogic），
- * 点书进详情、详情返回回本页（detailOrigin）。
- */
-@Composable
-fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
-    val list = vm.homeBooks
-    LazyColumn(
-        state = vm.categoryListState,
-        modifier = Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg),
-        contentPadding = PaddingValues(start = UiTokens.PagePadding, end = UiTokens.PagePadding, top = 12.dp, bottom = UiTokens.BottomContentPadding),
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(36.dp).clip(RoundedCornerShape(999.dp))
-                        .clickable { vm.goBack() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    vm.homeCategory?.name ?: "全部",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                vm.homeSortLabel?.let { label ->
-                    Spacer(Modifier.width(8.dp))
-                    Text(label, color = Palette.Muted, fontSize = 12.sp)
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-        }
-        when {
-            vm.homeLoading && list.isEmpty() -> item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    CircularProgressIndicator(color = Palette.HomeGold)
-                    Spacer(Modifier.height(12.dp))
-                    Text("正在取书…", color = Palette.Muted, fontSize = 13.sp)
-                }
-            }
-            vm.homeError != null && list.isEmpty() -> item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        vm.homeError ?: "取书失败",
-                        color = Palette.Muted, fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Palette.HomeGold)
-                            .clickable { vm.retryHome() }
-                            .padding(horizontal = 26.dp, vertical = 10.dp),
-                    ) {
-                        Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-            list.isEmpty() && !vm.homeLoading -> item {
-                Text(
-                    "这个分类暂时没有书",
-                    color = Palette.Muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 40.dp),
-                )
-            }
-        }
-        items(list.chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                rowBooks.forEach { book ->
-                    HomeBookCard(book, Modifier.weight(1f)) { vm.openDetail(book) }
-                }
-                repeat(3 - rowBooks.size) { Spacer(Modifier.weight(1f)) }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        if (list.isNotEmpty()) {
-            item {
-                LaunchedEffect(list.size, vm.homeEndReached) {
-                    if (!vm.homeEndReached) vm.loadMoreHome()
-                }
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    when {
-                        vm.homeLoadingMore -> {
-                            CircularProgressIndicator(
-                                color = Palette.HomeGold,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text("加载中…", color = Palette.Muted, fontSize = 12.sp)
-                        }
-                        vm.homeError != null -> Text(
-                            "加载更多失败：${vm.homeError}",
-                            color = Palette.Muted, fontSize = 12.sp,
-                        )
-                        vm.homeEndReached -> Text(
-                            "已经到底了",
-                            color = Palette.Muted, fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** x-rumi 首页分区（照参考图）：金色竖条标题+查看全部；carousel/grid 统一三列紧凑封面网格，rank 排行列表（金色名次）；失败分区内重试，无榜单的源不声明 rank 分区自然不显示 */
-@Composable
-private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState) {
-    val section = state.section
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        HomeSectionHead(
-            section.title,
-            onMore = if (section.moreCategoryId != null || section.moreFollowsTab) {
-                { vm.openSectionMore(state) }
-            } else {
-                null
-            },
-        )
-        Spacer(Modifier.height(24.dp))
-        when {
-            state.loading && state.books.isEmpty() -> Row(
-                Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                CircularProgressIndicator(color = Palette.HomeGold, modifier = Modifier.size(22.dp))
-            }
-            state.error != null && state.books.isEmpty() -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    state.error ?: "取书失败",
-                    color = Palette.Muted, fontSize = 13.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "重试",
-                    color = Palette.HomeGoldText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { vm.retrySection(state) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-            state.books.isEmpty() -> Text(
-                "这个分区暂时没有书",
-                color = Palette.Muted, fontSize = 13.sp,
-            )
-            section.style == "rank" -> state.books.withIndex().forEach { (index, book) ->
-                // 排行榜排行列表：名次 + 小封面 + 书名 + 集数/演播，播放量永不显示
-                Row(
-                    Modifier.fillMaxWidth().clickable { vm.openDetail(book) }
-                        .padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${index + 1}",
-                        fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                        color = if (index < 3) Palette.HomeGoldText else Palette.Muted,
-                        modifier = Modifier.width(30.dp),
-                    )
-                    Cover(book, 52.dp, 66.dp, titleSize = 13)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            cleanBookTitle(book.title),
-                            fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        val sub = listOf(
-                            bookSubLine(book.author, book.narrator),
-                            if (book.chapterCount > 0) "${book.chapterCount}集" else "",
-                        ).filter { it.isNotEmpty() }.joinToString(" · ")
-                        if (sub.isNotEmpty()) {
-                            Text(
-                                sub, color = Palette.Muted, fontSize = 12.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-            else -> state.books.take(9).chunked(3).forEach { rowBooks ->
-                // 三列紧凑封面网格（照参考图，含原 carousel 热门推荐分区）
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rowBooks.forEach { book ->
-                        HomeBookCard(book, Modifier.weight(1f)) { vm.openDetail(book) }
-                    }
-                    repeat(3 - rowBooks.size) { Spacer(Modifier.weight(1f)) }
-                }
-                Spacer(Modifier.height(16.dp))
-            }
         }
     }
 }

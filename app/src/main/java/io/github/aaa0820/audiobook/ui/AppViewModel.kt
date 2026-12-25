@@ -74,7 +74,6 @@ import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.player.SkipAnalyzer
 import io.github.aaa0820.audiobook.player.SkipDetection
 import io.github.aaa0820.audiobook.source.DiscoverCategory
-import io.github.aaa0820.audiobook.source.HomeSection
 import io.github.aaa0820.audiobook.source.InstalledSource
 import io.github.aaa0820.audiobook.source.JsPriority
 import io.github.aaa0820.audiobook.source.MusicFreeEngine
@@ -112,7 +111,7 @@ import java.time.LocalTime
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, CategoryList, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
+enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
 
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
@@ -144,7 +143,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var playerOrigin: Screen? = null
     /** 列表滚动状态放 VM，详情返回列表时保留滚动位置 */
     val homeListState = LazyListState()
-    val categoryListState = LazyListState()
     val shelfListState = LazyListState()
     /** 书架页分区：0=书架藏书 1=播放历史（用户 2026-12-24：历史转回书架分开） */
     var shelfTab by mutableStateOf(0)
@@ -1904,7 +1902,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 homeCacheLoaded = true
                 homeCache = HomeCacheCodec.decode(raw)
                 // 源先恢复、缓存后到：首页还空着/加载中就先把缓存顶上
-                if (homeBooks.isEmpty() && homeSections.all { it.books.isEmpty() }) {
+                if (homeBooks.isEmpty()) {
                     applyHomeCache()
                 }
             }
@@ -1925,27 +1923,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             homePage = 1
             shown = true
         }
-        if (homeSections.isEmpty() && cache.sections.isNotEmpty()) {
-            val declared = source.module.extensions?.sections
-                ?.filter { it.style != "banner" } ?: emptyList()
-            declared.forEach { section ->
-                val state = SectionState(section)
-                cache.sections[section.id]?.let { books ->
-                    state.books.addAll(books)
-                    books.forEach { bookCache[it.id] = it }
-                    shown = true
-                }
-                homeSections += state
-            }
-        } else {
-            homeSections.forEach { state ->
-                if (state.books.isEmpty()) {
-                    cache.sections[state.section.id]?.let { books ->
-                        state.books.addAll(books)
-                        books.forEach { bookCache[it.id] = it }
-                        shown = true
-                    }
-                }
+        if (!shown) {
+            // 旧版缓存只有分区书目：拿第一分区先顶上首帧，刷新后换成单网格数据
+            cache.sections.values.firstOrNull { it.isNotEmpty() }?.let { books ->
+                homeBooks.clear(); homeBooks.addAll(books)
+                books.forEach { bookCache[it.id] = it }
+                homePage = 1
+                shown = true
             }
         }
         if (shown) {
@@ -1958,18 +1942,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun homeStampOf(source: InstalledSource): String =
         "${source.key}|${source.version}|${source.packagePath}"
 
-    /** 首页取书成功后落盘（分区+分类一起存，下次冷启动先显） */
+    /** 首页取书成功后落盘（单网格分类书目，下次冷启动先显） */
     private fun saveHomeCache() {
         val source = currentSource ?: return
-        val sections = homeSections.associate { it.section.id to it.books.toList() }
-            .filterValues { it.isNotEmpty() }
-        if (homeBooks.isEmpty() && sections.isEmpty()) return
+        if (homeBooks.isEmpty()) return
         val data = HomeCacheData(
             stamp = homeStampOf(source),
             savedAtMs = System.currentTimeMillis(),
             categoryId = homeCategory?.id,
             books = homeBooks.toList(),
-            sections = sections,
+            sections = emptyMap(),
         )
         homeCache = data
         viewModelScope.launch { settingsStore.saveHomeCache(HomeCacheCodec.encode(data)) }
@@ -1978,22 +1960,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val homeCategories: List<DiscoverCategory>
         get() = currentSource?.module?.categories ?: emptyList()
 
-    /** 当前源声明了 x-rumi 首页分区（banner 不算） */
-    val homeHasSections: Boolean
-        get() = currentSource?.module?.extensions?.sections
-            ?.any { it.style != "banner" } == true
+    /** 首页默认分类（「热门推荐」胶囊对应它）：优先推荐/热门类真分类，否则第一个 */
+    val homeDefaultCategory: DiscoverCategory?
+        get() = homeDefaultCategoryOf(homeCategories)
 
-    /**
-     * 首页分类标签（搜索框下方一行，用户 2026-12-24）：
-     * 分区源默认未选分类=「全部」看分区，点分类标签真过滤到该分类网格；
-     * 无分区源恒为分类网格。分区标题行不再重复标签。
-     */
-    var homeCategorySelected by mutableStateOf(false)
-        private set
-
-    /** 首页现在显示分类网格（而非分区） */
-    val homeShowCategoryGrid: Boolean
-        get() = !homeHasSections || homeCategorySelected
+    /** 当前是否停在默认分类（热门推荐选中态） */
+    val homeOnDefaultCategory: Boolean
+        get() = homeCategory?.id != null && homeCategory?.id == homeDefaultCategory?.id
 
     /** 省积分：当前源是付费插件时首页不自动取书，等用户点「加载首页」 */
     var homeManualLoad by mutableStateOf(false)
@@ -2006,10 +1979,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (stamp == homeSourceStamp) return
         homeSourceStamp = stamp
-        homeCategorySelected = false
-        homeCategory = source?.module?.categories?.firstOrNull()
+        homeCategory = homeDefaultCategoryOf(source?.module?.categories ?: emptyList())
         homeBooks.clear()
-        homeSections.clear()
         homeError = null
         homeEndReached = false
         homePage = 0
@@ -2018,17 +1989,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pointsSaverApplies(source)) {
             // 付费插件不自动 discover 扣分；有缓存先看缓存，手动点才刷新
             homeManualLoad = !shownCache
-            sectionJobs.values.forEach { it.cancel() }
-            sectionJobs.clear()
             return
         }
         homeManualLoad = false
         // 缓存新鲜（10 分钟内）不取书；过期后台刷新替换，界面不转圈
         if (shownCache && homeCache?.isFresh(System.currentTimeMillis()) == true) return
-        loadHomeSections(source, keepCached = shownCache)
-        if (source != null && homeCategory != null &&
-            homeSections.all { it.books.isEmpty() }
-        ) {
+        if (source != null && homeCategory != null) {
             loadHomePage(reset = true, silent = shownCache)
         }
     }
@@ -2037,37 +2003,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadHomeManually() {
         val source = currentSource ?: return
         homeManualLoad = false
-        loadHomeSections(source)
-        if (homeCategory != null && homeSections.isEmpty()) {
-            loadHomePage(reset = true)
-        }
+        if (homeCategory != null) loadHomePage(reset = true)
     }
 
     fun selectHomeCategory(category: DiscoverCategory) {
-        val already = homeCategorySelected && category.id == homeCategory?.id
-        homeCategorySelected = true
+        val already = category.id == homeCategory?.id
         homeCategory = category
         homeManualLoad = false
         if (already && homeBooks.isNotEmpty()) return
+        // 切分类回顶部看新网格，不停在旧分类的深滚动位置
+        viewModelScope.launch { runCatching { homeListState.scrollToItem(0) } }
         loadHomePage(reset = true)
     }
 
-    /** 分类标签行「全部」：回分区首页（分区数据保留，不重复取书扣分） */
+    /** 「热门推荐」胶囊：回默认分类单网格（已在该分类且有书不重复取） */
     fun selectHomeAll() {
-        if (!homeCategorySelected) return
-        homeCategorySelected = false
-        if (homeSections.isEmpty() && !homeManualLoad) {
-            loadHomeSections(currentSource)
-        }
+        val def = homeDefaultCategory ?: return
+        selectHomeCategory(def)
     }
 
     fun retryHome() = loadHomePage(reset = true)
-
-    /** 首页「查看全部」：进当前分类全部列表（同 homeBooks 分页数据，不切分类） */
-    fun openCategoryList() {
-        if (homeCategory == null) return
-        screen = Screen.CategoryList
-    }
 
     fun loadMoreHome() {
         if (homeLoading || homeLoadingMore || homeEndReached) return
@@ -2119,79 +2074,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             homeLoadingMore = false
             if (result.isSuccess && reset) saveHomeCache()
         }
-    }
-
-    // ---- 首页分区（x-rumi sections；无声明走上面页签逻辑不变）----
-    class SectionState(val section: HomeSection) {
-        var tabIndex by mutableStateOf(0)
-        val books = mutableStateListOf<Book>()
-        var loading by mutableStateOf(false)
-        var error by mutableStateOf<String?>(null)
-        val categoryId: String?
-            get() = section.tabs.getOrNull(tabIndex)?.categoryId ?: section.categoryId
-    }
-
-    val homeSections = mutableStateListOf<SectionState>()
-    private var sectionJobs = mutableMapOf<String, Job>()
-
-    private fun loadHomeSections(source: InstalledSource?, keepCached: Boolean = false) {
-        sectionJobs.values.forEach { it.cancel() }
-        sectionJobs.clear()
-        if (!keepCached) homeSections.clear()
-        // banner 按用户偏好不渲染（轮播图已去掉）
-        val declared = source?.module?.extensions?.sections
-            ?.filter { it.style != "banner" } ?: emptyList()
-        if (source == null || declared.isEmpty()) return
-        declared.forEach { section ->
-            val state = homeSections.firstOrNull { it.section.id == section.id }
-                ?: SectionState(section).also { homeSections += it }
-            loadSection(source, state)
-        }
-    }
-
-    private fun loadSection(source: InstalledSource, state: SectionState) {
-        val categoryId = state.categoryId ?: return
-        sectionJobs[state.section.id]?.cancel()
-        state.loading = state.books.isEmpty()
-        state.error = null
-        sectionJobs[state.section.id] = viewModelScope.launch {
-            countPaidCall(source)
-            val result = runCatching { engine.discover(source, categoryId, 1) }
-            if (currentSource?.key != source.key || state.categoryId != categoryId) {
-                state.loading = false
-                return@launch
-            }
-            result.onSuccess { books ->
-                books.forEach { bookCache[it.id] = it }
-                state.books.clear()
-                state.books.addAll(books.take(state.section.limit))
-            }.onFailure {
-                if (state.books.isEmpty()) state.error = friendlyError(it)
-            }
-            state.loading = false
-            if (result.isSuccess) saveHomeCache()
-        }
-    }
-
-
-    fun retrySection(state: SectionState) {
-        currentSource?.let { loadSection(it, state) }
-    }
-
-    /** 分区「查看全部」：进对应分类全部列表（分页 discover，返回回来处） */
-    fun openSectionMore(state: SectionState) {
-        val section = state.section
-        val categoryId = when {
-            section.moreFollowsTab -> state.categoryId
-            else -> section.moreCategoryId ?: state.categoryId
-        } ?: return
-        val title = section.moreTitle
-            ?: section.tabs.getOrNull(state.tabIndex)?.title
-            ?: homeCategories.firstOrNull { it.id == categoryId }?.name
-            ?: section.title
-        homeCategory = DiscoverCategory(categoryId, title)
-        loadHomePage(reset = true)
-        screen = Screen.CategoryList
     }
 
     /** 当前分类排序小字（x-rumi sort 声明；未声明不显示） */

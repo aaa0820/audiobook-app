@@ -48,14 +48,10 @@ class BackLogicTest {
             Screen.Home,
             BackLogic.target(Screen.Search, Screen.Home, null, null),
         )
-        // 分类全部列表返回回首页；详情从分类列表进返回回分类列表
+        // 详情从首页进返回回首页（首页单网格，无分类全部列表页）
         assertEquals(
             Screen.Home,
-            BackLogic.target(Screen.CategoryList, Screen.Home, null, null),
-        )
-        assertEquals(
-            Screen.CategoryList,
-            BackLogic.target(Screen.Detail, Screen.Home, Screen.CategoryList, null),
+            BackLogic.target(Screen.Detail, Screen.Home, Screen.Home, null),
         )
         // 插件/设置/等级回来处底栏页：首页进回首页，我的进回我的；成就回等级；登录回插件
         for (sub in listOf(
