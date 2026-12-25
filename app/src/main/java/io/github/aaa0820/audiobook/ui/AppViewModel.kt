@@ -97,6 +97,7 @@ import io.github.aaa0820.audiobook.source.YqpModule
 import io.github.aaa0820.audiobook.source.YqpParser
 import io.github.aaa0820.audiobook.source.assignSourcesThenRecover
 import io.github.aaa0820.audiobook.source.restoreEachSafely
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -124,6 +125,12 @@ const val SKIP_ANALYSIS_DELAY_MS = 6_000L
 
 /** 落盘目录过期后台刷新延迟：先让用户看目录/点播，刷新低优先级垫底 */
 const val DETAIL_REFRESH_DELAY_MS = 3_000L
+
+/** 首页分类缓存新鲜期：看过的分类 10 分钟内切回零请求 */
+const val HOME_CATEGORY_CACHE_MS = 10 * 60 * 1000L
+
+/** 首页首批揭示行数（3 列×6 行=18 本）：滚动到哪揭示到哪，没看的不提前渲染/拉页 */
+const val HOME_REVEAL_ROWS = 6
 
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
@@ -1888,6 +1895,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var homePage = 0
     private var homeJob: Job? = null
+
+    /**
+     * 分区懒加载（2026-12-25 用户「分区先加载一部分，看的话再缓冲」）：
+     * 首页只拉当前看的分类，没点开的分类零请求；看过的分类缓存 10 分钟，
+     * 切回去直接显不重复拉源，过期才后台静默刷新。key=源标识|分类id。
+     */
+    private data class HomeCategoryCache(
+        val books: List<Book>,
+        val page: Int,
+        val endReached: Boolean,
+        val savedAtMs: Long,
+    )
+
+    private val homeCategoryCache = mutableMapOf<String, HomeCategoryCache>()
+
+    private fun homeCategoryCacheKey(source: InstalledSource, categoryId: String): String =
+        "${homeStampOf(source)}|$categoryId"
+
+    private fun stashHomeCategoryCache() {
+        val source = currentSource ?: return
+        val category = homeCategory ?: return
+        if (homeBooks.isEmpty()) return
+        homeCategoryCache[homeCategoryCacheKey(source, category.id)] = HomeCategoryCache(
+            books = homeBooks.toList(),
+            page = homePage.coerceAtLeast(1),
+            endReached = homeEndReached,
+            savedAtMs = System.currentTimeMillis(),
+        )
+    }
     /** 首页当前数据对应的源标识（key+版本+包路径），源切换/更新时重拉 */
     private var homeSourceStamp: String? = null
 
@@ -1979,6 +2015,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (stamp == homeSourceStamp) return
         homeSourceStamp = stamp
+        // 换源/源更新后旧分类缓存作废，不串书
+        homeCategoryCache.keys.retainAll { key ->
+            source != null && key.startsWith(homeStampOf(source) + "|")
+        }
         homeCategory = homeDefaultCategoryOf(source?.module?.categories ?: emptyList())
         homeBooks.clear()
         homeError = null
@@ -2008,11 +2048,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectHomeCategory(category: DiscoverCategory) {
         val already = category.id == homeCategory?.id
+        if (!already) stashHomeCategoryCache()
         homeCategory = category
         homeManualLoad = false
         if (already && homeBooks.isNotEmpty()) return
         // 切分类回顶部看新网格，不停在旧分类的深滚动位置
         viewModelScope.launch { runCatching { homeListState.scrollToItem(0) } }
+        // 看过的分类先显缓存：10 分钟内零请求，过期后台静默刷新替换
+        val source = currentSource
+        val cached = source?.let {
+            homeCategoryCache[homeCategoryCacheKey(it, category.id)]
+        }
+        if (cached != null && cached.books.isNotEmpty()) {
+            homeJob?.cancel()
+            homeBooks.clear(); homeBooks.addAll(cached.books)
+            cached.books.forEach { bookCache[it.id] = it }
+            homePage = cached.page
+            homeEndReached = cached.endReached
+            homeLoading = false
+            homeLoadingMore = false
+            homeError = null
+            val fresh = System.currentTimeMillis() - cached.savedAtMs < HOME_CATEGORY_CACHE_MS
+            if (!fresh && !pointsSaverApplies(source)) {
+                loadHomePage(reset = true, silent = true)
+            }
+            return
+        }
         loadHomePage(reset = true)
     }
 
@@ -2072,6 +2133,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             homeLoading = false
             homeLoadingMore = false
+            if (result.isSuccess) stashHomeCategoryCache()
             if (result.isSuccess && reset) saveHomeCache()
         }
     }
@@ -2282,6 +2344,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var detailLoading by mutableStateOf(false)
         private set
+    /** 部分目录已先显、剩余补全中（真分页续块/全量映射剩余） */
+    var detailPartialLoading by mutableStateOf(false)
+        private set
+    /** 本次详情完整目录的等待句柄：点到未补全的集/续播超界时等它，不重复拉源 */
+    private var detailCompletion: CompletableDeferred<Triple<Book, List<Chapter>, Boolean>>? = null
     var detailError by mutableStateOf<String?>(null)
         private set
     /** 目录倒序展示（初值跟源 chapterOrderDesc，用户可切换） */
@@ -2312,6 +2379,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             detailJob?.cancel()
             detailChapters = cachedChapters
             detailLoading = false
+            detailPartialLoading = false
             detailError = null
             preResolveDetailChapter(detailBook ?: book, cachedChapters)
             return
@@ -2356,8 +2424,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailJob?.cancel()
         detailRefreshJob?.cancel()
         detailLoading = true
+        detailPartialLoading = false
         detailError = null
         detailChapters = emptyList()
+        val completion = CompletableDeferred<Triple<Book, List<Chapter>, Boolean>>()
+        detailCompletion = completion
         detailJob = viewModelScope.launch {
             // 落盘缓存先显：重启/隔天再进同书，目录秒出不等源抓章；
             // 过期且免费源后台低优先级静默刷新，付费源不自动刷新扣分
@@ -2368,6 +2439,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     detailChapters = disk.chapters
                     detailDescOrder = disk.chapterOrderDesc
                     detailLoading = false
+                    detailPartialLoading = false
+                    completion.complete(Triple(disk.book, disk.chapters, disk.chapterOrderDesc))
                     detailError = null
                     bookCache[disk.book.id] = disk.book
                     chaptersCache[disk.book.id] = disk.chapters
@@ -2382,7 +2455,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             // 源 details 抛任何 Throwable（含 Error）都进错误态可重试，不闪退
             val result = try {
-                Result.success(fetchDetail(book, forceNetwork = forceNetwork))
+                Result.success(
+                    fetchDetail(
+                        book,
+                        forceNetwork = forceNetwork,
+                        onPartial = { (fullBook, chapters, desc) ->
+                            // 部分目录先显（详情头+首批集），补全后整表替换；
+                            // 回调在源线程，切主线程改状态，且只增不减防乱序覆盖
+                            viewModelScope.launch(Dispatchers.Main) {
+                                if (detailBook?.id == book.id && detailLoading &&
+                                    chapters.size > detailChapters.size
+                                ) {
+                                    detailBook = fullBook
+                                    detailChapters = chapters
+                                    detailDescOrder = desc
+                                    detailPartialLoading = true
+                                }
+                            }
+                        },
+                    ),
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -2396,11 +2488,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 detailBook = fullBook
                 detailChapters = chapters
                 detailDescOrder = desc
+                completion.complete(Triple(fullBook, chapters, desc))
+                // 补全前已点播：播放列表从部分前缀换成完整目录，当前集 index 不变
+                if (playerBook?.id == book.id && playerChapters.size < chapters.size) {
+                    playerChapters = chapters
+                    chaptersCache[book.id] = chapters
+                    schedulePrefetch()
+                }
                 preResolveDetailChapter(fullBook, chapters)
             }.onFailure {
                 detailError = friendlyError(it)
+                completion.completeExceptionally(it)
             }
             detailLoading = false
+            detailPartialLoading = false
         }
     }
 
@@ -2437,6 +2538,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         book: Book,
         forceNetwork: Boolean = false,
         priority: JsPriority? = null,
+        onPartial: ((Triple<Book, List<Chapter>, Boolean>) -> Unit)? = null,
     ): Triple<Book, List<Chapter>, Boolean> {
         // 未显式指定时继承调用方优先级（预取/追更的低优先级不被详情顶成高），
         // 都没有才默认高（用户正在等目录）
@@ -2454,8 +2556,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         countPaidCall(source)
-        val (fullBook, chapters, desc) = withContext(Dispatchers.Default + effectivePriority) {
-            val detail = engine.details(source, book)
+        // 规范化：正序+index 重编；部分目录保留已知总集数，详情头不跳动
+        fun normalize(detail: io.github.aaa0820.audiobook.source.BookDetail): Triple<Book, List<Chapter>, Boolean> {
             val ordered = if (detail.chapterOrderDesc) {
                 detail.chapters.reversed()
             } else {
@@ -2463,17 +2565,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val mapped = ordered.mapIndexed { i, ch -> ch.copy(index = i) }
             val full = detail.book.copy(
-                chapterCount = if (mapped.isNotEmpty()) mapped.size
-                else detail.book.chapterCount,
+                chapterCount = when {
+                    !detail.complete -> maxOf(mapped.size, detail.book.chapterCount, book.chapterCount)
+                    mapped.isNotEmpty() -> mapped.size
+                    else -> detail.book.chapterCount
+                },
             )
-            Triple(full, mapped, detail.chapterOrderDesc)
+            return Triple(full, mapped, detail.chapterOrderDesc)
+        }
+        val (fullBook, chapters, desc) = withContext(Dispatchers.Default + effectivePriority) {
+            val detail = engine.details(
+                source = source,
+                book = book,
+                // 部分只转发正序前缀；不进 chaptersCache/落盘，完整返回才缓存
+                onPartial = onPartial?.let { callback ->
+                    { partial: io.github.aaa0820.audiobook.source.BookDetail ->
+                        if (!partial.complete && !partial.chapterOrderDesc &&
+                            partial.chapters.isNotEmpty()
+                        ) {
+                            callback(normalize(partial))
+                        }
+                    }
+                },
+                // 付费源禁止真分页增加请求次数（省积分）：一次全量+增量映射
+                allowPaging = !source.paid,
+            )
+            normalize(detail)
         }
         bookCache[fullBook.id] = fullBook
         chaptersCache[fullBook.id] = chapters
         // 落盘供下次秒开（后台写，不拖慢本次展示）
         viewModelScope.launch(Dispatchers.IO) {
             detailDiskCache.save(
-                DetailCacheData(fullBook, chapters, desc, System.currentTimeMillis()),
+                DetailCacheData(fullBook, chapters, desc, System.currentTimeMillis(), complete = true),
             )
         }
         return Triple(fullBook, chapters, desc)
@@ -2644,13 +2768,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: shelf.firstOrNull { it.key == bookId }?.toBook()
             ?: history.firstOrNull { it.bookKey == bookId }?.toBook()
             ?: return null
-        val chapters = chaptersCache[bookId]?.takeIf { it.isNotEmpty() }
+        val partialHere = detailPartialLoading && detailBook?.id == bookId
+        var chapters = chaptersCache[bookId]?.takeIf { it.isNotEmpty() }
             ?: detailChapters.takeIf { detailBook?.id == bookId && it.isNotEmpty() }
-                ?.also { chaptersCache[bookId] = it.toList() }
+                // 部分前缀不进完整缓存，否则后续误认目录已全
+                ?.also { if (!partialHere) chaptersCache[bookId] = it.toList() }
             ?: playerChapters.takeIf { playerBook?.id == bookId && it.isNotEmpty() }
-                ?.also { chaptersCache[bookId] = it.toList() }
-            ?: runCatching { fetchDetail(book).second }.getOrNull()
-            ?: return null
+                ?.also { if (!partialHere) chaptersCache[bookId] = it.toList() }
+        if (chapters == null || chapterIndex >= chapters.size) {
+            // 补全中且集还没到：等完整目录，不重复拉源（付费不重复扣分）
+            val pending = detailCompletion?.takeIf {
+                detailLoading && detailBook?.id == bookId
+            }
+            chapters = pending?.let {
+                runCatching { it.await().second }.getOrNull()
+            } ?: chapters ?: runCatching { fetchDetail(book).second }.getOrNull()
+        }
+        chapters ?: return null
         val chapter = chapters.getOrNull(chapterIndex) ?: return null
         val source = sourceByKey(book.sourceKey) ?: currentSource ?: return null
         // 已解析地址复用：付费插件 2 小时（省积分，下载/重播不重复扣分），
@@ -2727,7 +2861,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         subtitleJob?.cancel()
         skipJob?.cancel()
         if (skipStatus == SkipStatus.Analyzing) skipStatus = SkipStatus.Unknown
-        detailJob?.cancel()
+        // 同书目录补全中不取消：部分前缀先播，补全后播放列表自动换完整目录；
+        // 续块低优先级，取址高优先级可插队到块间
+        if (detailBook?.id != book.id) detailJob?.cancel()
         detailRefreshJob?.cancel()
         playerLoading = true
         scheduleBufferingSpinner()
@@ -2735,9 +2871,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 点播立即响应：图标先翻暂停态，取址/缓冲在后台，真等超 450ms 才转圈
         player = player.copy(playing = true)
         launchPlay {
-            val resolved = chapters?.takeIf { it.isNotEmpty() }
-                ?: chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
-                ?: fetchDetail(book).second
+            val partialHere = detailPartialLoading && detailBook?.id == book.id
+            val pending = detailCompletion?.takeIf {
+                detailLoading && detailBook?.id == book.id
+            }
+            val resolved = when {
+                // 点的集在已加载前缀内：立即播，不等补全
+                !chapters.isNullOrEmpty() && chapterIndex < chapters.size -> chapters
+                // 续播集还没补全到/目录未到：等完整目录，不重复拉源
+                pending != null -> runCatching { pending.await().second }.getOrNull()
+                    ?: chapters?.takeIf { it.isNotEmpty() }
+                    ?: fetchDetail(book).second
+                !chapters.isNullOrEmpty() -> chapters
+                else -> chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
+                    ?: fetchDetail(book).second
+            }
             startChapter(
                 book, resolved, chapterIndex, positionSec,
                 applyRewind = positionSec > 0,
@@ -2783,7 +2931,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         playerBook = book
         playerChapters = chapters
-        chaptersCache[book.id] = chapters
+        // 部分前缀不进完整缓存；补全完成时 loadDetail 会换完整目录并缓存
+        if (!(detailPartialLoading && detailBook?.id == book.id)) {
+            chaptersCache[book.id] = chapters
+        }
         bookCache[book.id] = book
         playerChapterTitle = chapter.title
         val startSec = if (applyRewind && positionSec > 0) {

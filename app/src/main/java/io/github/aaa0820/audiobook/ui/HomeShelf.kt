@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -184,6 +185,29 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     val source = vm.currentSource
     val categories = vm.homeCategories
     val list = vm.homeBooks
+    // 分区懒加载（2026-12-25 用户「先加载一部分，看的话再缓冲」）：
+    // 首批只揭示 6 行（18 本），滚动接近揭示尾部才多揭示 6 行；
+    // 揭示完当前页且滚近底部才拉下一页。短页时脚部在首屏露头
+    // 不再自动拉第二页，没看的内容零请求、零封面加载。
+    var revealRows by remember(source?.key, vm.homeCategory?.id) {
+        mutableStateOf(HOME_REVEAL_ROWS)
+    }
+    LaunchedEffect(vm.homeListState, source?.key, vm.homeCategory?.id) {
+        snapshotFlow {
+            vm.homeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }.collect { lastVisible ->
+            // item0 是顶栏+分类头，其后是书行；lastVisible-1≈最后可见书行
+            val lastRow = lastVisible - 1
+            val totalRows = (vm.homeBooks.size + 2) / 3
+            if (lastRow >= revealRows - 2 && revealRows < totalRows) {
+                revealRows = minOf(revealRows + HOME_REVEAL_ROWS, totalRows)
+            } else if (revealRows >= totalRows && totalRows > 0 &&
+                lastRow >= totalRows - 2 && !vm.homeEndReached
+            ) {
+                vm.loadMoreHome()
+            }
+        }
+    }
     LazyColumn(
         state = vm.homeListState,
         modifier = Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg),
@@ -364,7 +388,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
             // 3 列紧凑封面网格（chunked 行排，避免嵌套懒加载网格）
-            items(list.chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
+            items(list.chunked(3).take(revealRows), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     rowBooks.forEach { book ->
                         HomeBookCard(
@@ -378,10 +402,8 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
             }
             if (list.isNotEmpty()) {
                 item {
-                    // 滚到底自动加载下一页
-                    LaunchedEffect(list.size, vm.homeEndReached) {
-                        if (!vm.homeEndReached) vm.loadMoreHome()
-                    }
+                    // 下一页只由滚动接近底部触发（见上方揭示窗口），
+                    // 脚部被预取组合时不再自动拉页
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

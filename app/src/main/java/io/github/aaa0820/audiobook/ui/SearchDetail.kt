@@ -650,6 +650,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         chapters = vm.detailChapters,
         padding = padding,
         loading = vm.detailLoading,
+        partialLoading = vm.detailPartialLoading,
         error = vm.detailError,
         descOrder = vm.detailDescOrder,
         shelfAdded = shelfItem != null,
@@ -683,6 +684,8 @@ fun DetailContent(
     chapters: List<Chapter>,
     padding: PaddingValues,
     loading: Boolean = false,
+    /** 部分目录已先显、剩余补全中：尾部提示已加载集数，不遮挡已出目录 */
+    partialLoading: Boolean = false,
     error: String? = null,
     descOrder: Boolean = false,
     shelfAdded: Boolean = false,
@@ -728,7 +731,14 @@ fun DetailContent(
         .filter { it != book.sourceName && it != book.category && it != paidTag }
         .distinct()
     val introText = cleanBookIntro(book.intro)
-    val episodeCount = if (chapters.isNotEmpty()) chapters.size else book.chapterCount
+    // 补全中先显源报总数（不随已加载集数跳动），完整后以实际集数为准
+    val episodeCount = if (partialLoading) {
+        maxOf(book.chapterCount, chapters.size)
+    } else if (chapters.isNotEmpty()) {
+        chapters.size
+    } else {
+        book.chapterCount
+    }
     // 播放量只在详情页显示（2026-12-25 用户更正），源给真数据才显示
     val playsText = detailPlaysText(book.playsCount, book.plays)
 
@@ -951,7 +961,7 @@ fun DetailContent(
                 }
             }
 
-            if (loading) {
+            if (loading && chapters.isEmpty()) {
                 item {
                     Column(
                         Modifier.fillMaxWidth().background(Palette.HomeBg)
@@ -1012,6 +1022,42 @@ fun DetailContent(
                     onPlay = { onPlay(ch.index, 0, chapters) },
                     onToggleDownload = { onToggleDownload(ch) },
                 )
+            }
+
+            if (partialLoading) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().background(Palette.HomeBg)
+                            .padding(vertical = 18.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = accentColor,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "目录加载中，已加载 ${chapters.size} 集…",
+                            color = Palette.Muted, fontSize = 13.sp,
+                        )
+                    }
+                }
+            } else if (error != null && chapters.isNotEmpty()) {
+                item {
+                    Box(
+                        Modifier.fillMaxWidth().background(Palette.HomeBg)
+                            .clickable { onRetry() }
+                            .padding(vertical = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "剩余目录加载失败，点此重试",
+                            color = Palette.Muted, fontSize = 13.sp,
+                        )
+                    }
+                }
             }
 
             item {

@@ -35,10 +35,40 @@ import io.github.aaa0820.audiobook.data.Chapter
  *
  * 错误一律抛中文 IllegalStateException（带源名+入口+原始 message 截断），UI 直接展示。
  */
+/**
+ * 目录部分加载（2026-12-25 用户「第一次不能只缓冲一部分目录吗」）：
+ * 能真分页的源（MusicFree getAlbumInfo/getPlaylistInfo 带 page+isEnd）
+ * 首块拉够约 100 集先回调显示，续块低优先级补全；一次全量返回的源
+ * （yqp JS details 同步全量、声明式单请求）收到后先映射首批 60 集回调，
+ * 再补全剩余映射。onPartial 回调的永远是正序前缀（index=正序位置），
+ * 倒序源不发部分（前缀位置对不上正序 index，宁可等全量）。
+ * 部分结果只供展示，绝不进内存/落盘缓存冒充完整目录。
+ */
+object DetailPartial {
+    /** 全量返回后先映射渲染的首批集数（约 7 屏，与 UI reveal 首批一致） */
+    const val FIRST_BATCH = 60
+
+    /** 真分页首块目标集数：拉够这么多就先显示，不等全部页 */
+    const val FIRST_PAGE_TARGET = 100
+
+    /** 真分页续块集数：一块一低优先级任务，点播取址可插队到块间 */
+    const val CHUNK = 500
+}
+
 interface SourceEngine {
     suspend fun search(source: InstalledSource, keyword: String, page: Int): List<Book>
     suspend fun discover(source: InstalledSource, categoryId: String, page: Int): List<Book>
-    suspend fun details(source: InstalledSource, book: Book): BookDetail
+
+    /**
+     * 拉详情目录。onPartial 非空时部分目录先回调（正序前缀），返回值仍是完整目录；
+     * allowPaging=false（付费源）禁止真分页增加请求次数，保持一次全量+增量映射。
+     */
+    suspend fun details(
+        source: InstalledSource,
+        book: Book,
+        onPartial: ((BookDetail) -> Unit)? = null,
+        allowPaging: Boolean = false,
+    ): BookDetail
     suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource
 
     /** 字幕/文稿行；源没实现 subtitles 入口（或声明式模块）时返回空列表，不报错 */
@@ -50,6 +80,8 @@ data class BookDetail(
     val chapters: List<Chapter>,
     /** true = 章节列表是倒序（最新在前），列表保持源顺序，展示顺序由 UI 决定 */
     val chapterOrderDesc: Boolean,
+    /** false = 部分目录（正序前缀，补全中），只展示不缓存 */
+    val complete: Boolean = true,
 )
 
 data class AudioSource(

@@ -18,6 +18,8 @@ data class DetailCacheData(
     val chapters: List<Chapter>,
     val chapterOrderDesc: Boolean,
     val savedAtMs: Long,
+    /** 只存完整目录：部分加载的正序前缀不落盘冒充完整（2026-12-25） */
+    val complete: Boolean = true,
 ) {
     fun isFresh(nowMs: Long): Boolean = nowMs - savedAtMs in 0 until FRESH_MS
 
@@ -35,6 +37,7 @@ object DetailCacheCodec {
         root.put("sourceKey", data.book.sourceKey)
         root.put("savedAt", data.savedAtMs)
         root.put("desc", data.chapterOrderDesc)
+        root.put("complete", if (data.complete) 1 else 0)
         root.put("book", data.book.toJson())
         // 章节用紧凑数组存：[title,durationSec,url,urlAsIs,publishedAt,paid,vip,paidState]
         // 1501 集约 200KB，解析快、占盘小；index 按顺序重编
@@ -59,6 +62,8 @@ object DetailCacheCodec {
             val root = JSONObject(raw)
             val book = root.optJSONObject("book")?.toBook() ?: return null
             if (book.id.isBlank() || book.id != root.optString("bookId")) return null
+            // 部分目录不认（旧缓存无 complete 字段按完整处理）
+            if (root.has("complete") && root.optInt("complete") == 0) return null
             val arr = root.optJSONArray("chapters") ?: return null
             if (arr.length() == 0 || arr.length() > 20_000) return null
             val chapters = ArrayList<Chapter>(arr.length())
@@ -135,7 +140,7 @@ class DetailDiskCache(private val dir: File) {
 
     fun save(data: DetailCacheData) {
         runCatching {
-            if (data.chapters.isEmpty()) return
+            if (data.chapters.isEmpty() || !data.complete) return
             dir.mkdirs()
             val target = fileFor(data.book.id)
             val tmp = File(dir, target.name + ".tmp")

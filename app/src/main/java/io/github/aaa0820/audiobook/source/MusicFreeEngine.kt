@@ -138,7 +138,19 @@ object MusicFreeEngine {
         return mapItemBooks(source, result.optJSONArray("data"), mfType)
     }
 
-    suspend fun details(source: InstalledSource, book: Book): BookDetail {
+    /**
+     * 详情目录。MusicFree 专辑/歌单接口本就带 page+isEnd 分页：
+     * allowPaging（免费源）时首块拉够约 100 集先 onPartial 显示，
+     * 续块每块约 500 集低优先级补全（点播取址可插队到块间）；
+     * 付费源 allowPaging=false，一次调用内部拉全（请求次数与旧版一致），
+     * 收到后映射首批 60 集先发、剩余继续映射。
+     */
+    suspend fun details(
+        source: InstalledSource,
+        book: Book,
+        onPartial: ((BookDetail) -> Unit)? = null,
+        allowPaging: Boolean = false,
+    ): BookDetail {
         val item = parseItemJson(book.bookUrl, source)
         val mfType = item.stringOrEmpty("_mfType").ifEmpty { "album" }
         if (mfType == "music") {
@@ -159,43 +171,82 @@ object MusicFreeEngine {
                 paidState = mapped.paidState,
             )
         }
-        val result = runPlugin(
-            source = source,
-            sourceName = source.name,
-            script = loadScriptAsync(source),
-            userVariables = SourceData.settingsFor(source),
-            args = JSONObject()
+        val script = loadScriptAsync(source)
+        val userVariables = SourceData.settingsFor(source)
+        val chapters = mutableListOf<Chapter>()
+        var mapped: Book? = null
+        fun build(list: List<Chapter>, complete: Boolean): BookDetail {
+            val m = mapped ?: book
+            return SourceMapping.buildDetail(
+                sourceKey = source.key,
+                sourceName = source.name,
+                baseUrl = null,
+                original = book,
+                title = m.title,
+                author = m.author,
+                narrator = m.narrator,
+                cover = m.coverUrl ?: "",
+                description = m.intro,
+                chapters = list,
+                chapterOrderDesc = false,
+                paidState = m.paidState,
+                complete = complete,
+            )
+        }
+        // 分块循环：不分页时一块拉全（maxItems=0）；分页首块 100、续块 500 低优先
+        var startPage = 1
+        var prevSignature = ""
+        var firstChunk = true
+        while (true) {
+            val maxItems = when {
+                !allowPaging || onPartial == null -> 0
+                firstChunk -> DetailPartial.FIRST_PAGE_TARGET
+                else -> DetailPartial.CHUNK
+            }
+            val args = JSONObject()
                 .put("op", "details")
                 .put("mfType", mfType)
-                .put("item", item),
-            entry = "details",
-            budgetMs = DETAILS_BUDGET_MS,
-        )
-        val musicList = result.optJSONArray("musicList") ?: JSONArray()
-        val chapters = mutableListOf<Chapter>()
-        for (i in 0 until musicList.length()) {
-            val chapterItem = musicList.optJSONObject(i) ?: continue
-            chapters += mapChapter(chapterItem, chapters.size)
+                .put("item", item)
+                .put("startPage", startPage)
+                .put("maxItems", maxItems)
+                .put("prevSignature", prevSignature)
+            val result = if (firstChunk) {
+                runPlugin(source, source.name, script, userVariables, args, "details", DETAILS_BUDGET_MS)
+            } else {
+                // 续块垫底：用户点集取址/进别的详情先跑，不堵在补全后面
+                withContext(JsPriority.Low) {
+                    runPlugin(source, source.name, script, userVariables, args, "details", DETAILS_BUDGET_MS)
+                }
+            }
+            if (mapped == null) {
+                val metaItem = result.optJSONObject("meta") ?: item
+                mapped = mapItemBook(source.key, source.name, metaItem, mfType)
+            }
+            val musicList = result.optJSONArray("musicList") ?: JSONArray()
+            for (i in 0 until musicList.length()) {
+                val chapterItem = musicList.optJSONObject(i) ?: continue
+                chapters += mapChapter(chapterItem, chapters.size)
+                // 一次全量（付费/不分页）：映射首批 60 集先发渲染，剩余继续映射
+                if (maxItems == 0 && onPartial != null &&
+                    chapters.size == DetailPartial.FIRST_BATCH &&
+                    musicList.length() > DetailPartial.FIRST_BATCH
+                ) {
+                    onPartial(build(chapters.toList(), complete = false))
+                }
+            }
+            val isEnd = result.optBoolean("isEnd", true)
+            prevSignature = result.optString("lastSignature")
+            startPage = result.optInt("nextPage", startPage + 1)
+            firstChunk = false
+            if (isEnd || musicList.length() == 0 || chapters.size >= SourceMapping.MAX_CHAPTERS) break
+            if (chapters.isNotEmpty()) {
+                onPartial?.invoke(build(chapters.toList(), complete = false))
+            }
         }
         if (chapters.isEmpty()) {
             throw IllegalStateException("源「${source.name}」详情失败：插件没有返回章节")
         }
-        val metaItem = result.optJSONObject("meta") ?: item
-        val mapped = mapItemBook(source.key, source.name, metaItem, mfType)
-        return SourceMapping.buildDetail(
-            sourceKey = source.key,
-            sourceName = source.name,
-            baseUrl = null,
-            original = book,
-            title = mapped.title,
-            author = mapped.author,
-            narrator = mapped.narrator,
-            cover = mapped.coverUrl ?: "",
-            description = mapped.intro,
-            chapters = chapters,
-            chapterOrderDesc = false,
-            paidState = mapped.paidState,
-        )
+        return build(chapters, complete = true)
     }
 
     suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
@@ -3098,11 +3149,12 @@ async function __mfDiscover() {
   }
   return { kind: "playlist", isEnd: true, data: [] };
 }
-async function __mfCollectPages(fn, item, metaKeys) {
+async function __mfCollectPages(fn, item, metaKeys, startPage, maxItems, prevSignature) {
   var musicList = [];
   var meta = null;
-  var prevFirstSignature = null;
-  for (var page = 1; page <= 200; page++) {
+  var prevFirstSignature = prevSignature || null;
+  var firstPage = startPage > 1 ? startPage : 1;
+  for (var page = firstPage; page <= 200; page++) {
     var result = await fn.call(__mfPlugin, item, page);
     if (!result || typeof result !== "object") break;
     for (var i = 0; i < metaKeys.length; i++) {
@@ -3115,16 +3167,24 @@ async function __mfCollectPages(fn, item, metaKeys) {
     if (!pageList.length) break;
     var signature = null;
     try { signature = JSON.stringify(pageList[0]); } catch (e) { signature = null; }
-    if (page > 1 && signature !== null && signature === prevFirstSignature) break;
+    if ((page > 1 || prevSignature) && signature !== null && signature === prevFirstSignature) {
+      return { meta: meta, musicList: musicList, isEnd: true, nextPage: page, lastSignature: prevFirstSignature };
+    }
     prevFirstSignature = signature;
     musicList = musicList.concat(pageList);
     if (musicList.length >= 20000) {
       musicList = musicList.slice(0, 20000);
-      break;
+      return { meta: meta, musicList: musicList, isEnd: true, nextPage: page + 1, lastSignature: prevFirstSignature };
     }
-    if (result.isEnd !== false) break;
+    if (result.isEnd !== false) {
+      return { meta: meta, musicList: musicList, isEnd: true, nextPage: page + 1, lastSignature: prevFirstSignature };
+    }
+    // 分块：拉够目标集数就先回宿主显示，下一块从 nextPage 续拉
+    if (maxItems > 0 && musicList.length >= maxItems) {
+      return { meta: meta, musicList: musicList, isEnd: false, nextPage: page + 1, lastSignature: prevFirstSignature };
+    }
   }
-  return { meta: meta, musicList: musicList };
+  return { meta: meta, musicList: musicList, isEnd: true, nextPage: 201, lastSignature: prevFirstSignature };
 }
 async function __mfDetails() {
   var item = __mfArgs.item || {};
@@ -3133,8 +3193,11 @@ async function __mfDetails() {
     var playlistFn = __mfMethod("getPlaylistInfo") || __mfMethod("getMusicSheetInfo");
     if (playlistFn) {
       var playlistResult = await __mfCollectPages(
-        playlistFn, item, ["playlistItem", "musicSheetItem", "albumItem"]);
-      return { meta: playlistResult.meta || item, musicList: playlistResult.musicList };
+        playlistFn, item, ["playlistItem", "musicSheetItem", "albumItem"],
+        __mfArgs.startPage || 1, __mfArgs.maxItems || 0, __mfArgs.prevSignature || "");
+      return { meta: playlistResult.meta || item, musicList: playlistResult.musicList,
+        isEnd: playlistResult.isEnd, nextPage: playlistResult.nextPage,
+        lastSignature: playlistResult.lastSignature };
     }
     if (Array.isArray(item.musicList)) {
       return { meta: item, musicList: item.musicList };
@@ -3143,8 +3206,11 @@ async function __mfDetails() {
   }
   var albumFn = __mfMethod("getAlbumInfo");
   if (albumFn) {
-    var albumResult = await __mfCollectPages(albumFn, item, ["albumItem", "playlistItem"]);
-    return { meta: albumResult.meta || item, musicList: albumResult.musicList };
+    var albumResult = await __mfCollectPages(albumFn, item, ["albumItem", "playlistItem"],
+      __mfArgs.startPage || 1, __mfArgs.maxItems || 0, __mfArgs.prevSignature || "");
+    return { meta: albumResult.meta || item, musicList: albumResult.musicList,
+      isEnd: albumResult.isEnd, nextPage: albumResult.nextPage,
+      lastSignature: albumResult.lastSignature };
   }
   if (Array.isArray(item.musicList)) {
     return { meta: item, musicList: item.musicList };

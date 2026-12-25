@@ -61,7 +61,10 @@ object DeclarativeInterpreter {
         return mapSectionBooks(source, mappingSection, response)
     }
 
-    fun details(source: InstalledSource, book: Book): BookDetail {
+    fun details(
+        source: InstalledSource, book: Book,
+        onPartial: ((BookDetail) -> Unit)? = null,
+    ): BookDetail {
         val module = moduleJson(source)
         val section = module.optJSONObject("details")
             ?: throw IllegalStateException("源「${source.name}」不支持详情")
@@ -71,10 +74,10 @@ object DeclarativeInterpreter {
         val response = executeRequest(source, request, vars)
         val resolveBase = response.finalUrl.ifEmpty { source.module.baseUrl }
         section.optJSONObject("json")?.let { mapping ->
-            return mapJsonDetail(source.key, source.name, resolveBase, book, mapping, response.body)
+            return mapJsonDetail(source.key, source.name, resolveBase, book, mapping, response.body, onPartial)
         }
         section.optJSONObject("html")?.let { mapping ->
-            return mapHtmlDetail(source.key, source.name, resolveBase, book, mapping, response.body)
+            return mapHtmlDetail(source.key, source.name, resolveBase, book, mapping, response.body, onPartial)
         }
         throw IllegalStateException("源「${source.name}」详情数据格式不对")
     }
@@ -270,6 +273,26 @@ object DeclarativeInterpreter {
         return books
     }
 
+    /** 单请求全量映射中途发首批：书目字段先用卡片原值，完整映射到后整表替换 */
+    private fun emitFirstBatch(
+        sourceKey: String, sourceName: String, baseUrl: String?, original: Book,
+        chapters: List<Chapter>, total: Int, descOrder: Boolean,
+        onPartial: ((BookDetail) -> Unit)?,
+    ) {
+        if (onPartial == null || descOrder) return
+        if (chapters.size != DetailPartial.FIRST_BATCH) return
+        if (total <= DetailPartial.FIRST_BATCH) return
+        onPartial(
+            SourceMapping.buildDetail(
+                sourceKey = sourceKey, sourceName = sourceName, baseUrl = baseUrl,
+                original = original, title = original.title, author = original.author,
+                narrator = original.narrator, cover = original.coverUrl ?: "",
+                description = original.intro, chapters = chapters.toList(),
+                chapterOrderDesc = false, complete = false,
+            ),
+        )
+    }
+
     fun mapJsonDetail(
         sourceKey: String,
         sourceName: String,
@@ -277,6 +300,7 @@ object DeclarativeInterpreter {
         original: Book,
         mapping: JSONObject,
         body: String,
+        onPartial: ((BookDetail) -> Unit)? = null,
     ): BookDetail {
         val root = SourceMapping.parseJsonValue(body)
             ?: throw IllegalStateException("源详情返回格式不对")
@@ -319,6 +343,10 @@ object DeclarativeInterpreter {
                         SourceMapping.jsonPath(item, urlPath),
                     ).trim(),
                     urlAsIs = chaptersMapping.optBoolean("urlAsIs", false),
+                )
+                emitFirstBatch(
+                    sourceKey, sourceName, baseUrl, original, chapters,
+                    items.length(), chaptersMapping.optString("order") == "desc", onPartial,
                 )
             }
         }
@@ -381,6 +409,7 @@ object DeclarativeInterpreter {
         original: Book,
         mapping: JSONObject,
         body: String,
+        onPartial: ((BookDetail) -> Unit)? = null,
     ): BookDetail {
         val root = HtmlEngine.parse(body)
         fun rootField(field: String): String =
@@ -408,6 +437,10 @@ object DeclarativeInterpreter {
                     ),
                     url = fieldValueHtml(scope, chaptersMapping.opt("url") ?: "self", baseUrl).trim(),
                     urlAsIs = chaptersMapping.optBoolean("urlAsIs", false),
+                )
+                emitFirstBatch(
+                    sourceKey, sourceName, baseUrl, original, chapters,
+                    scopes.size, chaptersMapping.optString("order") == "desc", onPartial,
                 )
             }
         }

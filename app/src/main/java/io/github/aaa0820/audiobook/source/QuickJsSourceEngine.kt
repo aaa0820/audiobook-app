@@ -64,15 +64,28 @@ class QuickJsSourceEngine : SourceEngine {
         return SourceMapping.mapBookList(source.key, source.name, source.module.baseUrl, json)
     }
 
-    override suspend fun details(source: InstalledSource, book: Book): BookDetail {
-        if (source.format == "musicfree") return MusicFreeEngine.details(source, book)
+    override suspend fun details(
+        source: InstalledSource,
+        book: Book,
+        onPartial: ((BookDetail) -> Unit)?,
+        allowPaging: Boolean,
+    ): BookDetail {
+        if (source.format == "musicfree") {
+            return MusicFreeEngine.details(source, book, onPartial, allowPaging)
+        }
         if (!source.isJavascript) {
             return withSourceTimeout(source, "details") {
-                withContext(jsDispatcher) { DeclarativeInterpreter.details(source, book) }
+                withContext(jsDispatcher) {
+                    DeclarativeInterpreter.details(source, book, onPartial)
+                }
             }
         }
+        // yqp JS details 是同步全量返回（脚本内部多页抓章宿主插不进去），
+        // 只能收到后先映射首批 60 集发渲染，剩余继续映射
         val json = callJs(source, "details", ctxFields(source, book = book))
-        return SourceMapping.mapDetails(source.key, source.name, source.module.baseUrl, book, json)
+        return SourceMapping.mapDetails(
+            source.key, source.name, source.module.baseUrl, book, json, onPartial,
+        )
     }
 
     override suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {

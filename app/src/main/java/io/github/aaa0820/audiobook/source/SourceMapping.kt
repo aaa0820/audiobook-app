@@ -274,10 +274,15 @@ object SourceMapping {
 
     /* ---------------- 详情 ---------------- */
 
-    fun mapDetails(sourceKey: String, sourceName: String, baseUrl: String?, original: Book, json: String): BookDetail {
+    fun mapDetails(
+        sourceKey: String, sourceName: String, baseUrl: String?, original: Book, json: String,
+        onPartial: ((BookDetail) -> Unit)? = null,
+    ): BookDetail {
         val o = parseJsonValue(json) as? JSONObject
             ?: throw IllegalStateException("源详情返回格式不对（不是对象）")
         val chaptersArr = o.optJSONArray("chapters") ?: o.optJSONArray("episodes") ?: JSONArray()
+        val desc = o.optString("chapterOrder") == "desc" ||
+            optBooleanFlexible(o, "chapterOrderDesc")
         val chapters = mutableListOf<Chapter>()
         for (i in 0 until chaptersArr.length()) {
             val c = chaptersArr.optJSONObject(i) ?: continue
@@ -306,11 +311,35 @@ object SourceMapping {
                     else -> ""
                 },
             )
+            // 全量已到手但映射未完：正序源先把首批 60 集发出去渲染，
+            // 剩余继续映射；倒序前缀 index 对不上正序位置，不发部分
+            if (onPartial != null && !desc &&
+                chapters.size == DetailPartial.FIRST_BATCH &&
+                chaptersArr.length() > DetailPartial.FIRST_BATCH
+            ) {
+                onPartial(
+                    buildDetail(
+                        sourceKey = sourceKey,
+                        sourceName = sourceName,
+                        baseUrl = baseUrl,
+                        original = original,
+                        title = cleanBookTitle(cleanText(firstString(o, "title", "name"))),
+                        author = cleanText(firstString(o, "author")),
+                        narrator = cleanText(firstString(o, "narrator", "announcer", "anchor")),
+                        cover = firstString(o, "cover", "coverUrl", "pic", "image"),
+                        description = cleanBookIntro(
+                            cleanText(firstString(o, "description", "intro", "abstract", "desc")),
+                        ),
+                        chapters = chapters.toList(),
+                        chapterOrderDesc = false,
+                        paidState = o.optJSONObject("x")?.optString("paid")
+                            ?.takeIf { it in PAID_STATES } ?: "",
+                        complete = false,
+                    ),
+                )
+            }
         }
-        val desc = o.optString("chapterOrder") == "desc" ||
-            optBooleanFlexible(o, "chapterOrderDesc")
         return buildDetail(
-            sourceKey = sourceKey,
             sourceName = sourceName,
             baseUrl = baseUrl,
             original = original,
@@ -343,6 +372,7 @@ object SourceMapping {
         chapters: List<Chapter>,
         chapterOrderDesc: Boolean,
         paidState: String = "",
+        complete: Boolean = true,
     ): BookDetail {
         val seen = mutableSetOf<String>()
         val deduped = mutableListOf<Chapter>()
@@ -367,13 +397,18 @@ object SourceMapping {
             author = author.ifEmpty { original.author },
             narrator = narrator.ifEmpty { original.narrator },
             sourceName = sourceName.ifEmpty { original.sourceName },
-            chapterCount = deduped.size,
+            // 部分目录不覆盖已知总集数（详情头先显源报的总数，不随补全跳动）
+            chapterCount = if (complete) deduped.size
+            else maxOf(deduped.size, original.chapterCount),
             coverUrl = resolvedCover,
             intro = cleanBookIntro(description.ifEmpty { original.intro }),
             sourceKey = effectiveSourceKey,
             paidState = paidState.ifEmpty { original.paidState },
         )
-        return BookDetail(book = book, chapters = deduped, chapterOrderDesc = chapterOrderDesc)
+        return BookDetail(
+            book = book, chapters = deduped,
+            chapterOrderDesc = chapterOrderDesc, complete = complete,
+        )
     }
 
     /* ---------------- 音频 ---------------- */
