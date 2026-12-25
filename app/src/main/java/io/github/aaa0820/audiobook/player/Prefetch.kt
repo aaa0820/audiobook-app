@@ -8,6 +8,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.SimpleCache
@@ -224,13 +225,13 @@ object PrefetchCache {
      */
     fun isFullyCached(context: Context, key: String): Boolean = runCatching {
         val cache = getCache(context)
-        val length = cache.getContentLength(key)
+        val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
         length > 0 && cache.isCached(key, 0L, length)
     }.getOrDefault(false)
 
     /** 内容长度是否已知：已知却没全覆盖 = 缓存被 LRU 淘汰过一部分，不能假装全缓冲 */
     fun hasKnownContentLength(context: Context, key: String): Boolean = runCatching {
-        getCache(context).getContentLength(key) > 0
+        ContentMetadata.getContentLength(getCache(context).getContentMetadata(key)) > 0
     }.getOrDefault(false)
 }
 
