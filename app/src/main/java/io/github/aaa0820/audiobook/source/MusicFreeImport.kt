@@ -190,3 +190,64 @@ fun decodeUserVariables(json: String): List<SourceSetting> {
     }
     return out
 }
+
+/** 插件名归一：去掉「卍-」这类前缀符号与空白，供 platform 改名时同名兜底匹配 */
+fun normalizePluginName(name: String): String =
+    name.trim().lowercase()
+        .replace(Regex("^[\\p{P}\\p{S}\\s]+"), "")
+        .replace(Regex("[\\s\\-_·|]+"), "")
+
+private fun isSecretLikeSetting(s: SourceSetting): Boolean {
+    if (s.secret || s.type == "password") return true
+    val hay = (s.key + s.title).lowercase()
+    return listOf("key", "token", "secret", "密钥", "令牌").any { hay.contains(it) }
+}
+
+/**
+ * 插件更新/重导入/订阅同步时要保留的用户变量值（只返回需补写的新变量）。
+ * 旧版可能把 key 放在声明默认值里（昨天不用输、新版去掉默认就要输），
+ * 也可能改了变量名/platform；按 同key -> 同标题 -> 唯一密钥变量 迁移，
+ * 已填的新值永不覆盖。值只在本机迁移，不记录、不外传。
+ */
+fun preservedUserVariableValues(
+    oldDeclared: List<SourceSetting>,
+    oldStored: Map<String, String>,
+    newDeclared: List<SourceSetting>,
+    newStored: Map<String, String>,
+): Map<String, String> {
+    fun oldValueOf(s: SourceSetting): String? =
+        oldStored[s.key]?.takeIf { it.isNotBlank() }
+            ?: s.defaultValue?.takeIf { it.isNotBlank() }
+    val oldSecrets = oldDeclared.filter(::isSecretLikeSetting)
+        .mapNotNull { s -> oldValueOf(s)?.let { s to it } }
+    val newSecrets = newDeclared.filter(::isSecretLikeSetting)
+    val out = linkedMapOf<String, String>()
+    newDeclared.forEach { s ->
+        if (!newStored[s.key].isNullOrBlank()) return@forEach
+        val value = oldDeclared.firstOrNull { it.key == s.key }?.let(::oldValueOf)
+            ?: oldStored[s.key]?.takeIf { it.isNotBlank() }
+            ?: oldDeclared.firstOrNull {
+                normalizePluginName(it.title) == normalizePluginName(s.title) &&
+                    it.title.isNotBlank()
+            }?.let(::oldValueOf)
+            ?: if (isSecretLikeSetting(s) && newSecrets.size == 1 &&
+                oldSecrets.size == 1
+            ) {
+                oldSecrets.single().second
+            } else {
+                null
+            }
+        if (!value.isNullOrBlank()) out[s.key] = value
+    }
+    return out
+}
+
+/** 源报错是否在要用户填 API Key / 用户变量（界面给直达填写入口） */
+fun isMissingUserVariableError(message: String?): Boolean {
+    val msg = message.orEmpty()
+    if (msg.isEmpty()) return false
+    val lower = msg.lowercase()
+    return (lower.contains("api key") || lower.contains("apikey")) ||
+        msg.contains("用户变量") ||
+        (msg.contains("填写") && lower.contains("key"))
+}

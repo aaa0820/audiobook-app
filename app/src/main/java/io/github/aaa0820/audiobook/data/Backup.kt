@@ -19,6 +19,12 @@ data class BackupData(
     val history: List<HistoryEntity>,
     val settings: PlaybackSettings,
     val account: AccountState,
+    /**
+     * 自定义头像 JPEG 的 base64（随账号进备份，换机恢复头像不丢）；
+     * 空串=导出时无自定义头像（恢复时清掉），null=旧备份没有此字段
+     * （恢复时保留本机现有头像，不误清）。
+     */
+    val avatarImageBase64: String? = null,
 )
 
 object Backup {
@@ -117,11 +123,14 @@ object Backup {
             put("childLockEndMinute", s.childLockEndMinute)
             put("skipSilence", s.skipSilence)
             put("volumeBalance", s.volumeBalance)
+            put("dailyGoalMinutes", s.dailyGoalMinutes)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
             put("nickname", a.nickname)
             put("avatarColor", a.avatarColor)
+            // 头像图随备份走（base64）；null 时不写字段，与旧备份同形
+            data.avatarImageBase64?.let { put("avatarImageBase64", it) }
             put("finishedEpisodes", a.finishedEpisodes)
             put("finishedToday", a.finishedToday)
             put("shelfAddedToday", a.shelfAddedToday)
@@ -177,6 +186,7 @@ object Backup {
             childLockEndMinute = s.optInt("childLockEndMinute", d.childLockEndMinute),
             skipSilence = s.optBoolean("skipSilence", d.skipSilence),
             volumeBalance = s.optBoolean("volumeBalance", d.volumeBalance),
+            dailyGoalMinutes = s.optInt("dailyGoalMinutes", d.dailyGoalMinutes),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()
@@ -198,6 +208,11 @@ object Backup {
             history = root.optJSONArray("history").toHistory(),
             settings = settings,
             account = account,
+            avatarImageBase64 = if (a.has("avatarImageBase64")) {
+                a.optString("avatarImageBase64")
+            } else {
+                null
+            },
         )
     }
 
@@ -235,7 +250,7 @@ object Backup {
                 sourceName = o.optString("sourceName"),
                 category = o.optString("category"),
                 coverUrl = o.optString("coverUrl").ifEmpty { null },
-                coverColor = o.optLong("coverColor", 0xFF46536E),
+                coverColor = o.optLong("coverColor", 0xFFC79A4B),
                 intro = cleanBookIntro(o.optString("intro")),
                 plays = o.optString("plays"),
                 playsCount = o.optLong("playsCount"),
@@ -278,7 +293,7 @@ object Backup {
                 narrator = o.optString("narrator"),
                 sourceName = o.optString("sourceName"),
                 coverUrl = o.optString("coverUrl").ifEmpty { null },
-                coverColor = o.optLong("coverColor", 0xFF46536E),
+                coverColor = o.optLong("coverColor", 0xFFC79A4B),
                 chapterCount = o.optInt("chapterCount"),
                 chapterIndex = o.optInt("chapterIndex"),
                 chapterTitle = o.optString("chapterTitle"),

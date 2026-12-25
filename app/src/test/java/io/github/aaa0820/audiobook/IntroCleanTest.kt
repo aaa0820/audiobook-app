@@ -4,7 +4,7 @@ import io.github.aaa0820.audiobook.data.cleanBookIntro
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** 简介剥统计前缀：播放量永远不显示，集数/完结/付费已有结构化字段 */
+/** 简介剥统计前缀：播放量只详情页结构化显示、简介里不重复，集数/完结/付费已有结构化字段 */
 class IntroCleanTest {
 
     @Test

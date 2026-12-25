@@ -220,7 +220,7 @@ object YqpParser {
                         }
                     }
                 }
-                val defaultLimit = when (style) { "list" -> 5; "rank" -> 10; else -> 9 }
+                val defaultLimit = when (style) { "list" -> 5; "rank", "carousel" -> 10; else -> 9 }
                 var moreCategoryId: String? = null
                 var moreTitle: String? = null
                 var moreFollowsTab = false

@@ -68,12 +68,13 @@ class PlaybackService : MediaSessionService() {
         // 未命中走 OkHttp 上游（请求头按 URL 注册表注入，见 Prefetch.kt）
         val dataSourceFactory = PrefetchCache.cacheDataSourceFactory(this)
         player = ExoPlayer.Builder(this)
-            // 起播门槛：默认要攒 2.5 秒音频（重缓冲 5 秒）才出声，
-            // 已缓冲的集 prepare 后也要等攒够才 READY、转圈可见。
-            // 有声书码率低，降到 0.8/1.5 秒起播，最大缓冲仍 50 秒抗抖动。
+            // 起播门槛：默认要攒 2.5 秒音频（重缓冲 5 秒）才出声。
+            // 有声书码率低（32-64kbps），0.35 秒音频约 1.4-2.8KB 数据即可解码出声，
+            // 降到 0.35/0.8 秒起播（2026-12-25 用户反馈播放慢再降一档），
+            // 最小/最大缓冲 15/50 秒不变，起播后攒缓冲抗抖动不断流。
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 50_000, 800, 1_500)
+                    .setBufferDurationsMs(15_000, 50_000, 350, 800)
                     .build(),
             )
             .setRenderersFactory(EnhanceRenderersFactory(this, loudnessProcessor))

@@ -20,10 +20,19 @@ private val Context.accountStore by preferencesDataStore(name = "account")
  * 第二阶段接真实历史后种子清零：新装用户从 0 成长值 LV1 童生起步，
  * 计数随真实收听累加（原型截图的 549/LV3 是 mock 演示数字）。
  */
+/** 昵称最长字数（改名框限长，保存时同口径截断） */
+const val NICKNAME_MAX = 12
+
+/** 改名清洗：去首尾空白、限长；空名返回 null（不保存） */
+fun sanitizeNickname(raw: String): String? =
+    raw.trim().take(NICKNAME_MAX).ifEmpty { null }
+
 data class AccountState(
     val nickname: String = "听书人",
-    /** 头像底色（ARGB），编辑昵称时可换 */
-    val avatarColor: Long = 0xFF46536E,
+    /** 头像底色（ARGB），无自定义头像图时首字头像用 */
+    val avatarColor: Long = 0xFFC79A4B,
+    /** 自定义头像文件名（filesDir/avatar/ 下，见 AvatarImage）；空=首字默认头像 */
+    val avatarImage: String = "",
     val finishedEpisodes: Int = 0,
     val finishedToday: Int = 0,
     val shelfAddedToday: Int = 0,
@@ -47,6 +56,7 @@ class AccountStore(private val context: Context) {
     private object Keys {
         val nickname = stringPreferencesKey("nickname")
         val avatarColor = longPreferencesKey("avatar_color")
+        val avatarImage = stringPreferencesKey("avatar_image")
         val finished = intPreferencesKey("finished_episodes")
         val finishedToday = intPreferencesKey("finished_today")
         val shelfAddedToday = intPreferencesKey("shelf_added_today")
@@ -60,6 +70,7 @@ class AccountStore(private val context: Context) {
         AccountState(
             nickname = p[Keys.nickname] ?: seed.nickname,
             avatarColor = p[Keys.avatarColor] ?: seed.avatarColor,
+            avatarImage = p[Keys.avatarImage] ?: seed.avatarImage,
             finishedEpisodes = p[Keys.finished] ?: seed.finishedEpisodes,
             finishedToday = p[Keys.finishedToday] ?: seed.finishedToday,
             shelfAddedToday = p[Keys.shelfAddedToday] ?: seed.shelfAddedToday,
@@ -73,6 +84,7 @@ class AccountStore(private val context: Context) {
         context.accountStore.edit { p ->
             p[Keys.nickname] = state.nickname
             p[Keys.avatarColor] = state.avatarColor
+            p[Keys.avatarImage] = state.avatarImage
             p[Keys.finished] = state.finishedEpisodes
             p[Keys.finishedToday] = state.finishedToday
             p[Keys.shelfAddedToday] = state.shelfAddedToday

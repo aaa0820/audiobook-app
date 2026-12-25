@@ -6,6 +6,9 @@ import io.github.aaa0820.audiobook.source.decodeUserVariables
 import io.github.aaa0820.audiobook.source.encodeUserVariables
 import io.github.aaa0820.audiobook.source.hostOfUrl
 import io.github.aaa0820.audiobook.source.isDefaultDisabledPlugin
+import io.github.aaa0820.audiobook.source.isMissingUserVariableError
+import io.github.aaa0820.audiobook.source.normalizePluginName
+import io.github.aaa0820.audiobook.source.preservedUserVariableValues
 import io.github.aaa0820.audiobook.source.parseSubscriptionJson
 import io.github.aaa0820.audiobook.source.safeMusicFreeFileName
 import io.github.aaa0820.audiobook.source.sniffPluginFile
@@ -178,5 +181,49 @@ class MusicFreeImportTest {
         assertEquals(emptyList<SourceSetting>(), decodeUserVariables("[]"))
         assertEquals(emptyList<SourceSetting>(), decodeUserVariables("坏数据"))
         assertEquals(emptyList<SourceSetting>(), decodeUserVariables(""))
+    }
+
+    @Test
+    fun pluginUpdatePreservesUserVariables() {
+        val old = listOf(SourceSetting(key = "key", title = "API Key", type = "text", secret = true))
+        val new = listOf(SourceSetting(key = "key", title = "API Key", type = "text", secret = true))
+        // 同 platform 更新：已填值保留（补写到新声明下）
+        assertEquals(
+            mapOf("key" to "filled"),
+            preservedUserVariableValues(old, mapOf("key" to "filled"), new, emptyMap()),
+        )
+        // 变量改名：唯一密钥变量兜底迁移
+        val renamed = listOf(SourceSetting(key = "apiKey", title = "API Key", type = "text", secret = true))
+        assertEquals(
+            mapOf("apiKey" to "filled"),
+            preservedUserVariableValues(old, mapOf("key" to "filled"), renamed, emptyMap()),
+        )
+        // 旧版内置默认值（昨天不用输）、新版去掉默认：迁移旧默认值
+        val oldDefault = listOf(
+            SourceSetting(key = "key", title = "API Key", type = "text", secret = true, defaultValue = "builtin"),
+        )
+        assertEquals(
+            mapOf("key" to "builtin"),
+            preservedUserVariableValues(oldDefault, emptyMap(), new, emptyMap()),
+        )
+        // 已填的新值永不被旧值覆盖
+        assertEquals(
+            emptyMap<String, String>(),
+            preservedUserVariableValues(old, mapOf("key" to "old"), new, mapOf("key" to "new")),
+        )
+        // platform 改名同名兜底归一
+        assertEquals(normalizePluginName("懒人听书"), normalizePluginName("卍-懒人听书"))
+        assertTrue(isMissingUserVariableError("请在插件设置-用户变量中填写 API Key (key)"))
+        assertFalse(isMissingUserVariableError("网络不通"))
+    }
+
+    @Test
+    fun pluginUpdateWiringPreservesVariables() {
+        val vm = java.io.File(
+            "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
+        ).readText()
+        assertTrue(vm.contains("preservedUserVariableValues("))
+        assertTrue(vm.contains("recoverLostUserVariables(restored)"))
+        assertTrue(vm.contains("normalizePluginName(entity.name)"))
     }
 }

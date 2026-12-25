@@ -176,9 +176,13 @@ object PrefetchCache {
         }
     }
 
-    /** 上游 OkHttp 工厂：拦截器按 URL 注入源给的请求头 */
-    fun upstreamFactory(): DataSource.Factory {
-        val client = OkHttpClient.Builder()
+    /**
+     * 上游共享 OkHttp 客户端：播放与预下载共用同一连接池。
+     * 原先每次 upstreamFactory() 新建 client，预下载刚建好的 TLS 连接
+     * 播放用不上、点集还要重新握手（同 CDN 多 1-2 个 RTT）。
+     */
+    private val sharedUpstreamClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
             // 老 CDN 对 HTTP/2 支持差会直接断流，音频流走 HTTP/1.1 足够稳
             .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -202,7 +206,11 @@ object PrefetchCache {
                 }
             }
             .build()
-        return OkHttpDataSource.Factory(client)
+    }
+
+    /** 上游 OkHttp 工厂：拦截器按 URL 注入源给的请求头 */
+    fun upstreamFactory(): DataSource.Factory {
+        return OkHttpDataSource.Factory(sharedUpstreamClient)
             .setUserAgent(
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
                     "Chrome/131.0.0.0 Mobile Safari/537.36",
@@ -276,9 +284,10 @@ class PrefetchManager(private val context: Context) {
             StandaloneDatabaseProvider(context),
             PrefetchCache.getCache(context),
             PrefetchCache.upstreamFactory(),
-            Executors.newFixedThreadPool(2),
+            Executors.newFixedThreadPool(1),
         ).apply {
-            maxParallelDownloads = 2
+            // 只并行下 1 集：2 路预下载全速抢带宽，当前集起播/缓冲被拖慢
+            maxParallelDownloads = 1
             addListener(object : DownloadManager.Listener {
                 override fun onDownloadChanged(
                     downloadManager: DownloadManager,
@@ -344,10 +353,20 @@ class PrefetchManager(private val context: Context) {
         }
         if (count <= 0 || provider == null || wanted.isEmpty()) return
         scheduleJob = scope.launch {
+            // 让当前集先起播攒缓冲：预取的取址（源 JS 单线程串行）与下载
+            // 都不跟点集抢前几秒；一集几分钟，晚 3 秒预取无影响
+            kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
             val wifi = isWifi()
             for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
                 val key = PrefetchCache.cacheKey(bookId, index)
-                val audio = runCatching { provider(bookId, index) }.getOrNull()
+                // 已完整缓冲/地址未过期：不重复走源取址（JS 单线程，
+                // 重复取址会堵住用户点集的取址排队）
+                if (cachedAudio(bookId, index) != null) {
+                    onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Cached, 100f))
+                    continue
+                }
+                val audio = peekResolved(bookId, index, ADDRESS_TTL_MS)
+                    ?: runCatching { provider(bookId, index) }.getOrNull()
                     ?: continue
                 resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
                 PrefetchCache.registerHeaders(audio.url, audio.headers)
@@ -371,6 +390,12 @@ class PrefetchManager(private val context: Context) {
                 }
             }
         }
+    }
+
+    /** 用户点集取址前取消排队中的预取调度，给当前集取址让 JS 队列 */
+    fun cancelSchedule() {
+        scheduleJob?.cancel()
+        scheduleJob = null
     }
 
     /** 缓存真实占用（字节） */
@@ -554,6 +579,9 @@ class PrefetchManager(private val context: Context) {
     companion object {
         /** 直链有效期假设 10 分钟，临播超过则刷新校验 */
         const val ADDRESS_TTL_MS = 10 * 60 * 1000L
+
+        /** 预取启动延迟：当前集先起播，预取不抢取址队列与带宽 */
+        const val PREFETCH_START_DELAY_MS = 3_000L
     }
 }
 

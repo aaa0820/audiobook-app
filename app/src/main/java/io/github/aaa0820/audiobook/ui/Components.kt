@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,11 +78,11 @@ internal fun coverRequest(context: android.content.Context, book: Book, url: Str
 
 /** 封面：带请求头加载、失败自动重试 2 次；占位浅色 + 书名首字，不再深色空块 */
 @Composable
-fun Cover(book: Book, width: Dp, height: Dp, titleSize: Int = 14, modifier: Modifier = Modifier) {
+fun Cover(book: Book, width: Dp, height: Dp, titleSize: Int = 14, modifier: Modifier = Modifier, cornerRadius: Dp = 12.dp) {
     Box(
         modifier
             .then(if (width.value > 0f) Modifier.size(width, height) else Modifier)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .background(Palette.Surface2),
         contentAlignment = Alignment.Center,
     ) {
@@ -111,20 +112,21 @@ fun Cover(book: Book, width: Dp, height: Dp, titleSize: Int = 14, modifier: Modi
 
 /** 顶部只保留一个胶囊：搜索入口 */
 @Composable
-fun SearchCapsule(onClick: () -> Unit) {
+fun SearchCapsule(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(34.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(Palette.Surface2)
+            .background(Palette.Surface)
+            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("搜书名、作者、演播者", color = Palette.Muted, fontSize = 13.sp)
+        Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("搜索有声书...", color = Palette.Muted, fontSize = 12.sp)
     }
 }
 
@@ -134,7 +136,7 @@ fun SectionHead(title: String, trailing: String? = null) {
         Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (trailing != null) Text(trailing, color = Palette.Muted, fontSize = 12.sp)
     }
 }
@@ -217,11 +219,17 @@ fun SubPageHead(
 }
 
 /**
- * 假账号头像：昵称首字 + 等级头像框（框色随等级深色，等级权益的本地化妆）。
- * 无真实头像图时用首字，简单干净不堆图。
+ * 假账号头像：等级头像框（框色随等级深色）+ 自定义头像图；
+ * 无图时昵称首字 + 自选底色。图只存本机私有目录（AvatarImage）。
  */
 @androidx.compose.runtime.Composable
-fun Avatar(nickname: String, avatarColor: Long, level: io.github.aaa0820.audiobook.data.LevelDef, size: Dp) {
+fun Avatar(
+    nickname: String,
+    avatarColor: Long,
+    level: io.github.aaa0820.audiobook.data.LevelDef,
+    size: Dp,
+    avatarFile: java.io.File? = null,
+) {
     Box(
         Modifier.size(size)
             .clip(androidx.compose.foundation.shape.CircleShape)
@@ -237,6 +245,14 @@ fun Avatar(nickname: String, avatarColor: Long, level: io.github.aaa0820.audiobo
             fontSize = (size.value * 0.42f).sp,
             fontWeight = FontWeight.Bold,
         )
+        if (avatarFile != null) {
+            AsyncImage(
+                model = avatarFile,
+                contentDescription = "头像",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
     }
 }
 

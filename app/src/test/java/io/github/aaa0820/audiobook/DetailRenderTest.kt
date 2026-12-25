@@ -40,6 +40,8 @@ class DetailRenderTest {
         tags: List<String> = emptyList(),
         category: String = "",
         coverUrl: String? = null,
+        plays: String = "",
+        playsCount: Long = 0,
     ) = Book(
         id = "ximalaya|https://www.ximalaya.com/album/1",
         title = title,
@@ -51,7 +53,8 @@ class DetailRenderTest {
         coverColor = 0xFF46536E,
         coverUrl = coverUrl,
         intro = intro,
-        plays = "",
+        plays = plays,
+        playsCount = playsCount,
         rating = "",
         updated = "",
         tags = tags,
@@ -60,7 +63,7 @@ class DetailRenderTest {
     )
 
     private val chapters = listOf(
-        Chapter(0, "第1集", 840, url = "xm:1", urlAsIs = true),
+        Chapter(0, "第1集", 840, url = "xm:1", urlAsIs = true, paidState = "free"),
         Chapter(1, "第2集 ".repeat(30), 0, url = "xm:2", urlAsIs = true),
     )
 
@@ -77,7 +80,7 @@ class DetailRenderTest {
                 onPlay = { idx, _, _ -> played = idx },
             )
         }
-        composeRule.onNodeWithText("目录").assertExists() // Robolectric 小屏下目录区在首屏外，存在即渲染成功
+        composeRule.onNodeWithText("章节列表 (2集)").assertExists() // Robolectric 小屏下目录区在首屏外，存在即渲染成功
         composeRule.onNodeWithText("立即播放").assertExists()
         composeRule.onNodeWithContentDescription("返回").performClick()
         assertTrue(backed)
@@ -102,8 +105,22 @@ class DetailRenderTest {
                 padding = PaddingValues(0.dp),
             )
         }
-        composeRule.onNodeWithText("目录").assertExists() // Robolectric 小屏下目录区在首屏外，存在即渲染成功
-        composeRule.onNodeWithText("暂无简介").assertExists()
+        composeRule.onNodeWithText("章节列表 (2集)").assertExists() // Robolectric 小屏下目录区在首屏外，存在即渲染成功
+        composeRule.onNodeWithText("简介").assertDoesNotExist() // 无简介不显示该区（照 ts-agk 图）
+    }
+
+    @Test
+    fun detailShowsPlaysOnlyWithRealData() {
+        // 2026-12-25 用户更正「显示」：详情页显示播放量，源给真数据才显示
+        composeRule.setContent {
+            DetailContent(
+                book = book(playsCount = 400_000_000),
+                chapters = chapters,
+                padding = PaddingValues(0.dp),
+            )
+        }
+        composeRule.onNodeWithText("4.0亿").assertExists()
+        composeRule.onNodeWithText("2集").assertExists()
     }
 
     @Test
@@ -138,6 +155,16 @@ class DetailRenderTest {
 
 /** 纯逻辑回归：负 padding 扫描 + details 异常数据映射不崩 */
 class DetailDataTest {
+
+    @Test
+    fun detailPlaysTextFormatting() {
+        assertEquals("4.0亿", io.github.aaa0820.audiobook.ui.detailPlaysText(400_000_000, ""))
+        assertEquals("1.5万", io.github.aaa0820.audiobook.ui.detailPlaysText(15_000, ""))
+        assertEquals("999", io.github.aaa0820.audiobook.ui.detailPlaysText(999, ""))
+        assertEquals("3.2亿", io.github.aaa0820.audiobook.ui.detailPlaysText(0, "播放量：3.2亿"))
+        assertEquals(null, io.github.aaa0820.audiobook.ui.detailPlaysText(0, ""))
+        assertEquals(null, io.github.aaa0820.audiobook.ui.detailPlaysText(0, "0"))
+    }
 
     @Test
     fun noNegativePaddingAnywhere() {

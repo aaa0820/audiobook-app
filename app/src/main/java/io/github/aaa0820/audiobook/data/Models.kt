@@ -45,6 +45,8 @@ data class Chapter(
     val paid: Boolean = false,
     /** 会员集（x.vip） */
     val vip: Boolean = false,
+    /** 章节付费状态：free/paid/vip/vipFree，空=源未声明（目录徽章只认声明，不把未声明当免费） */
+    val paidState: String = "",
 )
 
 data class ShelfItem(
@@ -85,7 +87,7 @@ fun fmtTime(sec: Number): String {
 }
 
 /**
- * 简介清洗：剥掉源拼在简介开头的统计前缀（播放量永远不显示，集数/完结/付费
+ * 简介清洗：剥掉源拼在简介开头的统计前缀（播放量只详情页结构化显示、简介里不重复，集数/完结/付费
  * 已有结构化字段另行显示），只留纯简介文本。
  * 例：「播放 114.2亿 · 1754集 · 完结 · 付费 【冒泡有奖】听说…」->「【冒泡有奖】听说…」
  * 只剥开头、且统计词后必须跟分隔符/空白/下一个统计词，避免误伤

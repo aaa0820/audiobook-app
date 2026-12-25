@@ -3,6 +3,7 @@ package io.github.aaa0820.audiobook.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -30,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,8 +78,10 @@ import io.github.aaa0820.audiobook.data.fmtRelativeTime
 import io.github.aaa0820.audiobook.source.InstalledSource
 
 /**
- * 插件管理页（照 MusicFree 截图）：顶栏返回 + 标题 + 「+」添加 +「⋮」更多；
- * 列表行序号、插件名、版本·作者、能力标签、开关、› 展开详情
+ * 插件管理页（照 MusicFree 截图）：顶栏返回 + 标题 + 「+」添加 +「⋮」更多
+ * （设置入口在「我的」页，2026-12-25 用户加「我的」后插件页齿轮去掉，不重复）；
+ * 列表行照选择站源浮层：彩色圆角方短名图标+插件名粗体+一行灰说明+
+ * 开关、› 展开详情（2026-12-25 用户「插件按照这个」）
  * （描述 / 设置项 / 设为当前源 / 更新 / 删除）。
  * .yqp 源与 MusicFree 插件混排，能力标签按各自真实能力；当前源高亮。
  * 软件不带内容，插件自己添加；订阅链接加密存本机，界面只显示域名。
@@ -111,6 +116,16 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
     val density = LocalDensity.current
     LaunchedEffect(vm.sources.map { it.key }) {
         if (draggingKey == null) orderedKeys = vm.sources.map { it.key }
+    }
+    // 缺 API Key 从搜索报错直达：展开该插件的设置表单并滚到它
+    LaunchedEffect(vm.pluginFocusKey, vm.sources.map { it.key }) {
+        val focus = vm.pluginFocusKey ?: return@LaunchedEffect
+        val index = vm.sources.indexOfFirst { it.key == focus }
+        if (index >= 0) {
+            expandedKey = focus
+            vm.consumePluginFocusKey()
+            runCatching { listState.scrollToItem(index) }
+        }
     }
     val orderedSources = remember(orderedKeys, vm.sources) {
         val byKey = vm.sources.associateBy { it.key }
@@ -210,8 +225,8 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
 
     LaunchedEffect(Unit) { vm.refreshSubscriptions() }
 
-    Column(Modifier.fillMaxSize().padding(padding)) {
-        // 顶栏：返回 + 插件管理 + 「+」+「⋮」
+    Column(Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg)) {
+        // 顶栏：返回 + 插件管理 + 「+」+「⋮」（设置在「我的」页）
         Row(
             Modifier.fillMaxWidth().height(52.dp)
                 .padding(start = 8.dp, end = 8.dp),
@@ -449,7 +464,6 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     },
                     onDelete = { pendingDelete = source },
                 )
-                HorizontalDivider(color = Palette.Outline)
                 }
               }
             }
@@ -657,7 +671,7 @@ private fun PluginRow(
     onDelete: () -> Unit,
 ) {
     Column(
-        modifier.fillMaxWidth()
+        modifier.fillMaxWidth().padding(vertical = 2.dp)
             .graphicsLayer {
                 // 绘制阶段读偏移：移动只平移本行图层，零重组
                 translationY = if (dragging) {
@@ -666,21 +680,31 @@ private fun PluginRow(
                     0f
                 }
                 shadowElevation = if (dragging) 8f else 0f
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
                 clip = false
-            }
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                when {
-                    dragging -> Palette.Surface
-                    isCurrent -> Palette.PrimaryContainer
-                    else -> Color.Transparent
-                },
-            )
-            .padding(horizontal = 6.dp),
+            },
     ) {
+        // 行样式照选择站源浮层：无独立大卡片，当前源浅金底+金边框+对勾
         Row(
-            Modifier.fillMaxWidth()
+            Modifier.fillMaxWidth().height(60.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    when {
+                        dragging -> Palette.Surface
+                        isCurrent -> Palette.HomeGoldSoft
+                        else -> Color.Transparent
+                    },
+                )
+                .then(
+                    if (isCurrent) {
+                        Modifier.border(
+                            1.dp, Palette.HomeGold.copy(alpha = 0.55f),
+                            RoundedCornerShape(14.dp),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 // 长按整行拖动排序（批量管理时禁用）；手柄可直接拖，见行尾
                 .pointerInput(source.key, batchMode) {
                     if (!batchMode) {
@@ -695,7 +719,7 @@ private fun PluginRow(
                     }
                 }
                 .clickable(onClick = onRowClick)
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (batchMode) {
@@ -703,57 +727,49 @@ private fun PluginRow(
                     checked = selected,
                     onCheckedChange = { onRowClick() },
                     colors = CheckboxDefaults.colors(
-                        checkedColor = Palette.Primary,
+                        checkedColor = Palette.HomeGold,
                     ),
                     modifier = Modifier.size(36.dp),
                 )
-            } else {
+                Spacer(Modifier.width(4.dp))
+            }
+            Box(
+                Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Brush.linearGradient(sourceIconColors(source))),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    "${index + 1}",
-                    color = Palette.Muted, fontSize = 15.sp,
-                    modifier = Modifier.width(30.dp),
+                    homeSourceShortName(source.name),
+                    color = Color.White, fontSize = 12.sp, lineHeight = 15.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
                 )
             }
+            Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        source.name, fontSize = 16.sp,
+                        source.name, fontSize = 15.sp, lineHeight = 19.sp,
                         fontWeight = FontWeight.SemiBold,
+                        color = if (source.enabled) Palette.Text else Palette.Muted,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (isCurrent) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(7.dp))
                         Box(
-                            Modifier.clip(RoundedCornerShape(999.dp))
-                                .background(Palette.Primary)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(Palette.HomeGold)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
                             Text(
-                                "当前源", color = Color.White,
-                                fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                "当前", color = Color.White,
+                                fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                                lineHeight = 13.sp,
                             )
                         }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (source.paid) {
-                                    Palette.AccentOrange
-                                } else {
-                                    Palette.Surface2
-                                },
-                            )
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            if (source.paid) "付费" else "免费",
-                            color = if (source.paid) Color.White else Palette.Muted,
-                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        )
-                    }
                 }
+                // 一行灰说明：只拼真字段（版本/作者/能力/付费标记/今日调用）
                 Text(
                     buildString {
                         append(source.version)
@@ -766,18 +782,29 @@ private fun PluginRow(
                                     ".yqp 源"
                                 },
                         )
+                        if (source.capabilities.isNotEmpty()) {
+                            append(" · ")
+                            append(source.capabilities.take(3).joinToString("/"))
+                        }
+                        append(if (source.paid) " · 付费" else " · 免费")
                         if (source.paid) {
                             append(" · 今日调用 ${vm.pointsCallsToday[source.key] ?: 0} 次")
                         }
                     },
-                    color = Palette.Muted, fontSize = 12.sp,
+                    color = Palette.Muted, fontSize = 12.sp, lineHeight = 15.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                if (source.capabilities.isNotEmpty()) {
-                    Text(
-                        source.capabilities.joinToString(" · "),
-                        color = Palette.Muted, fontSize = 12.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+            }
+            if (isCurrent) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.size(20.dp).clip(RoundedCornerShape(999.dp))
+                        .background(Palette.HomeGold),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Check, contentDescription = "当前源",
+                        tint = Color.White, modifier = Modifier.size(13.dp),
                     )
                 }
             }
@@ -785,8 +812,7 @@ private fun PluginRow(
                 checked = source.enabled,
                 onCheckedChange = { vm.setSourceEnabled(source.key, it) },
                 colors = SwitchDefaults.colors(
-                    // 照 MusicFree 截图的橙色开关
-                    checkedTrackColor = Palette.AccentOrange,
+                    checkedTrackColor = Palette.HomeGold,
                     checkedThumbColor = Color.White,
                 ),
             )
@@ -802,7 +828,7 @@ private fun PluginRow(
             if (!batchMode) {
                 // 拖动手柄：按住直接拖（整行长按也可拖）
                 Box(
-                    Modifier.size(width = 30.dp, height = 44.dp)
+                    Modifier.size(width = 26.dp, height = 44.dp)
                         .pointerInput(source.key) {
                             detectDragGestures(
                                 onDragStart = { onDragStart() },
@@ -818,7 +844,7 @@ private fun PluginRow(
                     Icon(
                         Icons.Rounded.DragHandle,
                         contentDescription = "拖动排序",
-                        tint = if (dragging) Palette.Primary else Palette.Muted,
+                        tint = if (dragging) Palette.HomeGold else Palette.Muted,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -828,7 +854,7 @@ private fun PluginRow(
         if (expanded && !batchMode) {
             Column(
                 Modifier.fillMaxWidth()
-                    .padding(start = 30.dp, end = 4.dp, bottom = 14.dp),
+                    .padding(start = 58.dp, end = 11.dp, top = 4.dp, bottom = 14.dp),
             ) {
                 source.description?.takeIf { it.isNotBlank() }?.let { desc ->
                     Text(desc, color = Palette.Text2, fontSize = 13.sp)
@@ -872,7 +898,7 @@ private fun PluginRow(
                         checked = source.paid,
                         onCheckedChange = { vm.setSourcePaid(source, it) },
                         colors = SwitchDefaults.colors(
-                            checkedTrackColor = Palette.AccentOrange,
+                            checkedTrackColor = Palette.HomeGold,
                             checkedThumbColor = Color.White,
                         ),
                     )

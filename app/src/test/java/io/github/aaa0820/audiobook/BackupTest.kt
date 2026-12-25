@@ -84,6 +84,21 @@ class BackupTest {
         assertEquals(data.account.finishedEpisodes, restored.account.finishedEpisodes)
         assertEquals(data.account.taskBonus, restored.account.taskBonus)
         assertEquals(data.account.claimedTaskIds, restored.account.claimedTaskIds)
+        // 旧式构造（无头像字段）解出 null：恢复时保留本机现有头像
+        assertEquals(null, restored.avatarImageBase64)
+    }
+
+    @Test
+    fun avatarImageRoundTripsInBackup() {
+        val data = BackupData(
+            shelf = emptyList(), history = emptyList(),
+            settings = PlaybackSettings(),
+            account = AccountState(nickname = "听友"),
+            avatarImageBase64 = "aGVsbG8=",
+        )
+        assertEquals("aGVsbG8=", Backup.decode(Backup.encode(data)).avatarImageBase64)
+        val noAvatar = data.copy(avatarImageBase64 = "")
+        assertEquals("", Backup.decode(Backup.encode(noAvatar)).avatarImageBase64)
     }
 
     @Test

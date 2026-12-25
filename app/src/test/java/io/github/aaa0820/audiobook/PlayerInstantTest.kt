@@ -41,8 +41,8 @@ class PlayerInstantTest {
         assertTrue(vm.contains("scheduleBufferingSpinner()"))
         assertTrue(!src("ui/PlayerScreen.kt").contains("playerLoading || vm.playerBuffering"))
         assertTrue(!src("ui/AppRoot.kt").contains("playerLoading || vm.playerBuffering"))
-        // 起播门槛低于默认 2.5 秒
-        assertTrue(src("player/PlaybackService.kt").contains("setBufferDurationsMs(15_000, 50_000, 800, 1_500)"))
+        // 起播门槛 0.35 秒（用户 2026-12-25 反馈播放慢再降）
+        assertTrue(src("player/PlaybackService.kt").contains("setBufferDurationsMs(15_000, 50_000, 350, 800)"))
     }
 
     /** 目录弹层定位不到播放集（2026-12-25 真机播第12集弹层从第1集开始） */
@@ -58,5 +58,40 @@ class PlayerInstantTest {
         assertTrue(player.contains("indexOfFirst"))
         // 当前集高亮底色，不只靠字色
         assertTrue(player.contains("sheetAccent.copy(alpha = 0.20f)"))
+    }
+}
+
+/** 播放慢优化（2026-12-25）：后台任务不堵单线程 JS 取址队列 */
+class PlaybackSpeedTest {
+    private fun src(path: String) = File("src/main/java/io/github/aaa0820/audiobook/$path").readText()
+
+    @Test fun backgroundJobsYieldToPlayResolve() {
+        val vm = src("ui/AppViewModel.kt")
+        val prefetch = src("player/Prefetch.kt")
+        // 点集先取消排队中的预取/字幕/跳片头分析
+        assertTrue(vm.contains("prefetchManager.cancelSchedule()"))
+        assertTrue(vm.contains("subtitleJob?.cancel()"))
+        assertTrue(vm.contains("skipJob?.cancel()"))
+        // 字幕/分析/预取都延迟启动，先让起播走
+        assertTrue(vm.contains("SUBTITLE_DELAY_MS = 4_000L"))
+        assertTrue(vm.contains("SKIP_ANALYSIS_DELAY_MS = 6_000L"))
+        assertTrue(prefetch.contains("PREFETCH_START_DELAY_MS = 3_000L"))
+        // 预下载只并行 1 集，不抢当前集带宽
+        assertTrue(prefetch.contains("maxParallelDownloads = 1"))
+        // 播放与预下载共用 OkHttp 连接池，不重复 TLS 握手
+        assertTrue(prefetch.contains("sharedUpstreamClient"))
+    }
+
+    @Test fun resolvedAddressReusedForAllSources() {
+        val vm = src("ui/AppViewModel.kt")
+        val prefetch = src("player/Prefetch.kt")
+        // 免费源地址也复用（10 分钟），不再每回重新走源取址
+        assertTrue(vm.contains("已解析地址复用"))
+        // 预取跳过已缓冲/地址未过期的集
+        assertTrue(prefetch.contains("peekResolved(bookId, index, ADDRESS_TTL_MS)"))
+        assertTrue(prefetch.contains("cachedAudio(bookId, index) != null"))
+        // 详情打开预取址（付费源省积分不预取）
+        assertTrue(vm.contains("preResolveDetailChapter"))
+        assertTrue(vm.contains("付费插件不预取"))
     }
 }

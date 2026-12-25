@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 object SourceMapping {
 
     const val MAX_CHAPTERS = 20_000
-    private const val DEFAULT_COVER_COLOR = 0xFF46536E
+    private const val DEFAULT_COVER_COLOR = 0xFFC79A4B
 
     /* ---------------- 通用小工具 ---------------- */
 
@@ -297,6 +297,14 @@ object SourceMapping {
                 paid = cx?.let { optBooleanFlexible(it, "paid") }
                     ?: rawTitle.contains("（付费）"),
                 vip = cx?.let { optBooleanFlexible(it, "vip") } ?: false,
+                // x.paid=false 是源明确声明免费；没写 x.paid 则未声明，不编造免费徽章
+                paidState = when {
+                    cx != null && optBooleanFlexible(cx, "vip") -> "vip"
+                    cx != null && cx.has("paid") ->
+                        if (optBooleanFlexible(cx, "paid")) "paid" else "free"
+                    rawTitle.contains("（付费）") -> "paid"
+                    else -> ""
+                },
             )
         }
         val desc = o.optString("chapterOrder") == "desc" ||

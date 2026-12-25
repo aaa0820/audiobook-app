@@ -151,6 +151,7 @@ class MusicFreeTest {
         assertEquals(754, chapter.durationSec)
         assertTrue(chapter.urlAsIs)
         assertTrue(chapter.paid)
+        assertEquals("paid", chapter.paidState)
         // url 是原始 item JSON，取址字段透传
         assertEquals("b9", JSONObject(chapter.url).getString("book_id"))
 
@@ -162,6 +163,7 @@ class MusicFreeTest {
 
         val noTitle = MusicFreeEngine.mapChapter(JSONObject("""{"id":"c3"}"""), 2)
         assertEquals("第3集", noTitle.title)
+        assertEquals("", noTitle.paidState) // 未声明不编造免费
     }
 
     /* ---------------- 能力标签 / probe 元信息 ---------------- */

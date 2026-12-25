@@ -889,6 +889,7 @@ object MusicFreeEngine {
             urlAsIs = true,
             paid = booleanField(item, "isPaid", "paid"),
             vip = booleanField(item, "vip", "isVip"),
+            paidState = paidStateOf(item),
         )
     }
 
@@ -1175,7 +1176,8 @@ object MusicFreeEngine {
         booleanField(item, "vip", "isVip") -> "vip"
         item.has("isPaid") ->
             if (SourceMapping.optBooleanFlexible(item, "isPaid")) "paid" else "free"
-        booleanField(item, "paid") -> "paid"
+        item.has("paid") ->
+            if (SourceMapping.optBooleanFlexible(item, "paid")) "paid" else "free"
         else -> ""
     }
 
@@ -1384,7 +1386,7 @@ object MusicFreeEngine {
     private const val DETAILS_BUDGET_MS = 180_000L
     private const val PROBE_BUDGET_MS = 30_000L
     private const val MAX_NO_PROGRESS_POLLS = 80
-    private const val DEFAULT_COVER_COLOR = 0xFF46536E
+    private const val DEFAULT_COVER_COLOR = 0xFFC79A4B
     private const val ENV_PLACEHOLDER = "__MF_ENV_JSON__"
     private const val ARGS_PLACEHOLDER = "__MF_ARGS_JSON__"
 

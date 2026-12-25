@@ -5,7 +5,12 @@ import io.github.aaa0820.audiobook.data.Levels
 import io.github.aaa0820.audiobook.data.dailyTasks
 import io.github.aaa0820.audiobook.data.fmtListenLong
 import io.github.aaa0820.audiobook.data.growthOf
+import io.github.aaa0820.audiobook.data.ListenRow
+import io.github.aaa0820.audiobook.data.fmtListenShort
+import io.github.aaa0820.audiobook.data.goalEncouragement
+import io.github.aaa0820.audiobook.data.goalPercent
 import io.github.aaa0820.audiobook.data.listenStats
+import io.github.aaa0820.audiobook.data.mineListenStats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +74,47 @@ class LevelTest {
         assertTrue(byId.getValue("listen60").done)
         assertTrue(!byId.getValue("shelf1").done)
         assertEquals(35, tasks.filter { it.done }.sumOf { it.reward })
+    }
+
+    @Test
+    fun mineStatsFromDayRows() {
+        // 今天 = epochDay 20447（2025-12-25 周四）；旧数据只进累计不冒充今日
+        val today = 20447L
+        val rows = listOf(
+            ListenRow(today, "喜马拉雅", "b1", "大奉打更人 | 头陀渊领衔多人有声剧", 48),
+            ListenRow(today - 1, "喜马拉雅", "b1", "大奉打更人", 3600),
+            ListenRow(today - 30, "听友", "b2", "三体（刘慈欣著）", 1800),
+        )
+        val m = mineListenStats(rows, today)
+        assertEquals(48, m.todaySec)
+        assertEquals(48 + 3600, m.weekSec)
+        assertEquals(48 + 3600 + 1800, m.totalSec)
+        assertEquals(2, m.bookCount)
+        assertEquals(7, m.week.size)
+        assertEquals("四", m.week.last().label)
+        assertTrue(m.week.last().isToday)
+        assertEquals(48, m.week.last().sec)
+        assertEquals(3600, m.week[5].sec)
+        // 按源：喜马 3648 秒占 67%，听友 1800 秒占 33%
+        assertEquals("喜马拉雅", m.bySource[0].name)
+        assertEquals(67, m.bySource[0].percent)
+        assertEquals(33, m.bySource[1].percent)
+        // 排行书名净化、百分比真算
+        assertEquals("大奉打更人", m.ranking[0].title)
+        assertEquals(3648, m.ranking[0].sec)
+        assertEquals("三体", m.ranking[1].title)
+        // 目标环：48 秒 / 30 分钟 ≈ 3%（四舍五入，照参考图）；达标 100%
+        assertEquals(3, goalPercent(48, 30))
+        assertEquals(100, goalPercent(1800, 30))
+        assertEquals("开始你的第一段收听吧", goalEncouragement(0, 30))
+        assertEquals("今日目标已达成，听得真投入", goalEncouragement(1800, 30))
+        assertEquals("48秒", fmtListenShort(48))
+        assertEquals("25分钟", fmtListenShort(1500))
+        assertEquals("1.5小时", fmtListenShort(5400))
+        // 空历史全真 0
+        val empty = mineListenStats(emptyList(), today)
+        assertEquals(0, empty.todaySec)
+        assertTrue(empty.bySource.isEmpty() && empty.ranking.isEmpty())
     }
 
     @Test

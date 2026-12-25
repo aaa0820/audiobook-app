@@ -27,8 +27,10 @@ import androidx.core.view.WindowCompat
 import io.github.aaa0820.audiobook.data.ThemeMode
 
 /**
- * 简单干净（用户第一优先级）：白卡、细分割线，风格色只做小面积点缀
- * （选中态、进度、播放键），不用渐变和重毛玻璃。
+ * 简单干净（用户第一优先级）+ 全 App 风格色统一（2026-12-25 用户定「风格色统一」）：
+ * 所有页面同一套色——浅色米白底+金色强调、深色暖黑底+提亮金，
+ * 文字/卡片/描边/选中态/开关/进度条/按钮全走 Palette，不再各页写死旧红橙主色。
+ * 例外只留：站源图标彩色方块、免费绿/VIP金徽章、详情源名蓝标签、封面图本身。
  *
  * 深色模式（用户 2026-12-24 定：跟随系统/浅色/深色全 App 真切换）：
  * 全 App 颜色都走 Palette，故 Palette 各色是 Compose state，
@@ -36,32 +38,80 @@ import io.github.aaa0820.audiobook.data.ThemeMode
  * 播放器/详情的封面动态取色深底不走 Palette，不受影响。
  */
 object Palette {
-    var Bg by mutableStateOf(Color(0xFFFAFAF8))
+    // 基础色与 Home* 同值：全 App 一套米白金，Home* 保留作首页语义名
+    var Bg by mutableStateOf(Color(0xFFF8F4EC))
         private set
     var Surface by mutableStateOf(Color(0xFFFFFFFF))
         private set
-    var Surface2 by mutableStateOf(Color(0xFFF2F2EF))
+    var Surface2 by mutableStateOf(Color(0xFFF1E9D8))
         private set
-    var Text by mutableStateOf(Color(0xFF1C1E24))
+    var Text by mutableStateOf(Color(0xFF2A2419))
         private set
-    var Text2 by mutableStateOf(Color(0xFF4A4F59))
+    var Text2 by mutableStateOf(Color(0xFF6B5F4B))
         private set
-    var Muted by mutableStateOf(Color(0xFF9AA0AA))
+    var Muted by mutableStateOf(Color(0xFFA2937A))
         private set
-    var Primary by mutableStateOf(Color(0xFF2F7BFF))
+    var Primary by mutableStateOf(Color(0xFFC79A4B))
         private set
-    var PrimaryContainer by mutableStateOf(Color(0xFFE8F0FE))
+    var PrimaryContainer by mutableStateOf(Color(0xFFF6ECD7))
         private set
-    var Outline by mutableStateOf(Color(0xFFECECE8))
+    var Outline by mutableStateOf(Color(0xFFE9E0CE))
         private set
+    /** 首页照 ts-agk 参考图（2026-12-25）：米白底+金色强调，深色走暖黑+提亮金 */
+    var HomeBg by mutableStateOf(Color(0xFFF8F4EC))
+        private set
+    var HomeGold by mutableStateOf(Color(0xFFC79A4B))
+        private set
+    var HomeGoldLight by mutableStateOf(Color(0xFFDCBE82))
+        private set
+    var HomeGoldText by mutableStateOf(Color(0xFF9A7422))
+        private set
+    var HomeGoldSoft by mutableStateOf(Color(0xFFF6ECD7))
+        private set
+    var HomeOutline by mutableStateOf(Color(0xFFE9E0CE))
+        private set
+    /** 详情标签（深色照参考图采样棕底米字，浅色米白金） */
+    var DetailChipBg by mutableStateOf(Color(0xFFF6ECD7))
+        private set
+    var DetailChipFg by mutableStateOf(Color(0xFF9A7422))
+        private set
+    /** 详情源名蓝标签（例外保留，照参考图） */
+    var DetailSourceChipBg by mutableStateOf(Color(0xFFE3EEF9))
+        private set
+    var DetailSourceChipFg by mutableStateOf(Color(0xFF2B6CB0))
+        private set
+    /** VIP/付费徽章底（字走 HomeBadgeVip） */
+    var BadgeVipBg by mutableStateOf(Color(0xFFF6ECD7))
+        private set
+    /** 免费徽章（例外保留绿，深色照参考图采样） */
+    var BadgeFreeBg by mutableStateOf(Color(0xFFE2F5EC))
+        private set
+    var BadgeFreeFg by mutableStateOf(Color(0xFF159A6C))
+        private set
+    /** 封面徽章：VIP 橙 / 免费绿（照参考图） */
+    val HomeBadgeVip = Color(0xFFF59A0A)
+    val HomeBadgeFree = Color(0xFF1DB584)
     var isDark by mutableStateOf(false)
         private set
-    /** 全 App 统一语义色：删除/错误、开关橙、提醒黄，不再各页写死近似色 */
-    val Danger = Color(0xFFD64545)
-    val AccentOrange = Color(0xFFF97316)
-    val Warning = Color(0xFFFFC24B)
-    /** 播放器橙（深底上提亮版，与开关橙区分） */
-    val PlayerAccent = Color(0xFFF59A5C)
+    /** 删除/错误语义色：暖砖红，与金色调同温，不再用旧正红 */
+    val Danger = Color(0xFFB5503C)
+    /** 排行前三名次字（浅金圆底上） */
+    val RankGoldText = Color(0xFF6B5210)
+    /** 收听类型分析环形图：金棕同色系深浅区分，不再彩虹色 */
+    val ChartColors = listOf(
+        Color(0xFFC79A4B), Color(0xFF9A7422), Color(0xFFDCBE82),
+        Color(0xFF8A6D3B), Color(0xFFB08968), Color(0xFF6B5210),
+    )
+    /** 站源图标底色（例外保留多彩，照参考图；按源名稳定取色在 HomeShelf） */
+    val SourceIconPalettes = listOf(
+        listOf(Color(0xFFF59A5C), Color(0xFFF04E30)),
+        listOf(Color(0xFFF6B73C), Color(0xFFF59A0A)),
+        listOf(Color(0xFFF26D6D), Color(0xFFE5484D)),
+        listOf(Color(0xFF4CC38A), Color(0xFF22A06B)),
+        listOf(Color(0xFF9E8CFC), Color(0xFF7C5CFC)),
+        listOf(Color(0xFF7D9BB3), Color(0xFF5B7C99)),
+        listOf(Color(0xFFF26DA8), Color(0xFFE5487D)),
+    )
 
     /** 等级深色等点缀色作文字/图标时：深色底上提亮保对比，浅色原样 */
     fun accentOnBg(deep: Long): Color {
@@ -77,25 +127,51 @@ object Palette {
     fun apply(dark: Boolean) {
         isDark = dark
         if (dark) {
-            Bg = Color(0xFF101114)
-            Surface = Color(0xFF1A1C20)
-            Surface2 = Color(0xFF24272D)
-            Text = Color(0xFFF2F3F5)
-            Text2 = Color(0xFFC3C8D1)
-            Muted = Color(0xFF8A919C)
-            Primary = Color(0xFF5B9BFF)
-            PrimaryContainer = Color(0xFF1D2C47)
-            Outline = Color(0xFF2A2D33)
+            Bg = Color(0xFF161618)
+            Surface = Color(0xFF211E1A)
+            Surface2 = Color(0xFF2B2720)
+            Text = Color(0xFFF5EFE3)
+            Text2 = Color(0xFFA39E96)
+            Muted = Color(0xFF94876F)
+            Primary = Color(0xFFC79A4B)
+            PrimaryContainer = Color(0xFF38301D)
+            Outline = Color(0xFF38332A)
+            DetailChipBg = Color(0xFF3E3428)
+            DetailChipFg = Color(0xFFE1CAAA)
+            DetailSourceChipBg = Color(0xFF1B2B44)
+            DetailSourceChipFg = Color(0xFF5EA8E8)
+            BadgeVipBg = Color(0xFF492E11)
+            BadgeFreeBg = Color(0xFF063F2C)
+            BadgeFreeFg = Color(0xFF2ED3A3)
+            HomeBg = Color(0xFF161618)
+            HomeGold = Color(0xFFC79A4B)
+            HomeGoldLight = Color(0xFFDCBE82)
+            HomeGoldText = Color(0xFFE3C078)
+            HomeGoldSoft = Color(0xFF38301D)
+            HomeOutline = Color(0xFF38332A)
         } else {
-            Bg = Color(0xFFFAFAF8)
+            Bg = Color(0xFFF8F4EC)
             Surface = Color(0xFFFFFFFF)
-            Surface2 = Color(0xFFF2F2EF)
-            Text = Color(0xFF1C1E24)
-            Text2 = Color(0xFF4A4F59)
-            Muted = Color(0xFF9AA0AA)
-            Primary = Color(0xFF2F7BFF)
-            PrimaryContainer = Color(0xFFE8F0FE)
-            Outline = Color(0xFFECECE8)
+            Surface2 = Color(0xFFF1E9D8)
+            Text = Color(0xFF2A2419)
+            Text2 = Color(0xFF6B5F4B)
+            Muted = Color(0xFFA2937A)
+            Primary = Color(0xFFC79A4B)
+            PrimaryContainer = Color(0xFFF6ECD7)
+            Outline = Color(0xFFE9E0CE)
+            DetailChipBg = Color(0xFFF6ECD7)
+            DetailChipFg = Color(0xFF9A7422)
+            DetailSourceChipBg = Color(0xFFE3EEF9)
+            DetailSourceChipFg = Color(0xFF2B6CB0)
+            BadgeVipBg = Color(0xFFF6ECD7)
+            BadgeFreeBg = Color(0xFFE2F5EC)
+            BadgeFreeFg = Color(0xFF159A6C)
+            HomeBg = Color(0xFFF8F4EC)
+            HomeGold = Color(0xFFC79A4B)
+            HomeGoldLight = Color(0xFFDCBE82)
+            HomeGoldText = Color(0xFF9A7422)
+            HomeGoldSoft = Color(0xFFF6ECD7)
+            HomeOutline = Color(0xFFE9E0CE)
         }
     }
 }

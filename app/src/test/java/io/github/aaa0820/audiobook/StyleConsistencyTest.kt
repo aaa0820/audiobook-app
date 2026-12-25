@@ -1,5 +1,11 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.source.DiscoverCategory
+import io.github.aaa0820.audiobook.ui.homeCategoryRows
+import io.github.aaa0820.audiobook.ui.homeGenreLabel
+import io.github.aaa0820.audiobook.ui.homePaidBadge
+import io.github.aaa0820.audiobook.ui.homeSourceShortName
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,9 +29,15 @@ class StyleConsistencyTest {
     fun semanticColorsAndBottomPaddingUseTokens() {
         val outsideTheme = ui.listFiles { f -> f.extension == "kt" && f.name != "Theme.kt" }
             .orEmpty().joinToString("\n") { it.readText() }
-        // 播放器橙/等级色等封面派生色除外，删除/开关/提醒走 Palette 语义色
-        assertFalse(outsideTheme.contains("Color(0xFFD64545)"))
-        assertFalse(outsideTheme.contains("Color(0xFFF97316)"))
+        // 2026-12-25 用户「风格色统一」：全 App 一套米白金，UI 层不写死颜色，
+        // 例外色（站源图标/免费VIP徽章/详情源名蓝标签）也收在 Palette 里
+        assertFalse("UI 层无写死颜色", outsideTheme.contains("Color(0xFF"))
+        val theme = File(ui, "Theme.kt").readText()
+        assertTrue("主色统一金", theme.contains("Primary = Color(0xFFC79A4B)"))
+        assertTrue("底色统一米白", theme.contains("Bg = Color(0xFFF8F4EC)"))
+        assertFalse("旧红橙主色已删", theme.contains("Primary = Color(0xFFF04E30)"))
+        assertFalse("旧语义杂色已删", listOf("AccentOrange", "HomeTabRed", "PlayerAccent",
+            "QuickGreen", "QuickPurple", "Palette.Warning").any { uiText().contains(it) })
         assertFalse(outsideTheme.contains("bottom = 232.dp"))
         assertTrue(uiText().contains("UiTokens.BottomContentPadding"))
     }
@@ -41,6 +53,43 @@ class StyleConsistencyTest {
         assertTrue("取色延后首帧", cover.contains("delay(120)"))
         assertTrue("取色小图", cover.contains(".size(128)"))
         assertFalse("无引用取色函数已删", cover.contains("fun rememberCoverColor"))
+        // 2026-12-25 详情页照 ts-agk 图：左竖封面96×124/右书名作者标签胶囊/
+        // 播放量+集数/金竖条简介可展开；播放量只详情页显示（用户更正），
+        // 首页与搜索维持不显示；标签/集数/简介只用真数据
+        assertTrue("详情竖封面量图尺寸", detail.contains("Cover(book, 104.dp, 148.dp"))
+        // 用户问「这一样吗」后对齐：标签收紧两排排满/深色标签照图采样色；
+        // 后又说「简介字体小一点」：正文14sp行高23，标题/收起不变
+        assertTrue("详情标签收紧两排", detail.contains(".padding(horizontal = 7.dp, vertical = 3.dp)") &&
+            detail.contains("Arrangement.spacedBy(6.dp)"))
+        assertTrue("详情简介字体小一档", detail.contains("fontSize = 14.sp,\n                            lineHeight = 23.sp"))
+        assertTrue("详情深色标签色照图", detail.contains("Palette.DetailSourceChipBg") &&
+            detail.contains("Palette.DetailChipBg") && detail.contains("Palette.BadgeVipBg"))
+        assertTrue("详情标签胶囊真数据", detail.contains("DetailTagChip") &&
+            detail.contains("book.sourceName") && detail.contains("genreTags"))
+        assertTrue("详情播放量只此一处", detail.contains("detailPlaysText(book.playsCount, book.plays)"))
+        val home = File(ui, "HomeShelf.kt").readText()
+        assertFalse("首页不显示播放量", home.contains("detailPlaysText"))
+        assertTrue("详情简介金竖条可展开", detail.contains("\"简介\"") &&
+            detail.contains("Palette.HomeGold") && detail.contains("\"收起\""))
+        // 2026-12-25 用户「把换源去了」：详情顶栏只留返回，手动换源弹层一并删；
+        // 播放失败自动换源在 VM 里保留（DetailManualSwitchRemovedTest 另行断言）
+        assertFalse("详情无手动换源入口", detail.contains("onOpenSwitch") ||
+            detail.contains("contentDescription = \"换源\"") ||
+            detail.contains("DetailSwitchSheet"))
+        // 2026-12-25 详情目录区照 ts-agk 图：简介收起3行、金竖条「章节列表 (N集)」+
+        // 正序/倒序胶囊、集行序号+免费/VIP徽章+时长+播放三角、无白卡同底；
+        // 用户更正「片头片尾不要」：详情不加秒数框/保存（播放器跳片头设置保留）；
+        // 下载入口长按集行，目录定位当前/上次听到集
+        assertTrue("简介收起3行", detail.contains("else 3,"))
+        assertTrue("章节列表标题照图", detail.contains("\"章节列表 (${'$'}{episodeCount}集)\"") &&
+            detail.contains("if (descOrder) \"倒序\" else \"正序\""))
+        assertTrue("集行徽章只认源声明", detail.contains("chapter.paidState == \"free\"") &&
+            detail.contains("Color(0xFF063F2C)"))
+        assertTrue("集行长按下载", detail.contains("combinedClickable") &&
+            detail.contains("onLongClick") && detail.contains("\"下载本集\""))
+        assertTrue("目录定位当前集", detail.contains("listState.scrollToItem"))
+        assertFalse("详情无片头片尾框", detail.contains("片头 [") ||
+            detail.contains("\"保存\"") && detail.contains("skipIntro"))
     }
 
     @Test
@@ -57,6 +106,167 @@ class StyleConsistencyTest {
     @Test
     fun noMockDataInMain() {
         assertFalse(File("src/main/java/io/github/aaa0820/audiobook/data/MockData.kt").exists())
+    }
+
+    @Test
+    fun homeIsTsAgkStyleWithoutCommercialBlocks() {
+        // 2026-12-25 照 ts-agk 参考图：米白底金强调/左站源胶囊/搜索框/右设置钮/
+        // 两排分类胶囊/金竖条分区标题/三列紧凑封面网格+VIP免费徽章；商业元素不加
+        val home = File(ui, "HomeShelf.kt").readText()
+        assertTrue("米白底", home.contains("background(Palette.HomeBg)"))
+        // 用户拍板「喜马挪左边，右边改设置」：左站源胶囊/中搜索/右设置钮，耳机等级钮去掉
+        assertFalse("首页无耳机等级钮", home.contains("Icons.Rounded.Headphones") ||
+            home.contains("vm.screen = Screen.Level"))
+        assertTrue("左站源胶囊开选择站源弹窗", home.contains("Icons.Rounded.SwapHoriz") &&
+            home.contains("homeSourceShortName(source?.name)") &&
+            home.contains(".clickable { showSourceSheet = true }"))
+        // 用户照 ts-agk 弹窗图「我想这里直接换源」，后强调「和我上面发的一样」：
+        // 不是底部抽屉，是顶栏下方贴右浮层（宽约屏宽82%/背景变暗/小灰字标题/
+        // 行无卡片底、只有当前行有框）；真数据/启用的在前/当前高亮/
+        // 点行直接设当前源关浮层/底部插件管理独立一个框入口不丢功能
+        assertFalse("选择站源不是底部抽屉", home.contains("ModalBottomSheet("))
+        assertTrue("选择站源顶栏下浮层", home.contains("\"选择站源\"") &&
+            home.contains("Dialog(") &&
+            home.contains(".fillMaxWidth(0.82f)") &&
+            home.contains("Alignment.TopEnd") &&
+            home.contains("Color.Black.copy(alpha = 0.45f)") &&
+            home.contains("vm.sources.sortedByDescending { it.enabled }"))
+        assertTrue("浮层量图尺寸", home.contains("Modifier.size(36.dp)") &&
+            home.contains(".height(60.dp)") &&
+            home.contains("fontSize = 15.sp, lineHeight = 19.sp") &&
+            home.contains("Modifier.size(20.dp)"))
+        assertTrue("弹窗点行直接换源", home.contains("vm.setCurrentSource(src.key)") &&
+            home.contains("if (!src.enabled) vm.setSourceEnabled(src.key, true)"))
+        assertTrue("弹窗当前源徽章与对勾", home.contains("\"当前\"") &&
+            home.contains("Icons.Rounded.Check"))
+        // 用户指令「插件管理独立一个框」+裁切图大框：独立白底圆角卡、两行排布
+        // （粗体大字+灰字说明、右侧›居中）、框高64dp与源行接近、整框可点
+        assertTrue("弹窗底部插件管理独立大框", home.contains("\"插件管理\"") &&
+            home.contains("插件管理独立一个大框") &&
+            home.contains(".background(Palette.Surface)") &&
+            home.contains(".height(64.dp)") &&
+            home.contains("fontSize = 16.sp, lineHeight = 20.sp") &&
+            home.contains("fontWeight = FontWeight.SemiBold") &&
+            home.contains("导入、排序、插件设置与 API Key") &&
+            home.contains("vm.screen = Screen.Sources"))
+        assertTrue("弹窗行说明只拼真字段", home.contains("fun sourceSwitchSubtitle") &&
+            home.contains("source.capabilities.take(3)"))
+        assertTrue("右设置钮进设置页（唯一入口）", home.contains("Icons.Rounded.Settings") &&
+            home.contains("vm.screen = Screen.PlaybackSettings"))
+        assertTrue("顶行顺序左源中搜右设置",
+            home.indexOf("Icons.Rounded.SwapHoriz") < home.indexOf("SearchCapsule(") &&
+            home.indexOf("SearchCapsule(") < home.indexOf("Icons.Rounded.Settings"))
+        // 用户指出「喜马和那个符号反了」：胶囊内文字在前、⇄符号在后
+        assertTrue("源胶囊文字在前符号在后",
+            home.indexOf("homeSourceShortName(source?.name)") <
+            home.indexOf("contentDescription = \"切换站源\""))
+        // 用户指出左胶囊与「热门推荐」对不齐：源胶囊最小宽 76dp 与其同宽、
+        // 字号同分类胶囊 12sp、⇄图标 16dp、内容居中；设置齿轮 16dp 不大一圈
+        assertTrue("左源胶囊与热门推荐同宽同字号居中",
+            home.contains("widthIn(min = 76.dp)") &&
+            home.contains("horizontalArrangement = Arrangement.Center") &&
+            home.contains("fontSize = 12.sp, lineHeight = 16.sp"))
+        assertTrue("设置齿轮16dp", home.contains(
+            "Icons.Rounded.Settings, contentDescription = \"设置\",\n" +
+            "                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp)"))
+        val plugin = File(ui, "PluginScreen.kt").readText()
+        assertFalse("插件页无设置齿轮（设置只在首页顶行）", plugin.contains("Screen.PlaybackSettings"))
+        // 2026-12-25 用户「插件按照这个」：插件行照选择站源浮层行样式，
+        // 彩色短名图标+粗名+一行灰说明+开关，当前源金边框+当前徽章+对勾，
+        // 展开/拖动/批量/导入功能保留
+        assertTrue("插件行照选择站源样式", plugin.contains("sourceIconColors(source)") &&
+            plugin.contains("homeSourceShortName(source.name)") &&
+            plugin.contains(".height(60.dp)") && plugin.contains("Palette.HomeGoldSoft"))
+        assertTrue("插件当前源徽章对勾", plugin.contains("\"当前\"") &&
+            plugin.contains("Icons.Rounded.Check"))
+        assertTrue("插件功能保留", plugin.contains("SourceLoginAndSettings(vm, source)") &&
+            plugin.contains("detectDragGesturesAfterLongPress") &&
+            plugin.contains("\"批量管理\"") && plugin.contains("订阅链接导入"))
+        // 2026-12-25 用户「加个我的」：底栏三入口，我的页真数据+设置入口
+        val root = File(ui, "AppRoot.kt").readText()
+        assertTrue("底栏我的入口", root.contains("NavItem(\"我的\", Icons.Rounded.Person"))
+        assertTrue("我的页路由", root.contains("Screen.Profile -> MineScreen"))
+        val mine = File(ui, "MineScreen.kt").readText()
+        // 用户红圈删底部入口列表；设置挪首页顶行右钮，我的页无齿轮
+        assertFalse("我的页无设置齿轮", mine.contains("Icons.Rounded.Settings") ||
+            mine.contains("Screen.PlaybackSettings"))
+        assertFalse("我的页无底部入口列表", mine.contains("MineEntry") ||
+            mine.contains("\"插件管理\"") || mine.contains("\"播放历史\"") ||
+            mine.contains("\"等级与成就\""))
+        assertTrue("我的页真统计", mine.contains("vm.mineStats"))
+        // 用户「听友这块同色调」：头像行金色渐变，不走等级绿框/蓝灰头像底
+        assertTrue("我的头像行同金色调", mine.contains("MineAvatar(vm.account.nickname, vm.avatarFile)") &&
+            !mine.contains("Avatar(vm.account.nickname, vm.account.avatarColor"))
+        // 用户「听友点进去换头像和名字」：头像行整行进编辑资料，
+        // 不再点头像弹菜单/点昵称弹改名框，相机角标只作提示无独立点击
+        assertTrue("头像行整行进编辑资料", mine.contains("vm.screen = Screen.ProfileEdit") &&
+            !mine.contains("vm.screen = Screen.Level"))
+        assertFalse("我的页无分散换头像改名弹窗", mine.contains("showAvatarMenu") ||
+            mine.contains("showRename") || mine.contains("PickVisualMedia"))
+        assertTrue("头像相机角标保留作提示", mine.contains("Icons.Rounded.PhotoCamera"))
+        assertTrue("编辑资料页路由", root.contains("Screen.ProfileEdit -> ProfileEditScreen"))
+        val edit = File(ui, "ProfileEditScreen.kt").readText()
+        assertTrue("编辑页换头像走系统相册", edit.contains("ActivityResultContracts.PickVisualMedia()") &&
+            edit.contains("vm.setAvatar(it)") && edit.contains("恢复默认头像") &&
+            edit.contains("vm.clearAvatar()"))
+        assertTrue("编辑页改昵称保存", edit.contains("vm.rename(nameText)") &&
+            edit.contains("NICKNAME_MAX") && edit.contains("nameText.isNotBlank()") &&
+            edit.contains("vm.screen = Screen.Profile"))
+        assertTrue("等级入口在编辑页", edit.contains("\"等级与成就\"") &&
+            edit.contains("vm.screen = Screen.Level"))
+        val level = File(ui, "LevelScreen.kt").readText()
+        assertTrue("等级页头像同步新图", level.contains("30.dp, vm.avatarFile)"))
+        // 照 ts-agk 参考图：今日大卡/目标环/一周柱状/按源分析/排行/每日目标，全真数据
+        assertTrue("我的页今日大卡", mine.contains("今日收听") && mine.contains("GoalRing(goalPct)"))
+        assertTrue("我的页一周柱状", mine.contains("WeekBars("))
+        assertTrue("我的页按源分析", mine.contains("收听类型分析") && mine.contains("mine.bySource"))
+        assertTrue("我的页真排行", mine.contains("收听排行") && mine.contains("mine.ranking"))
+        assertTrue("每日目标真设置", mine.contains("DAILY_GOAL_OPTIONS") &&
+            mine.contains("dailyGoalMinutes = m"))
+        assertTrue("两排胶囊真分类拆分", home.contains("homeCategoryRows(categories)"))
+        assertTrue("金竖条分区标题", home.contains("HomeSectionHead("))
+        assertTrue("封面网格照参考图比例", home.contains("aspectRatio(0.75f)"))
+        assertTrue("排行榜排行列表", home.contains("section.style == \"rank\""))
+        assertFalse("旧横幅轮播已删", home.contains("HomeBanner"))
+        assertFalse("旧分类按钮白卡已删", home.contains("HomeCategoryButtons"))
+        assertFalse("旧红下划线页签已删", home.contains("HomeCategoryTab"))
+        val theme = File(ui, "Theme.kt").readText()
+        assertTrue("首页米白", theme.contains("HomeBg = Color(0xFFF8F4EC)"))
+        assertTrue("首页金色", theme.contains("HomeGold = Color(0xFFC79A4B)"))
+        assertFalse("首页不加领现金/会员/刷歌/公告", home.contains("领现金入口") ||
+            home.contains("会员条") || home.contains("刷歌入口") || home.contains("公告条入口"))
+        // 徽章只认源声明，未声明不显示
+        assertEquals("VIP", homePaidBadge("vip")?.first)
+        assertEquals("免费", homePaidBadge("free")?.first)
+        assertEquals(null, homePaidBadge(""))
+        assertEquals("喜马", homeSourceShortName("喜马拉雅"))
+        assertEquals("站源", homeSourceShortName(null))
+    }
+
+    @Test
+    fun homeCategoryRowsSplitRealCategoriesOnly() {
+        // 喜马源真实分类：频道类第一排、题材类第二排，每类只出现一次
+        val cats = listOf(
+            "推荐", "小说", "相声评书", "历史", "财经", "儿童", "英语", "男生听", "女生听",
+            "热播榜", "新品榜", "免费", "完结", "都市小说", "玄幻仙侠", "悬疑灵异",
+            "言情", "武侠", "历史小说", "科幻", "文学名著",
+        ).mapIndexed { i, n -> DiscoverCategory("c$i", n) }
+        val (channel, genre) = homeCategoryRows(cats)
+        assertEquals(
+            listOf("推荐", "小说", "相声评书", "历史", "财经", "儿童", "英语", "男生听", "女生听", "免费", "完结"),
+            channel.map { it.name },
+        )
+        assertEquals(
+            listOf("热播榜", "新品榜", "都市小说", "玄幻仙侠", "悬疑灵异", "言情", "武侠", "历史小说", "科幻", "文学名著"),
+            genre.map { it.name },
+        )
+        assertEquals(cats.size, channel.size + genre.size)
+        assertEquals("都市", homeGenreLabel("都市小说"))
+        assertEquals("言情", homeGenreLabel("言情"))
+        // 分类很少/全频道类：不拆第二排，单排全显不编造
+        val few = homeCategoryRows(listOf(DiscoverCategory("a", "都市小说")))
+        assertEquals(listOf("都市小说"), few.first.map { it.name })
+        assertTrue(few.second.isEmpty())
     }
 
     @Test

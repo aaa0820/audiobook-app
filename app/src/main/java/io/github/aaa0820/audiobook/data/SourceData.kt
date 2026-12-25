@@ -167,13 +167,32 @@ object SourceData {
     @Synchronized
     fun setSetting(source: InstalledSource, key: String, value: String) {
         val declared = source.module.extensions?.settings?.firstOrNull { it.key == key }
-        settingValues.getOrPut(source.key) { mutableMapOf() }[key] = value
-        val stored = if (declared?.secret == true || declared?.type == "password") {
+        setSettingValue(
+            source.key, key, value,
+            secret = declared?.secret == true || declared?.type == "password",
+        )
+    }
+
+    /** 某源全部已存设置值（插件更新迁移用；只在本机读，不记录） */
+    @Synchronized
+    fun settingValuesFor(sourceKey: String): Map<String, String> =
+        settingValues[sourceKey]?.toMap() ?: emptyMap()
+
+    /** 全部已存设置（sourceKey -> 值表），供改名后找回旧值；只在本机用 */
+    @Synchronized
+    fun allSettingValues(): Map<String, Map<String, String>> =
+        settingValues.mapValues { it.value.toMap() }
+
+    /** 按源 key 写设置值（更新迁移时新源还没重建，先按 key 落盘） */
+    @Synchronized
+    fun setSettingValue(sourceKey: String, key: String, value: String, secret: Boolean) {
+        settingValues.getOrPut(sourceKey) { mutableMapOf() }[key] = value
+        val stored = if (secret) {
             "enc:" + (SecretBox.encrypt(value) ?: return)
         } else {
             value
         }
-        persist("set|${source.key}|$key", stored)
+        persist("set|$sourceKey|$key", stored)
     }
 
     /* ---------------- 登录账号 ---------------- */

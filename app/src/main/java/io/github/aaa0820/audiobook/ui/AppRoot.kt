@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Close
@@ -65,6 +66,7 @@ import dev.chrisbanes.haze.hazeSource
 @Composable
 fun AppRoot(vm: AppViewModel) {
     val showChrome = vm.screen == Screen.Home || vm.screen == Screen.Shelf ||
+        vm.screen == Screen.Profile ||
         vm.screen == Screen.Search || vm.screen == Screen.CategoryList
     val hazeState = remember { HazeState() }
     // 系统返回键与界面返回按钮同一套逻辑（BackLogic）；首页双击退出
@@ -101,6 +103,8 @@ fun AppRoot(vm: AppViewModel) {
             when (vm.screen) {
                 Screen.Home -> HomeScreen(vm, padding)
                 Screen.Shelf -> ShelfScreen(vm, padding)
+                Screen.Profile -> MineScreen(vm, padding)
+                Screen.ProfileEdit -> ProfileEditScreen(vm, padding)
                 Screen.Search -> SearchScreen(vm, padding)
                 Screen.CategoryList -> CategoryListScreen(vm, padding)
                 Screen.Detail -> DetailScreen(vm, padding)
@@ -144,6 +148,9 @@ fun AppRoot(vm: AppViewModel) {
                     }
                     NavItem("书架", Icons.Rounded.MenuBook, vm.tab == Screen.Shelf) {
                         vm.selectTab(Screen.Shelf)
+                    }
+                    NavItem("我的", Icons.Rounded.Person, vm.tab == Screen.Profile) {
+                        vm.selectTab(Screen.Profile)
                     }
                 }
             }
@@ -242,18 +249,18 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     Column(
         Modifier.weight(1f)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (active) Palette.PrimaryContainer else Color.Transparent)
+            .background(if (active) Palette.HomeGoldSoft else Color.Transparent)
             .clickable(onClick = onClick).padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             icon, contentDescription = label,
-            tint = if (active) Palette.Primary else Palette.Muted,
+            tint = if (active) Palette.HomeGoldText else Palette.Muted,
             modifier = Modifier.size(23.dp),
         )
         Text(
             label, fontSize = 11.sp,
-            color = if (active) Palette.Primary else Palette.Muted,
+            color = if (active) Palette.HomeGoldText else Palette.Muted,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )
     }

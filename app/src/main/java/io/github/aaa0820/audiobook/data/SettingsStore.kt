@@ -68,6 +68,8 @@ data class PlaybackSettings(
     val skipSilence: Boolean = false,
     /** 音量均衡：不同源音量差自动拉平（响度处理器），默认关 */
     val volumeBalance: Boolean = false,
+    /** 每日收听目标分钟（「我的」页目标环/胶囊，15/30/60/90/120），默认 30 */
+    val dailyGoalMinutes: Int = 30,
 )
 
 class SettingsStore(private val context: Context) {
@@ -107,6 +109,7 @@ class SettingsStore(private val context: Context) {
         val homeCache = stringPreferencesKey("home_cache")
         val skipSilence = booleanPreferencesKey("skip_silence")
         val volumeBalance = booleanPreferencesKey("volume_balance")
+        val dailyGoalMinutes = intPreferencesKey("daily_goal_minutes")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -146,6 +149,7 @@ class SettingsStore(private val context: Context) {
             childLockEndMinute = this[Keys.childLockEndMinute] ?: d.childLockEndMinute,
             skipSilence = this[Keys.skipSilence] ?: d.skipSilence,
             volumeBalance = this[Keys.volumeBalance] ?: d.volumeBalance,
+            dailyGoalMinutes = this[Keys.dailyGoalMinutes] ?: d.dailyGoalMinutes,
         )
     }
 
@@ -183,6 +187,7 @@ class SettingsStore(private val context: Context) {
         this[Keys.childLockEndMinute] = next.childLockEndMinute
         this[Keys.skipSilence] = next.skipSilence
         this[Keys.volumeBalance] = next.volumeBalance
+        this[Keys.dailyGoalMinutes] = next.dailyGoalMinutes
     }
 
     suspend fun save(next: PlaybackSettings) {

@@ -259,7 +259,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     .clickable { vm.manualSwitchSource(candidate) }
                                     .padding(horizontal = 12.dp, vertical = 5.dp),
                             ) {
-                                Text(candidate.sourceName, color = Palette.PlayerAccent, fontSize = 12.sp)
+                                Text(candidate.sourceName, color = Palette.HomeGoldLight, fontSize = 12.sp)
                             }
                         }
                     }
@@ -317,7 +317,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.FastForward,
                         label = "跳过头尾",
                         active = skipOn,
-                        activeColor = Palette.PlayerAccent,
+                        activeColor = Palette.HomeGoldLight,
                         onLongClick = {
                             if (skipOn) {
                                 vm.setAutoSkipIntro(false)
@@ -425,7 +425,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "撤销",
-                    color = Palette.Warning,
+                    color = Palette.HomeGoldLight,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
@@ -456,7 +456,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = sheetAccent, textColor = Color.White)
                         Spacer(Modifier.height(6.dp))
                         vm.downloadMessage?.let { msg ->
-                            Text(msg, color = Palette.PlayerAccent, fontSize = 12.sp)
+                            Text(msg, color = Palette.HomeGoldLight, fontSize = 12.sp)
                             Spacer(Modifier.height(6.dp))
                         }
                         // 打开目录定位正在播放集（2026-12-25 真机：播第12集弹层却从第1集开始）：
@@ -677,7 +677,7 @@ private fun ProgressBar(positionSec: Float, durationSec: Int, onSeek: (Float) ->
                     .shadow(4.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color.White)
-                    .border(3.dp, Palette.PlayerAccent, CircleShape),
+                    .border(3.dp, Palette.HomeGoldLight, CircleShape),
             )
         },
         track = {
@@ -742,7 +742,7 @@ private fun PlayPauseButton(playing: Boolean, buffering: Boolean = false, iconCo
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(10.dp, CircleShape)
             .clip(CircleShape)
-            .background(Palette.PlayerAccent)
+            .background(Palette.HomeGoldLight)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(color = iconColor.copy(alpha = 0.14f)),

@@ -170,12 +170,15 @@ class RumiExtensionsTest {
         )
         assertEquals("vip", detail.book.paidState)
         assertFalse(detail.chapters[0].paid)
+        assertEquals("free", detail.chapters[0].paidState) // x.paid=false 是明确声明免费
         assertEquals(600, detail.chapters[0].durationSec)
         assertTrue(detail.chapters[1].paid)
         assertTrue(detail.chapters[1].vip)
+        assertEquals("vip", detail.chapters[1].paidState)
         assertEquals(754, detail.chapters[1].durationSec)
         // 旧源无 x：标题后缀回退识别付费
         assertTrue(detail.chapters[2].paid)
+        assertEquals("paid", detail.chapters[2].paidState)
         assertEquals(754, detail.chapters[2].durationSec)
     }
 }

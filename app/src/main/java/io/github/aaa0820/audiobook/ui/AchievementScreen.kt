@@ -149,7 +149,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(3.dp)
                             .clip(RoundedCornerShape(999.dp)),
-                        color = Palette.Danger,
+                        color = Palette.Primary,
                         trackColor = Palette.Surface2,
                     )
                     Spacer(Modifier.height(5.dp))
@@ -160,7 +160,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        // 底部晒成就按钮（照参考图红色大胶囊，本地生成分享图）
+        // 底部晒成就按钮（金色大胶囊，本地生成分享图）
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Palette.Bg)
@@ -169,7 +169,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
             Box(
                 Modifier.fillMaxWidth().height(52.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Palette.Danger)
+                    .background(Palette.Primary)
                     .clickable { share() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -223,23 +223,23 @@ private fun drawAchievementBitmap(vm: AppViewModel): Bitmap {
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    paint.color = android.graphics.Color.parseColor("#FAFAF8")
+    paint.color = android.graphics.Color.parseColor("#F8F4EC")
     canvas.drawRect(0f, 0f, 900f, 1200f, paint)
     // 顶部等级色带
     paint.color = level.colorDeep.toInt()
     canvas.drawRect(0f, 0f, 900f, 14f, paint)
 
-    paint.color = android.graphics.Color.parseColor("#9AA0AA")
+    paint.color = android.graphics.Color.parseColor("#A2937A")
     paint.textSize = 34f
     canvas.drawText("累计收听", 72f, 130f, paint)
 
-    paint.color = android.graphics.Color.parseColor("#1C1E24")
+    paint.color = android.graphics.Color.parseColor("#2A2419")
     paint.textSize = 84f
     paint.isFakeBoldText = true
     canvas.drawText(fmtListenLong(stats.totalSec), 72f, 232f, paint)
     paint.isFakeBoldText = false
 
-    paint.color = android.graphics.Color.parseColor("#4A4F59")
+    paint.color = android.graphics.Color.parseColor("#6B5F4B")
     paint.textSize = 36f
     canvas.drawText(
         "${vm.account.nickname} · LV${level.lv} ${level.title}",
@@ -268,17 +268,17 @@ private fun drawAchievementBitmap(vm: AppViewModel): Bitmap {
         val title = if (clean.length > 5) clean.take(5) else clean
         canvas.drawText(title, x + 20f, y + 56f, paint)
         paint.isFakeBoldText = false
-        paint.color = android.graphics.Color.parseColor("#1C1E24")
+        paint.color = android.graphics.Color.parseColor("#2A2419")
         paint.textSize = 32f
         val name = if (clean.length > 7) clean.take(7) + "…" else clean
         canvas.drawText(name, x, y + cellW + 48f, paint)
-        paint.color = android.graphics.Color.parseColor("#9AA0AA")
+        paint.color = android.graphics.Color.parseColor("#A2937A")
         paint.textSize = 28f
         val listened = vm.listenedSecOf(book.id)
         canvas.drawText(fmtListenLong(listened), x, y + cellW + 92f, paint)
     }
 
-    paint.color = android.graphics.Color.parseColor("#9AA0AA")
+    paint.color = android.graphics.Color.parseColor("#A2937A")
     paint.textSize = 30f
     canvas.drawText("听书 · 我的收听成就", 72f, 1140f, paint)
     return bitmap

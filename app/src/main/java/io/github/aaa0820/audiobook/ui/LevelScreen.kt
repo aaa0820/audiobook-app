@@ -141,7 +141,7 @@ fun LevelScreen(vm: AppViewModel, padding: PaddingValues) {
 
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(vm.account.nickname, vm.account.avatarColor, current, 30.dp)
+                    Avatar(vm.account.nickname, vm.account.avatarColor, current, 30.dp, vm.avatarFile)
                     Spacer(Modifier.width(9.dp))
                     Text(vm.account.nickname, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     if (viewed.lv == current.lv) {

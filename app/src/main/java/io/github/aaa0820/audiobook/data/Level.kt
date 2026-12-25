@@ -22,14 +22,14 @@ data class LevelDef(
 
 object Levels {
     val all = listOf(
-        LevelDef(1, "童生", 0, 0xFFE3EDE4, 0xFF4A6B57),
-        LevelDef(2, "秀才", 200, 0xFFDDE8F2, 0xFF3E5E96),
-        LevelDef(3, "举人", 500, 0xFFE4E0F2, 0xFF4A3E7A),
-        LevelDef(4, "贡士", 1200, 0xFFF2E8D8, 0xFF8A6D3B),
-        LevelDef(5, "进士", 2500, 0xFFF2DDD8, 0xFF96503E),
-        LevelDef(6, "探花", 5000, 0xFFF2DCE6, 0xFFA85A72),
-        LevelDef(7, "榜眼", 9000, 0xFFD8ECEC, 0xFF2E6B72),
-        LevelDef(8, "状元", 15000, 0xFFF6E8C8, 0xFF9E7A1E),
+        LevelDef(1, "童生", 0, 0xFFF6ECD7, 0xFF9A7422),
+        LevelDef(2, "秀才", 200, 0xFFF2E3C4, 0xFF94701F),
+        LevelDef(3, "举人", 500, 0xFFEDD9AC, 0xFF8A6D3B),
+        LevelDef(4, "贡士", 1200, 0xFFE8CF94, 0xFF7D5F1E),
+        LevelDef(5, "进士", 2500, 0xFFDFC27C, 0xFF6B5210),
+        LevelDef(6, "探花", 5000, 0xFFD6B465, 0xFF5F470E),
+        LevelDef(7, "榜眼", 9000, 0xFFC79A4B, 0xFF4A380A),
+        LevelDef(8, "状元", 15000, 0xFFB98A3E, 0xFF3A2C07),
     )
 
     fun of(growth: Int): LevelDef = all.last { growth >= it.threshold }
@@ -136,3 +136,102 @@ fun dailyTasks(todaySec: Int, finishedToday: Int, shelfAddedToday: Int): List<Da
             actionLabel = "去书架",
         ),
     )
+
+/**
+ * 「我的」页统计（2026-12-25 照 ts-agk 参考图）：历史本就是「书+天」一行
+ * （HistoryEntity.dayEpoch + listenedSec + sourceName），今日/近7天/累计/
+ * 一周柱状/按源分析/按书排行全部按行真算，不另建表、不编造。
+ * 「本周」口径 = 近 7 天（含今天，与柱状图同窗）。
+ */
+data class ListenRow(
+    val dayEpoch: Long,
+    val sourceName: String,
+    val bookKey: String,
+    val title: String,
+    val listenedSec: Int,
+)
+
+data class DayListen(val label: String, val sec: Int, val isToday: Boolean)
+
+data class SourceListen(val name: String, val sec: Int, val percent: Int)
+
+data class BookListen(val bookKey: String, val title: String, val sec: Int, val percent: Int)
+
+data class MineListenStats(
+    val todaySec: Int,
+    val weekSec: Int,
+    val totalSec: Int,
+    val bookCount: Int,
+    val week: List<DayListen>,
+    val bySource: List<SourceListen>,
+    val ranking: List<BookListen>,
+)
+
+private val WEEKDAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
+
+fun mineListenStats(rows: List<ListenRow>, todayEpoch: Long): MineListenStats {
+    val total = rows.sumOf { it.listenedSec }
+    fun pct(sec: Int): Int = if (total <= 0) 0 else (sec * 100 + total / 2) / total
+    val week = (6 downTo 0).map { ago ->
+        val day = todayEpoch - ago
+        DayListen(
+            // epochDay 0 = 1970-01-01 周四，+3 后 0=周一
+            label = WEEKDAY_LABELS[((day + 3) % 7).toInt()],
+            sec = rows.filter { it.dayEpoch == day }.sumOf { it.listenedSec },
+            isToday = ago == 0,
+        )
+    }
+    return MineListenStats(
+        todaySec = week.last().sec,
+        weekSec = week.sumOf { it.sec },
+        totalSec = total,
+        bookCount = rows.map { it.bookKey }.toSet().size,
+        week = week,
+        bySource = rows.groupBy { it.sourceName.ifBlank { "未知来源" } }
+            .map { (name, rs) -> rs.sumOf { it.listenedSec }.let { SourceListen(name, it, pct(it)) } }
+            .filter { it.sec > 0 }
+            .sortedByDescending { it.sec },
+        ranking = rows.groupBy { it.bookKey }
+            .map { (key, rs) ->
+                val sec = rs.sumOf { it.listenedSec }
+                BookListen(key, cleanBookTitle(rs.first().title), sec, pct(sec))
+            }
+            .filter { it.sec > 0 }
+            .sortedByDescending { it.sec }
+            .take(10),
+    )
+}
+
+/** 每日目标可选档位（分钟），默认 30 */
+val DAILY_GOAL_OPTIONS = listOf(15, 30, 60, 90, 120)
+
+/** 目标完成百分比（可超 100，环形进度显示时再截断） */
+fun goalPercent(todaySec: Int, goalMinutes: Int): Int =
+    if (goalMinutes <= 0) 0 else (todaySec * 100 + goalMinutes * 30) / (goalMinutes * 60)
+
+/** 鼓励文案按完成度分档 */
+fun goalEncouragement(todaySec: Int, goalMinutes: Int): String {
+    val pct = goalPercent(todaySec, goalMinutes)
+    return when {
+        todaySec <= 0 -> "开始你的第一段收听吧"
+        pct >= 100 -> "今日目标已达成，听得真投入"
+        pct >= 50 -> "过半了，继续保持"
+        else -> "继续保持，明天也来听听吧"
+    }
+}
+
+/**
+ * 时长拆数字+单位（大字/小卡共用）：48秒 / 25分钟 / 1.5小时。
+ * 返回 (数字, 单位)。
+ */
+fun fmtListenParts(sec: Int): Pair<String, String> = when {
+    sec < 60 -> "$sec" to "秒"
+    sec < 3600 -> "${sec / 60}" to "分钟"
+    else -> {
+        val h = sec / 3600.0
+        (if (h % 1.0 == 0.0) "${h.toInt()}" else "%.1f".format(h)) to "小时"
+    }
+}
+
+/** 时长短文案：48秒 / 25分钟 / 1.5小时 */
+fun fmtListenShort(sec: Int): String = fmtListenParts(sec).let { "${it.first}${it.second}" }

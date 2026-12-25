@@ -46,7 +46,7 @@ data class RumiExtensions(
 data class HomeSection(
     val id: String,
     val title: String,
-    /** grid / list / rank / banner（banner 本 App 不渲染） */
+    /** grid 三列网格 / carousel 横滑大卡 / rank 排行列表 / list 横排列表 / banner（本 App 不渲染） */
     val style: String,
     val categoryId: String? = null,
     val tabs: List<SectionTab> = emptyList(),

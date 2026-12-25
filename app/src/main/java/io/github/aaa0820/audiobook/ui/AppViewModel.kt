@@ -50,10 +50,9 @@ import io.github.aaa0820.audiobook.data.UpdateCheck
 import io.github.aaa0820.audiobook.data.dailyTasks
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.growthOf
+import io.github.aaa0820.audiobook.data.ListenRow
 import io.github.aaa0820.audiobook.data.listenStats
-import io.github.aaa0820.audiobook.data.cleanBookTitle
-import io.github.aaa0820.audiobook.data.detailSwitchAutoSearch
-import io.github.aaa0820.audiobook.data.mapDetailSwitchResume
+import io.github.aaa0820.audiobook.data.mineListenStats
 import io.github.aaa0820.audiobook.data.matchChapterIndex
 import io.github.aaa0820.audiobook.data.matchSameBook
 import io.github.aaa0820.audiobook.data.normalizeBookTitle
@@ -82,6 +81,8 @@ import io.github.aaa0820.audiobook.source.SubscriptionPlugin
 import io.github.aaa0820.audiobook.source.decodeUserVariables
 import io.github.aaa0820.audiobook.source.encodeUserVariables
 import io.github.aaa0820.audiobook.source.isDefaultDisabledPlugin
+import io.github.aaa0820.audiobook.source.normalizePluginName
+import io.github.aaa0820.audiobook.source.preservedUserVariableValues
 import io.github.aaa0820.audiobook.source.parseSubscriptionJson
 import io.github.aaa0820.audiobook.source.safeMusicFreeFileName
 import io.github.aaa0820.audiobook.source.sniffPluginFile
@@ -105,10 +106,16 @@ import java.time.LocalTime
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
+enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, CategoryList, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
 
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
+
+/** 字幕延迟取：不堵单线程 JS 队列，先让起播与预取下一集地址走 */
+const val SUBTITLE_DELAY_MS = 4_000L
+
+/** 跳片头分析延迟：分析要取相邻集地址+下音频，最抢队列与带宽 */
+const val SKIP_ANALYSIS_DELAY_MS = 6_000L
 
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
@@ -154,7 +161,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = BackLogic.target(screen, tab, detailOrigin, playerOrigin)
             ?: return false
         screen = target
-        if (target == Screen.Home || target == Screen.Shelf) {
+        if (target == Screen.Home || target == Screen.Shelf || target == Screen.Profile) {
             tab = target
         }
         return true
@@ -221,6 +228,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
     val tasks get() = dailyTasks(stats.todaySec, account.finishedToday, account.shelfAddedToday)
 
+    /** 「我的」页统计：历史「书+天」行真算（今日/近7天/累计/按源/按书排行） */
+    val mineStats get() = mineListenStats(
+        history.map {
+            ListenRow(it.dayEpoch, it.sourceName, it.bookKey, it.title, it.listenedSec)
+        },
+        LocalDate.now().toEpochDay(),
+    )
+
     init {
         viewModelScope.launch {
             accountStore.account.collect { account = it }
@@ -236,6 +251,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveProfile(nickname: String, avatarColor: Long) {
         val name = nickname.trim().ifEmpty { account.nickname }
         updateAccount { it.copy(nickname = name, avatarColor = avatarColor) }
+    }
+
+    /** 改昵称（编辑资料页保存）：去空白限长，空名不保存；首字头像随新名更新 */
+    fun rename(nickname: String) {
+        val name = io.github.aaa0820.audiobook.data.sanitizeNickname(nickname) ?: return
+        if (name != account.nickname) updateAccount { it.copy(nickname = name) }
+    }
+
+    /** 自定义头像文件（无图/文件丢了返回 null，界面回退首字头像） */
+    val avatarFile: java.io.File?
+        get() = io.github.aaa0820.audiobook.data.AvatarImage.file(
+            getApplication<Application>(), account.avatarImage,
+        )
+
+    /** 换头像：相册选图后中心裁方形存私有目录，成功才换、旧图删掉 */
+    fun setAvatar(uri: Uri) {
+        val app = getApplication<Application>()
+        val old = account.avatarImage
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                io.github.aaa0820.audiobook.data.AvatarImage.saveFromUri(app, uri)
+            }
+            if (name == null) {
+                android.widget.Toast.makeText(app, "这张图读不了，换一张试试", android.widget.Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            updateAccount { it.copy(avatarImage = name) }
+            withContext(Dispatchers.IO) {
+                io.github.aaa0820.audiobook.data.AvatarImage.delete(app, old)
+            }
+        }
+    }
+
+    /** 恢复默认头像：删图文件，回到昵称首字头像 */
+    fun clearAvatar() {
+        val old = account.avatarImage
+        if (old.isBlank()) return
+        updateAccount { it.copy(avatarImage = "") }
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            io.github.aaa0820.audiobook.data.AvatarImage.delete(app, old)
+        }
     }
 
     /**
@@ -491,13 +548,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var backupMessage by mutableStateOf<String?>(null)
         private set
 
-    /** 导出 JSON 文本（设置页走系统文件选择器写出） */
+    /** 导出 JSON 文本（设置页走系统文件选择器写出）；头像图 base64 随账号一起导出 */
     fun exportBackupJson(): String = Backup.encode(
         BackupData(
             shelf = shelf.toList(),
             history = history.toList(),
             settings = settings,
             account = account,
+            avatarImageBase64 = avatarFile?.let { f ->
+                runCatching {
+                    android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                }.getOrNull()
+            } ?: "",
         ),
     )
 
@@ -520,8 +582,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     data.history.forEach { db.historyDao().upsert(it) }
                 }
                 updateSettings { data.settings }
-                account = data.account
-                viewModelScope.launch { accountStore.save(data.account) }
+                // 头像恢复：新备份带图就写回私有目录；空串=无头像清掉；
+                // 旧备份无此字段（null）保留本机现有头像，不误清
+                val app = getApplication<Application>()
+                val oldAvatar = account.avatarImage
+                val restoredAccount = when (val b64 = data.avatarImageBase64) {
+                    null -> data.account.copy(avatarImage = oldAvatar)
+                    "" -> {
+                        withContext(Dispatchers.IO) {
+                            io.github.aaa0820.audiobook.data.AvatarImage.delete(app, oldAvatar)
+                        }
+                        data.account.copy(avatarImage = "")
+                    }
+                    else -> {
+                        val name = withContext(Dispatchers.IO) {
+                            runCatching {
+                                io.github.aaa0820.audiobook.data.AvatarImage.saveBytes(
+                                    app,
+                                    android.util.Base64.decode(b64, android.util.Base64.NO_WRAP),
+                                )
+                            }.getOrNull()
+                        }
+                        if (name != null) {
+                            withContext(Dispatchers.IO) {
+                                io.github.aaa0820.audiobook.data.AvatarImage.delete(app, oldAvatar)
+                            }
+                            data.account.copy(avatarImage = name)
+                        } else {
+                            data.account.copy(avatarImage = oldAvatar)
+                        }
+                    }
+                }
+                account = restoredAccount
+                viewModelScope.launch { accountStore.save(restoredAccount) }
                 backupMessage =
                     "已恢复：书架 ${data.shelf.size} 本、历史 ${data.history.size} 条、设置与等级"
             }.onFailure {
@@ -643,6 +736,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val restored = withContext(Dispatchers.IO) {
                     entities.map { entity -> restoreSource(entity) }
                 }
+                recoverLostUserVariables(restored)
                 sources.clear(); sources.addAll(restored)
                 restored.forEach { refreshSourceAccount(it) }
                 currentSourceKey = entities.firstOrNull { it.isCurrent }?.key
@@ -658,6 +752,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 重新 parse 为准（scriptPath 随包重建，实体里也存了一份备查）；
      * 包文件丢失/损坏时退回占位源（列表里还能启停/删除，取书时报错提示重导入）。
      */
+    /**
+     * 已更新丢变量的找回：旧值若还在同源旧变量名、改名前旧源 key、
+     * 或同名旧插件行里，启动时迁回当前声明；找不到才需要用户填一次。
+     */
+    private fun recoverLostUserVariables(restored: List<InstalledSource>) {
+        val allStored = SourceData.allSettingValues()
+        restored.filter { it.format == "musicfree" }.forEach { source ->
+            val declared = source.module.extensions?.settings ?: return@forEach
+            if (declared.isEmpty()) return@forEach
+            val own = SourceData.settingValuesFor(source.key)
+            if (declared.all { !own[it.key].isNullOrBlank() }) return@forEach
+            // 同源旧变量名（变量改名）
+            val candidates = mutableListOf<Pair<List<io.github.aaa0820.audiobook.source.SourceSetting>, Map<String, String>>>()
+            candidates += declared.map {
+                it.copy(key = it.key)
+            } to own
+            candidates += own.keys.map { k ->
+                io.github.aaa0820.audiobook.source.SourceSetting(
+                    key = k, title = k, type = "text",
+                    secret = k.lowercase().contains("key"),
+                )
+            } to own
+            // 同名旧插件行 / 改名前旧源 key 的孤儿存储
+            restored.filter {
+                it.key != source.key && it.format == "musicfree" &&
+                    normalizePluginName(it.name) == normalizePluginName(source.name)
+            }.forEach { other ->
+                candidates += (other.module.extensions?.settings ?: emptyList()) to
+                    SourceData.settingValuesFor(other.key)
+            }
+            allStored.filterKeys { storedKey ->
+                storedKey != source.key &&
+                    normalizePluginName(storedKey.removePrefix("musicfree/")) ==
+                    normalizePluginName(source.name)
+            }.forEach { (_, values) ->
+                candidates += values.keys.map { k ->
+                    io.github.aaa0820.audiobook.source.SourceSetting(
+                        key = k, title = k, type = "text",
+                        secret = k.lowercase().contains("key"),
+                    )
+                } to values
+            }
+            candidates.forEach { (oldDeclared, oldStored) ->
+                preservedUserVariableValues(
+                    oldDeclared, oldStored, declared,
+                    SourceData.settingValuesFor(source.key),
+                ).forEach { (settingKey, value) ->
+                    val d = declared.firstOrNull { it.key == settingKey }
+                    SourceData.setSettingValue(
+                        source.key, settingKey, value,
+                        secret = d?.secret == true || d?.type == "password",
+                    )
+                }
+            }
+        }
+    }
+
     private fun restoreSource(entity: SourceEntity): InstalledSource {
         if (entity.format == "musicfree") return restoreMusicFreeSource(entity)
         val fromPackage = parsedPackageCache[entity.packagePath]
@@ -1068,7 +1219,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val file = File(dir, "${safeMusicFreeFileName(platform)}.js")
         file.writeText(script, Charsets.UTF_8)
         val key = "musicfree/$platform"
-        val old = db.sourceDao().get(key)
+        // 更新保留用户变量：同 platform 优先；platform 改名时按同更新地址/
+        // 同名（去「卍-」等前缀）兜底找旧插件，否则已填的 API Key 会丢
+        val allExisting = db.sourceDao().getAll()
+            .filter { it.format == "musicfree" }
+        val old = allExisting.firstOrNull { it.key == key }
+            ?: allExisting.firstOrNull { entity ->
+                val url = meta.srcUrl?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: fallbackSrcUrl?.trim()?.takeIf { it.isNotEmpty() }
+                url != null && entity.srcUrl == url
+            }
+            ?: allExisting.firstOrNull { entity ->
+                val names = listOfNotNull(displayNameHint, platform)
+                    .map(::normalizePluginName).filter { it.isNotEmpty() }
+                normalizePluginName(entity.name) in names ||
+                    normalizePluginName(entity.pluginId) in names
+            }
+        val oldDeclared = old?.let { decodeUserVariables(it.moduleJson) }
+            ?: emptyList()
+        val oldStored = old?.let { SourceData.settingValuesFor(it.key) }
+            ?: emptyMap()
         val enabled = old?.enabled
             ?: !isDefaultDisabledPlugin(displayNameHint ?: platform, platform)
         val now = System.currentTimeMillis()
@@ -1123,6 +1293,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 updatedAt = now,
             ),
         )
+        // 覆盖声明后把旧用户变量迁回来（同key/同标题/唯一密钥变量，
+        // 含旧版声明默认值）；已填的新值不覆盖，密钥加密落盘
+        if (old != null) {
+            val preserved = preservedUserVariableValues(
+                oldDeclared = oldDeclared,
+                oldStored = oldStored,
+                newDeclared = meta.userVariables,
+                newStored = SourceData.settingValuesFor(key),
+            )
+            preserved.forEach { (settingKey, value) ->
+                val declared = meta.userVariables.firstOrNull { it.key == settingKey }
+                SourceData.setSettingValue(
+                    key, settingKey, value,
+                    secret = declared?.secret == true ||
+                        declared?.type == "password",
+                )
+            }
+            // platform 改名：旧行已被新行取代，删旧行免得列表留重复源
+            if (old.key != key) {
+                db.sourceDao().delete(old.key)
+                if (db.sourceDao().countByPackage(old.packagePath) == 0 &&
+                    old.packagePath != file.absolutePath
+                ) {
+                    runCatching { File(old.packagePath).delete() }
+                }
+            }
+        }
         return MusicFreeInstallResult(
             key = key, name = platform, enabled = enabled, isUpdate = old != null,
         )
@@ -1578,6 +1775,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         tab = Screen.Home
         screen = Screen.Sources
     }
+
+    /** 插件页要直达展开的源（缺 API Key 时从搜索报错跳过去填） */
+    var pluginFocusKey by mutableStateOf<String?>(null)
+        private set
+
+    fun goPluginSettings(sourceKey: String) {
+        pluginFocusKey = sourceKey
+        tab = Screen.Home
+        screen = Screen.Sources
+    }
+
+    fun consumePluginFocusKey(): String? =
+        pluginFocusKey.also { pluginFocusKey = null }
 
     /** 源报错转中文提示：引擎已给中文的原样透传，网络类异常翻成人话 */
     private fun friendlyError(e: Throwable): String {
@@ -2128,15 +2338,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openDetail(book: Book) {
         if (screen != Screen.Detail) detailOrigin = screen
-        // 换源保留的集数意图只对换过去的那本书有效，进别的书清掉
-        if (detailResume?.bookId != book.id) detailResume = null
-        if (detailSwitchForBookId != book.id) {
-            detailSwitchOpen = false
-            detailSwitchRows.clear()
-            detailSwitchForBookId = null
-            detailSwitchIntent = null
-            detailSwitchError = null
-        }
         // 详情缓存复用（首帧优化）：已拉过的书同步显完整书目+目录，不再走网络；
         // 卡片书目不覆盖缓存里的完整详情（简介/标签不丢），手动重试才刷新
         val cachedBook = bookCache[book.id]
@@ -2149,9 +2350,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             detailChapters.clear(); detailChapters.addAll(cachedChapters)
             detailLoading = false
             detailError = null
+            preResolveDetailChapter(detailBook ?: book, cachedChapters)
             return
         }
         loadDetail(book)
+    }
+
+    private var preResolveJob: Job? = null
+
+    /**
+     * 详情打开即后台预取址（免费源）：用户看简介/目录的几秒里把
+     * 第一集（或上次听到的集）地址取好缓存，点播放直接命中免等源。
+     * 省积分：付费插件不预取（没点播就扣分不值），点播再取。
+     */
+    private fun preResolveDetailChapter(book: Book, chapters: List<Chapter>) {
+        if (chapters.isEmpty()) return
+        val source = sourceByKey(book.sourceKey) ?: return
+        if (pointsSaverApplies(source)) return
+        val index = history.firstOrNull { it.bookKey == book.id }
+            ?.chapterIndex?.takeIf { it in chapters.indices } ?: 0
+        if (prefetchManager.peekResolved(
+                book.id, index, PrefetchManager.ADDRESS_TTL_MS,
+            ) != null
+        ) return
+        preResolveJob?.cancel()
+        preResolveJob = viewModelScope.launch {
+            runCatching { resolveChapterAudio(book.id, index) }
+        }
     }
 
     fun retryDetail() {
@@ -2159,279 +2384,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailBook?.let {
             chaptersCache.remove(it.id)
             loadDetail(it)
-        }
-    }
-
-    // ---- 详情页换源（演播/作者行「换源」入口）----
-    /** 换源弹层是否打开 */
-    var detailSwitchOpen by mutableStateOf(false)
-        private set
-    /** 每个其他启用源一行：搜索状态/同名候选/失败原因 */
-    val detailSwitchRows = mutableStateListOf<DetailSwitchRow>()
-    /** 正在选哪个源的候选（拉新详情对集期间防重复点） */
-    var detailSwitchSelectingKey by mutableStateOf<String?>(null)
-        private set
-    /** 选候选失败提示（留在弹层里，原详情不跳走） */
-    var detailSwitchError by mutableStateOf<String?>(null)
-        private set
-    /** 弹层副标题：当前源 + 保留哪一集进度 */
-    var detailSwitchSubtitle by mutableStateOf("")
-        private set
-    /** 换源后保留的集数/进度意图（详情「继续播放」与目录「上次听到」按此） */
-    var detailResume by mutableStateOf<DetailResumeIntent?>(null)
-        private set
-    private var detailSwitchForBookId: String? = null
-    private var detailSwitchIntent: DetailSwitchIntent? = null
-    private var detailSwitchJob: Job? = null
-
-    /** 捕获当前书的集数/进度意图：书架断点 > 正在播 > 历史断点 > 第 1 集 */
-    private fun captureDetailSwitchIntent(book: Book): DetailSwitchIntent {
-        val shelfItem = shelf.firstOrNull { it.key == book.id }
-        val historyItem = history.filter { it.bookKey == book.id }
-            .maxByOrNull { it.updatedAt }
-        val (index, pos, title) = when {
-            shelfItem != null -> Triple(
-                shelfItem.chapterIndex, shelfItem.positionSec, shelfItem.chapterTitle,
-            )
-            playerBook?.id == book.id -> Triple(
-                player.chapterIndex, player.positionSec.toInt(),
-                currentChapter?.title ?: playerChapterTitle,
-            )
-            historyItem != null -> Triple(
-                historyItem.chapterIndex, historyItem.positionSec,
-                historyItem.chapterTitle,
-            )
-            else -> Triple(0, 0, detailChapters.firstOrNull()?.title ?: "")
-        }
-        return DetailSwitchIntent(
-            originalBook = book,
-            chapterIndex = index.coerceAtLeast(0),
-            positionSec = pos.coerceAtLeast(0),
-            chapterTitle = title.ifEmpty {
-                detailChapters.getOrNull(index)?.title ?: ""
-            },
-            chapterCount = detailChapters.size.takeIf { it > 0 }
-                ?: book.chapterCount,
-            inShelf = shelfItem != null,
-        )
-    }
-
-    /**
-     * 打开换源弹层：其他启用源逐个搜同名书。
-     * 省积分开时付费插件不自动搜（行内「搜这个源」手动点才调用），
-     * 免费源打开即并发搜；同一本书重开弹层复用已搜结果不重复调用。
-     */
-    fun openDetailSwitch() {
-        val book = detailBook ?: return
-        val intent = captureDetailSwitchIntent(book)
-        detailSwitchIntent = intent
-        detailSwitchSubtitle = "当前「${book.sourceName}」· " +
-            if (intent.chapterIndex > 0 || intent.positionSec > 0) {
-                "换过去保留第 ${intent.chapterIndex + 1} 集进度"
-            } else {
-                "换过去从第 1 集开始"
-            }
-        detailSwitchError = null
-        detailSwitchOpen = true
-        val others = sources.filter { it.enabled && it.key != book.sourceKey }
-        if (detailSwitchForBookId == book.id &&
-            detailSwitchRows.map { it.sourceKey } == others.map { it.key }
-        ) {
-            return // 已搜过：复用候选，重开不重复调用（付费不重复扣分）
-        }
-        detailSwitchForBookId = book.id
-        detailSwitchRows.clear()
-        detailSwitchRows.addAll(others.map { source ->
-            DetailSwitchRow(
-                sourceKey = source.key,
-                sourceName = source.name,
-                paid = source.paid,
-                status = if (detailSwitchAutoSearch(settings.pointsSaver, source.paid)) {
-                    DetailSwitchStatus.Searching
-                } else {
-                    DetailSwitchStatus.WaitingPaid
-                },
-            )
-        })
-        val auto = others.filter {
-            detailSwitchAutoSearch(settings.pointsSaver, it.paid)
-        }
-        detailSwitchJob?.cancel()
-        detailSwitchJob = viewModelScope.launch {
-            kotlinx.coroutines.coroutineScope {
-                auto.map { source ->
-                    async { searchDetailSwitchRow(source, book) }
-                }.forEach { it.await() }
-            }
-        }
-    }
-
-    fun closeDetailSwitch() {
-        if (detailSwitchSelectingKey != null) return // 切换中不关，免状态半截
-        detailSwitchOpen = false
-    }
-
-    /** 手动搜某个源（省积分付费源点「搜这个源」、失败行点重试走这里） */
-    fun searchDetailSwitchSource(sourceKey: String) {
-        val book = detailBook ?: return
-        val source = sourceByKey(sourceKey) ?: return
-        val row = detailSwitchRows.firstOrNull { it.sourceKey == sourceKey }
-            ?: return
-        if (row.status == DetailSwitchStatus.Searching ||
-            row.status == DetailSwitchStatus.Found
-        ) {
-            return
-        }
-        updateDetailSwitchRow(sourceKey) {
-            it.copy(status = DetailSwitchStatus.Searching, error = null)
-        }
-        viewModelScope.launch { searchDetailSwitchRow(source, book) }
-    }
-
-    private fun updateDetailSwitchRow(
-        sourceKey: String,
-        transform: (DetailSwitchRow) -> DetailSwitchRow,
-    ) {
-        val i = detailSwitchRows.indexOfFirst { it.sourceKey == sourceKey }
-        if (i >= 0) detailSwitchRows[i] = transform(detailSwitchRows[i])
-    }
-
-    /** 单源搜同名书并挑候选；付费源同词结果走 30 分钟缓存不重复扣分 */
-    private suspend fun searchDetailSwitchRow(source: InstalledSource, original: Book) {
-        val kw = cleanBookTitle(original.title).ifEmpty { original.title }
-        val result = try {
-            val cacheKey = "${source.key}|$kw|1"
-            val cached = if (pointsSaverApplies(source)) {
-                paidSearchCache[cacheKey]?.takeIf { (at, _) ->
-                    PointsSaver.isFresh(
-                        at, System.currentTimeMillis(),
-                        PointsSaver.SEARCH_CACHE_TTL_MS,
-                    )
-                }?.second
-            } else {
-                null
-            }
-            val books = cached ?: run {
-                countPaidCall(source)
-                val found = kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                    engine.search(source, kw, 1)
-                } ?: throw IllegalStateException("这个源搜超时了")
-                if (pointsSaverApplies(source)) {
-                    paidSearchCache[cacheKey] = System.currentTimeMillis() to found
-                }
-                found
-            }
-            Result.success(matchSameBook(books, original))
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-        if (detailSwitchForBookId != original.id) return
-        result.fold(
-            onSuccess = { candidate ->
-                if (candidate != null) bookCache[candidate.id] = candidate
-                updateDetailSwitchRow(source.key) {
-                    it.copy(
-                        status = if (candidate != null) {
-                            DetailSwitchStatus.Found
-                        } else {
-                            DetailSwitchStatus.NotFound
-                        },
-                        book = candidate,
-                        error = null,
-                    )
-                }
-            },
-            onFailure = { e ->
-                updateDetailSwitchRow(source.key) {
-                    it.copy(
-                        status = DetailSwitchStatus.Failed,
-                        book = null,
-                        error = friendlyError(e),
-                    )
-                }
-            },
-        )
-    }
-
-    /**
-     * 选候选换过去：先拉新源详情目录对集（对不上按原集号就近、秒数清零），
-     * 成功才跳新详情；原书在书架则书架条目一并迁到新源保留进度，
-     * 不在书架则记 detailResume 供「继续播放」/加入书架带上进度。
-     * 拉详情失败留在弹层报错，原详情不跳走。
-     */
-    fun selectDetailSwitch(row: DetailSwitchRow) {
-        val candidate = row.book ?: return
-        if (detailSwitchSelectingKey != null) return
-        val current = detailBook ?: return
-        val intent = detailSwitchIntent?.takeIf { it.originalBook.id == current.id }
-            ?: captureDetailSwitchIntent(current)
-        detailSwitchSelectingKey = row.sourceKey
-        detailSwitchError = null
-        viewModelScope.launch {
-            val result = try {
-                Result.success(fetchDetail(candidate))
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                Result.failure(t)
-            }
-            detailSwitchSelectingKey = null
-            result.onSuccess { (fullBook, chapters, desc) ->
-                val (mappedIndex, mappedPos) = mapDetailSwitchResume(
-                    chapters, intent.chapterTitle, intent.chapterIndex,
-                    intent.positionSec, intent.chapterCount,
-                )
-                val mappedChapter = chapters.getOrNull(mappedIndex)
-                detailResume = DetailResumeIntent(
-                    bookId = fullBook.id,
-                    chapterIndex = mappedIndex,
-                    positionSec = mappedPos,
-                    chapterTitle = mappedChapter?.title ?: "",
-                )
-                if (intent.inShelf) {
-                    // 书架迁移：删旧源条目、新源条目带映射后的集数/进度落盘
-                    val dur = mappedChapter?.durationSec ?: 0
-                    val fraction = if (dur > 0) {
-                        (mappedPos.toFloat() / dur).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    val progress = if (chapters.isNotEmpty()) {
-                        ((mappedIndex + fraction) / chapters.size)
-                            .coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    val entity = fullBook.toShelfEntity(
-                        chapterIndex = mappedIndex,
-                        chapterTitle = mappedChapter?.title ?: "",
-                        durationSec = dur,
-                        positionSec = mappedPos,
-                        progress = progress,
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                    viewModelScope.launch(Dispatchers.IO) {
-                        db.shelfDao().delete(intent.originalBook.id)
-                        db.shelfDao().upsert(entity)
-                    }
-                }
-                detailJob?.cancel()
-                detailBook = fullBook
-                detailChapters.clear(); detailChapters.addAll(chapters)
-                detailDescOrder = desc
-                detailLoading = false
-                detailError = null
-                screen = Screen.Detail
-                detailSwitchOpen = false
-                detailSwitchRows.clear()
-                detailSwitchForBookId = null
-                detailSwitchIntent = null
-            }.onFailure {
-                detailSwitchError =
-                    "换到「${row.sourceName}」失败：${friendlyError(it)}"
-            }
         }
     }
 
@@ -2457,6 +2409,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 detailBook = fullBook
                 detailChapters.clear(); detailChapters.addAll(chapters)
                 detailDescOrder = desc
+                preResolveDetailChapter(fullBook, chapters)
             }.onFailure {
                 detailError = friendlyError(it)
             }
@@ -2505,28 +2458,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { db.shelfDao().delete(book.id) }
             } else {
                 val isCurrent = playerBook?.id == book.id
-                // 换源保留的进度：加入书架时带上，不从第 1 集重记
-                val resume = detailResume?.takeIf { it.bookId == book.id }
-                val chapter = when {
-                    isCurrent -> currentChapter
-                    resume != null -> detailChapters
-                        .takeIf { detailBook?.id == book.id }
-                        ?.getOrNull(resume.chapterIndex)
-                    else -> null
-                }
+                val chapter = if (isCurrent) currentChapter else null
                 val entity = book.toShelfEntity(
-                    chapterIndex = when {
-                        isCurrent -> player.chapterIndex
-                        resume != null -> resume.chapterIndex
-                        else -> 0
-                    },
-                    chapterTitle = chapter?.title ?: resume?.chapterTitle ?: "",
+                    chapterIndex = if (isCurrent) player.chapterIndex else 0,
+                    chapterTitle = chapter?.title ?: "",
                     durationSec = chapter?.durationSec ?: 0,
-                    positionSec = when {
-                        isCurrent -> player.positionSec.toInt()
-                        resume != null -> resume.positionSec
-                        else -> 0
-                    },
+                    positionSec = if (isCurrent) player.positionSec.toInt() else 0,
                     progress = if (isCurrent) bookProgress() else 0f,
                     updatedAt = System.currentTimeMillis(),
                 )
@@ -2685,13 +2622,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: return null
         val chapter = chapters.getOrNull(chapterIndex) ?: return null
         val source = sourceByKey(book.sourceKey) ?: currentSource ?: return null
-        // 省积分：付费插件已解析地址 2 小时内复用（下载/重播不重复扣分）；
+        // 已解析地址复用：付费插件 2 小时（省积分，下载/重播不重复扣分），
+        // 免费源 10 分钟。原先免费源不复用，预取/跳片头分析/重播每回都
+        // 重新走源 JS 取址，单线程队列被后台任务堵住、点集排队等。
         // 播放失败会失效该集缓存，下次重新取址
-        if (pointsSaverApplies(source)) {
-            prefetchManager.peekResolved(
-                bookId, chapterIndex, PointsSaver.PAID_ADDRESS_TTL_MS,
-            )?.let { return it }
-        }
+        prefetchManager.peekResolved(
+            bookId, chapterIndex,
+            if (pointsSaverApplies(source)) {
+                PointsSaver.PAID_ADDRESS_TTL_MS
+            } else {
+                PrefetchManager.ADDRESS_TTL_MS
+            },
+        )?.let { return it }
         countPaidCall(source)
         val audio = engine.resolveAudio(source, book, chapter)
         val chapterAudio = ChapterAudio(
@@ -2748,6 +2690,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             schedulePrefetch()
             return
         }
+        // 点集取址优先：取消排队中的预取/字幕/跳片头分析/详情加载，
+        // 源 JS 单线程串行，后台任务不取消会堵在取址前面排队
+        prefetchManager.cancelSchedule()
+        subtitleJob?.cancel()
+        skipJob?.cancel()
+        if (skipStatus == SkipStatus.Analyzing) skipStatus = SkipStatus.Unknown
+        detailJob?.cancel()
         playerLoading = true
         scheduleBufferingSpinner()
         playerError = null
@@ -2859,13 +2808,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var subtitleJob: Job? = null
+
     private fun loadSubtitles(book: Book, chapter: Chapter) {
         subtitleLines.clear()
+        subtitleJob?.cancel()
         val source = sourceByKey(book.sourceKey) ?: currentSource ?: return
         // 省积分：付费插件字幕不自动取（每集一次调用），播放器不占位
         if (pointsSaverApplies(source)) return
-        countPaidCall(source)
-        viewModelScope.launch {
+        subtitleJob = viewModelScope.launch {
+            // 晚 4 秒再取：字幕走同一单线程 JS 队列，立即取会堵住
+            // 预取下一集地址；先让起播与预取走，字幕晚几秒无感
+            delay(SUBTITLE_DELAY_MS)
+            countPaidCall(source)
             val lines = runCatching { engine.subtitles(source, book, chapter) }
                 .getOrDefault(emptyList())
             // 期间切了集，丢弃过期字幕
@@ -3140,6 +3095,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val book = playerBook ?: return
         val next = player.chapterIndex + delta
         if (next !in playerChapters.indices) return
+        prefetchManager.cancelSchedule()
+        subtitleJob?.cancel()
+        skipJob?.cancel()
+        if (skipStatus == SkipStatus.Analyzing) skipStatus = SkipStatus.Unknown
         val chapters = playerChapters.toList()
         launchPlay {
             startChapter(book, chapters, next, effectiveIntroSec())
@@ -3425,6 +3384,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 后台分析当前书相邻 3 集（当前集起），不卡播放；失败只标 Failed 回退手动。
      * 先查 Room skip_cache，命中可信结果直接用；分析成功写回缓存。
      */
+    private var skipJob: Job? = null
+
     fun ensureSkipAnalysis() {
         val book = playerBook ?: return
         // 省积分：付费插件不自动分析跳片头（要预取相邻 3 集地址扣分），回退手动秒数
@@ -3434,7 +3395,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!settings.autoSkipIntro && !settings.autoSkipOutro) return
         val start = player.chapterIndex
         val lastIndex = playerChapters.lastIndex
-        viewModelScope.launch {
+        skipJob?.cancel()
+        skipJob = viewModelScope.launch {
+            // 晚 6 秒分析：先让起播和预取下一集走完，分析要取相邻 3 集
+            // 地址+下音频指纹，最容易抢 JS 队列与带宽
+            delay(SKIP_ANALYSIS_DELAY_MS)
             val cached = withContext(Dispatchers.IO) {
                 runCatching { db.skipCacheDao().get(book.id) }.getOrNull()
             }
@@ -3734,36 +3699,6 @@ fun rankByKeyword(books: List<Book>, keyword: String): List<Book> {
             .thenBy { it.index })
         .map { it.value }
 }
-
-/** 详情换源每源一行状态 */
-enum class DetailSwitchStatus { WaitingPaid, Searching, Found, NotFound, Failed }
-
-/** 详情换源候选行：源 + 付费标记 + 状态 + 同名候选书 */
-data class DetailSwitchRow(
-    val sourceKey: String,
-    val sourceName: String,
-    val paid: Boolean,
-    val status: DetailSwitchStatus,
-    val book: Book? = null,
-    val error: String? = null,
-)
-
-/** 换源后保留的集数/进度意图（新源详情按此继续播放） */
-data class DetailResumeIntent(
-    val bookId: String,
-    val chapterIndex: Int,
-    val positionSec: Int,
-    val chapterTitle: String,
-)
-
-private data class DetailSwitchIntent(
-    val originalBook: Book,
-    val chapterIndex: Int,
-    val positionSec: Int,
-    val chapterTitle: String,
-    val chapterCount: Int,
-    val inShelf: Boolean,
-)
 
 /** 自动换源候选：某源搜到的同名书 */
 data class SwitchCandidate(
