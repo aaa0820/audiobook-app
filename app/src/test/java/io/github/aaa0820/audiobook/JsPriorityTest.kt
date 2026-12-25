@@ -2,6 +2,7 @@ package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.source.JsPriority
 import io.github.aaa0820.audiobook.source.PriorityDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -54,7 +55,7 @@ class JsPriorityTest {
         val running = async(dispatcher) { gate.await(); order += "running" }
         val normal = async(dispatcher) { order += "normal" }
         // 引擎内部 withContext(dispatcher) 应继承外层 High
-        val high = async {
+        val high = async(Dispatchers.Default) {
             withContext(JsPriority.High) {
                 withContext(dispatcher) { order += "high" }
             }
