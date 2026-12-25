@@ -168,7 +168,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
     }
 
     // 拖到列表上下边缘自动滚动，边滚边换位（源多时能拖过一屏）。
-    // 帧同步 + 按探入边缘深度比例加速（此前 delay(16) 定速 14px 步进，
+    // 帧同步 + 按探入边缘深度比例加速（此前定速步进，
     // 与 90/120Hz 刷新率错拍且慢，边缘拖动一顿一顿）
     LaunchedEffect(draggingKey) {
         if (draggingKey == null) return@LaunchedEffect
