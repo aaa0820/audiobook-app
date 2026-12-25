@@ -182,12 +182,11 @@ private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(999.dp))
             .background(Palette.Surface)
             .border(0.7.dp, Palette.Outline, RoundedCornerShape(999.dp))
-            .clickable { vm.openPlayer() }
             .height(56.dp)
             .padding(start = 5.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 点封面（或胶囊空白处）进全屏播放器
+        // 点封面进全屏播放器；播放键直接播放/暂停不进播放器（整行不设点击防抢键）
         Box(Modifier.size(46.dp).clip(CircleShape).clickable { vm.openPlayer() }) {
             Cover(book, 46.dp, 46.dp, titleSize = 0)
         }

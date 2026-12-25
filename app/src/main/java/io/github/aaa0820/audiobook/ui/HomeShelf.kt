@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.toBook
 
 /** 书架：Room shelf 真数据，点书用存的 sourceKey+bookUrl 重建 Book 进详情/续播 */
@@ -117,7 +118,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
                         Column(Modifier.clickable { vm.openDetail(book) }) {
                             Cover(book, 104.dp, 136.dp, titleSize = 15, modifier = Modifier.fillMaxWidth().aspectRatio(104f / 136f))
                             Spacer(Modifier.height(7.dp))
-                            Text(book.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(cleanBookTitle(book.title), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "第 ${item.chapterIndex + 1} 集 · ${(item.progress * 100).toInt()}%",
                                 color = Palette.Muted, fontSize = 11.sp,
@@ -341,7 +342,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                             )
                             Spacer(Modifier.height(7.dp))
                             Text(
-                                book.title,
+                                cleanBookTitle(book.title),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 2,
@@ -524,7 +525,7 @@ fun CategoryListScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                         Spacer(Modifier.height(7.dp))
                         Text(
-                            book.title,
+                            cleanBookTitle(book.title),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
@@ -653,7 +654,7 @@ private fun HomeSectionBlock(vm: AppViewModel, state: AppViewModel.SectionState)
                             }
                             Spacer(Modifier.height(7.dp))
                             Text(
-                                book.title,
+                                cleanBookTitle(book.title),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 2,

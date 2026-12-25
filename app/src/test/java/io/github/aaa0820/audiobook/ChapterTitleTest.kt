@@ -97,4 +97,13 @@ class ChapterTitleTest {
         assertEquals("", stripChapterBookPrefix("大奉打更人", ""))
         assertEquals("第1集", stripChapterBookPrefix("", "第1集"))
     }
+
+    @Test
+    fun tagAndStatSuffixCleaned() {
+        assertEquals("诡秘之主", cleanBookTitle("【完结】诡秘之主"))
+        assertEquals("三体", cleanBookTitle("[付费]三体（完结）"))
+        assertEquals("三体", cleanBookTitle("三体【刘慈欣著】"))
+        assertEquals("斗破苍穹", cleanBookTitle("斗破苍穹 - 已完结"))
+        assertEquals("【三体】", cleanBookTitle("【三体】"))
+    }
 }

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aaa0820.audiobook.data.fmtRelativeTime
+import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import io.github.aaa0820.audiobook.data.toBook
@@ -64,7 +65,7 @@ fun HistorySection(vm: AppViewModel) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            book.title, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            cleanBookTitle(book.title), fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )

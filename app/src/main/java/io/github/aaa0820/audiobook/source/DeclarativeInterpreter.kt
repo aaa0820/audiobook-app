@@ -327,7 +327,7 @@ object DeclarativeInterpreter {
             sourceName = sourceName,
             baseUrl = baseUrl,
             original = original,
-            title = rootField("title"),
+            title = io.github.aaa0820.audiobook.data.cleanBookTitle(rootField("title")),
             author = rootField("author"),
             narrator = rootField("narrator"),
             cover = mapping.optString("cover").let { path ->
@@ -416,7 +416,7 @@ object DeclarativeInterpreter {
             sourceName = sourceName,
             baseUrl = baseUrl,
             original = original,
-            title = rootField("title"),
+            title = io.github.aaa0820.audiobook.data.cleanBookTitle(rootField("title")),
             author = rootField("author"),
             narrator = rootField("narrator"),
             cover = if (mapping.has("cover")) {

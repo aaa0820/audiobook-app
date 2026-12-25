@@ -135,15 +135,24 @@ fun cleanBookTitle(raw: String): String {
     ) {
         text = segments.first().trim()
     }
-    // 括号后缀：「三体（刘慈欣著）」「第九特区（头陀渊演播）」
+    // 前置标签：「【完结】诡秘之主」「[付费]三体」只剥标签段
+    text = text.replace(TITLE_TAG_PREFIX, "").trim()
+    // 括号后缀：「三体（刘慈欣著）」「第九特区（头陀渊演播）」「三体（完结）」
     text = text.replace(TITLE_PAREN_SUFFIX, "").trim()
+    text = text.replace(TITLE_STAT_SUFFIX, "").trim()
     // 分隔符后缀：「诡秘之主 - 爱潜水的乌贼著」「第九特区：头陀渊演播」
     text = text.replace(TITLE_SEP_SUFFIX, "").trim()
     return text.trim(' ', '-', '—', '·', '|', '｜', ':', '：').ifEmpty { raw.trim() }
 }
 
+private val TITLE_TAG_PREFIX = Regex(
+    """^[【\[][^【】\[\]]{1,12}[】\]]\s*""",
+)
 private val TITLE_PAREN_SUFFIX = Regex(
-    """[（(][^（）()]*?(?:演播|主播|播讲|朗读|领衔|有声剧|广播剧|多人剧|作者|原著|著)[^（）()]*?[）)]\s*$""",
+    """[（(【\[][^（）()【】\[\]]*?(?:演播|主播|播讲|朗读|领衔|有声剧|广播剧|多人剧|作者|原著|著|完结|完本|连载|付费|免费|会员|更新)[^（）()【】\[\]]*?[）)】\]]\s*$""",
+)
+private val TITLE_STAT_SUFFIX = Regex(
+    """\s*[-—–·:：]\s*(?:已?完结|完本|连载中?|更新中|付费|免费|会员|全\d+集|共\d+集)\s*$""",
 )
 private val TITLE_SEP_SUFFIX = Regex(
     """\s*[-—–·:：]\s*[^|｜]*?(?:演播|主播|播讲|朗读|领衔[^|｜]*|有声剧|广播剧|多人剧|作者|原著|著)\s*$""",

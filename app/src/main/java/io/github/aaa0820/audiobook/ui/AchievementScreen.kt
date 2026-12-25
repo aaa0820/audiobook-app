@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.Levels
 import io.github.aaa0820.audiobook.data.toBook
 import io.github.aaa0820.audiobook.data.fmtListen
@@ -140,7 +141,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                     Spacer(Modifier.height(7.dp))
                     Text(
-                        book.title, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        cleanBookTitle(book.title), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(5.dp))
@@ -263,12 +264,13 @@ private fun drawAchievementBitmap(vm: AppViewModel): Bitmap {
         paint.color = android.graphics.Color.WHITE
         paint.textSize = 34f
         paint.isFakeBoldText = true
-        val title = if (book.title.length > 5) book.title.take(5) else book.title
+        val clean = cleanBookTitle(book.title)
+        val title = if (clean.length > 5) clean.take(5) else clean
         canvas.drawText(title, x + 20f, y + 56f, paint)
         paint.isFakeBoldText = false
         paint.color = android.graphics.Color.parseColor("#1C1E24")
         paint.textSize = 32f
-        val name = if (book.title.length > 7) book.title.take(7) + "…" else book.title
+        val name = if (clean.length > 7) clean.take(7) + "…" else clean
         canvas.drawText(name, x, y + cellW + 48f, paint)
         paint.color = android.graphics.Color.parseColor("#9AA0AA")
         paint.textSize = 28f
