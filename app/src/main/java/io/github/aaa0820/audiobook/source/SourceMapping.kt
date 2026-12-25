@@ -340,6 +340,7 @@ object SourceMapping {
             }
         }
         return buildDetail(
+            sourceKey = sourceKey,
             sourceName = sourceName,
             baseUrl = baseUrl,
             original = original,
