@@ -84,7 +84,7 @@ class StyleConsistencyTest {
         assertTrue("章节列表标题照图", detail.contains("\"章节列表 (${'$'}{episodeCount}集)\"") &&
             detail.contains("if (descOrder) \"倒序\" else \"正序\""))
         assertTrue("集行徽章只认源声明", detail.contains("chapter.paidState == \"free\"") &&
-            detail.contains("Color(0xFF063F2C)"))
+            detail.contains("Palette.BadgeFreeBg"))
         assertTrue("集行长按下载", detail.contains("combinedClickable") &&
             detail.contains("onLongClick") && detail.contains("\"下载本集\""))
         assertTrue("目录定位当前集", detail.contains("listState.scrollToItem"))
