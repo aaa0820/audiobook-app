@@ -191,11 +191,17 @@ fun decodeUserVariables(json: String): List<SourceSetting> {
     return out
 }
 
+// Android ICU 正则的 Unicode 类别本就 Unicode 感知；桌面 JVM 的 Unicode 字符类
+// 内联标志 Android 不支持、编译即抛 IllegalArgumentException（v1.0.78 真机启动闪退根因），
+// 切勿加回。静态守卫测试 SourceRestoreGuardTest 扫描全仓拦截。
+private val PLUGIN_NAME_PREFIX = Regex("^[\\s\\p{P}\\p{S}卍卐]+")
+private val PLUGIN_NAME_SEPARATOR = Regex("[\\s\\-_·|]+")
+
 /** 插件名归一：去掉「卍-」这类前缀符号与空白，供 platform 改名时同名兜底匹配 */
 fun normalizePluginName(name: String): String =
     name.trim().lowercase()
-        .replace(Regex("(?U)^[\\s\\p{P}\\p{S}卍卐]+"), "")
-        .replace(Regex("[\\s\\-_·|]+"), "")
+        .replace(PLUGIN_NAME_PREFIX, "")
+        .replace(PLUGIN_NAME_SEPARATOR, "")
 
 private fun isSecretLikeSetting(s: SourceSetting): Boolean {
     if (s.secret || s.type == "password") return true

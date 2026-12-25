@@ -93,6 +93,8 @@ import io.github.aaa0820.audiobook.source.SourceEngine
 import io.github.aaa0820.audiobook.source.YqpManifest
 import io.github.aaa0820.audiobook.source.YqpModule
 import io.github.aaa0820.audiobook.source.YqpParser
+import io.github.aaa0820.audiobook.source.assignSourcesThenRecover
+import io.github.aaa0820.audiobook.source.restoreEachSafely
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
@@ -677,6 +679,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- 源（导入落盘 + Room 恢复）----
     val sources = mutableStateListOf<InstalledSource>()
+
+    /** Room 源列表是否已恢复完：未完首页显示加载中，不误报「还没添加源」 */
+    var sourcesLoaded by mutableStateOf(false)
+        private set
     var importMessage by mutableStateOf<String?>(null)
         private set
 
@@ -733,14 +739,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             db.sourceDao().observeSources().collect { entities ->
+                // 单源恢复失败只退占位源；先赋值源列表再找回用户变量，
+                // 找回整体兜底——任何一步异常都不许杀进程/清空源列表
+                // （v1.0.78：找回在赋值前抛错，首页空源后闪退）。
                 val restored = withContext(Dispatchers.IO) {
-                    entities.map { entity -> restoreSource(entity) }
+                    restoreEachSafely(entities, ::restoreSource, ::placeholderSource)
                 }
-                recoverLostUserVariables(restored)
-                sources.clear(); sources.addAll(restored)
-                restored.forEach { refreshSourceAccount(it) }
-                currentSourceKey = entities.firstOrNull { it.isCurrent }?.key
-                    ?: currentSourceKey?.takeIf { key -> entities.any { it.key == key } }
+                assignSourcesThenRecover(
+                    restored,
+                    assign = { list ->
+                        sources.clear(); sources.addAll(list)
+                        sourcesLoaded = true
+                        currentSourceKey = entities.firstOrNull { it.isCurrent }?.key
+                            ?: currentSourceKey?.takeIf { key ->
+                                entities.any { it.key == key }
+                            }
+                    },
+                    recover = { restored -> recoverLostUserVariables(restored) },
+                )
+                restored.forEach { runCatching { refreshSourceAccount(it) } }
                 maybeReloadHome()
                 maybeCheckFollowUpdates()
             }
@@ -833,6 +850,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 sortOrder = entity.sortOrder,
             )
         }
+        return placeholderSource(entity)
+    }
+
+    /**
+     * 占位源：包文件丢失/损坏或单源恢复异常时退回此源（列表里还能
+     * 启停/删除/填用户变量，取书时报错提示重导入），不拖死全部源。
+     * MusicFree 保留 format/能力/用户变量声明，与正常恢复口径一致。
+     */
+    private fun placeholderSource(entity: SourceEntity): InstalledSource {
         return InstalledSource(
             key = entity.key,
             pluginId = entity.pluginId,
@@ -840,29 +866,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             name = entity.name,
             version = entity.version,
             author = entity.author,
-            isJavascript = entity.runtime == "javascript",
+            isJavascript = entity.format == "musicfree" || entity.runtime == "javascript",
             enabled = entity.enabled,
             packagePath = entity.packagePath,
             manifest = YqpManifest(
                 id = entity.pluginId, name = entity.name, version = entity.version,
                 versionCode = null, author = entity.author,
                 description = entity.description,
-                homepage = null, testKeyword = null, enabledByDefault = entity.enabled,
-                updateManifestUrl = null, modules = emptyList(),
+                homepage = if (entity.format == "musicfree") entity.srcUrl else null,
+                testKeyword = null, enabledByDefault = entity.enabled,
+                updateManifestUrl = if (entity.format == "musicfree") {
+                    entity.srcUrl
+                } else {
+                    null
+                },
+                modules = if (entity.format == "musicfree") {
+                    listOf(entity.moduleId)
+                } else {
+                    emptyList()
+                },
                 rawJson = entity.manifestJson,
             ),
             module = YqpModule(
                 id = entity.moduleId, name = entity.name, baseUrl = null,
-                headers = emptyMap(), isJavascript = entity.runtime == "javascript",
-                script = null, scriptTimeoutMs = 3000, categories = emptyList(),
+                headers = emptyMap(),
+                isJavascript = entity.format == "musicfree" ||
+                    entity.runtime == "javascript",
+                script = null,
+                scriptTimeoutMs = if (entity.format == "musicfree") 90_000 else 3000,
+                categories = if (entity.format == "musicfree" &&
+                    "推荐" in entity.capabilities.split(',')
+                ) {
+                    listOf(DiscoverCategory("recommend", "推荐"))
+                } else {
+                    emptyList()
+                },
                 loginUrl = null, allowedHttpHosts = emptyList(),
                 rawJson = entity.moduleJson,
+                extensions = if (entity.format == "musicfree") {
+                    RumiExtensions(
+                        settings = runCatching {
+                            decodeUserVariables(entity.moduleJson)
+                        }.getOrDefault(emptyList()),
+                    )
+                } else {
+                    null
+                },
             ),
-            scriptPath = entity.scriptPath,
+            scriptPath = if (entity.format == "musicfree") null else entity.scriptPath,
             format = entity.format,
             capabilities = entity.capabilities.split(',')
                 .filter { it.isNotEmpty() }
-                .ifEmpty { yqpCapabilities(entity.runtime == "javascript", false) },
+                .ifEmpty {
+                    if (entity.format == "musicfree") {
+                        emptyList()
+                    } else {
+                        yqpCapabilities(entity.runtime == "javascript", false)
+                    }
+                },
             description = entity.description,
             srcUrl = entity.srcUrl,
             paid = PointsSaver.effectivePaid(entity.autoPaid, entity.paidOverride),

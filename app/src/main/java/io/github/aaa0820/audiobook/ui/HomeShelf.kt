@@ -205,7 +205,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        homeSourceShortName(source?.name),
+                        if (vm.sourcesLoaded) homeSourceShortName(source?.name) else "加载中",
                         color = Palette.HomeGoldText, fontSize = 12.sp, lineHeight = 16.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1,
                     )
@@ -233,7 +233,17 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
             Spacer(Modifier.height(16.dp))
-            if (source == null || categories.isEmpty()) {
+            if (!vm.sourcesLoaded) {
+                // 源还没从 Room 恢复完：显示加载中，不误报「还没添加源」
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 56.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = Palette.HomeGold)
+                    Spacer(Modifier.height(12.dp))
+                    Text("正在恢复已安装的源…", color = Palette.Muted, fontSize = 13.sp)
+                }
+            } else if (source == null || categories.isEmpty()) {
                 HomeEmptyState(
                     title = if (source == null) "还没添加源" else "当前源没有发现分类",
                     desc = if (source == null) {
@@ -494,7 +504,11 @@ private fun SourceSwitchSheet(
                 Spacer(Modifier.height(10.dp))
                 if (ordered.isEmpty()) {
                     Text(
-                        "还没添加源，去插件管理导入插件包",
+                        if (vm.sourcesLoaded) {
+                            "还没添加源，去插件管理导入插件包"
+                        } else {
+                            "正在恢复已安装的源…"
+                        },
                         color = Palette.Muted, fontSize = 12.sp,
                         modifier = Modifier.padding(start = 9.dp, top = 14.dp, bottom = 14.dp),
                     )
