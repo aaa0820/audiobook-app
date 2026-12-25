@@ -45,6 +45,19 @@ class PlayerInstantTest {
         assertTrue(src("player/PlaybackService.kt").contains("setBufferDurationsMs(15_000, 50_000, 350, 800)"))
     }
 
+    /** 全屏封面+底部渐变（2026-12-25 用户选定）：封面铺满、渐变托底、无大片空白 */
+    @Test fun fullscreenCoverWithBottomGradient() {
+        val player = src("ui/PlayerScreen.kt")
+        assertTrue(player.contains("全屏封面"))
+        assertTrue(player.contains("Box(Modifier.fillMaxSize())"))
+        assertTrue(player.contains("bottomColor.copy(alpha = 0.88f)"))
+        assertTrue(player.contains("align(Alignment.BottomCenter)"))
+        // 标题与功能行之间固定紧凑间距，不再 weight 撑空白
+        assertTrue(player.contains("Spacer(Modifier.height(22.dp))"))
+        assertTrue(!player.contains("fillMaxHeight(0.50f)"))
+        assertTrue(!player.contains("fillMaxHeight(0.58f)"))
+    }
+
     /** 目录弹层定位不到播放集（2026-12-25 真机播第12集弹层从第1集开始） */
     @Test fun chapterSheetOpensCenteredOnCurrentChapter() {
         // 第12集（下标11）：首个可见第9集（下标8）滚过38dp，当前集居中
