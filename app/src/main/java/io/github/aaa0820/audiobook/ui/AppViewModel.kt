@@ -3153,7 +3153,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSleep(minutes: Int) {
         player = player.copy(
-            sleepMinutes = minutes, sleepRemainSec = minutes * 60, volume = 1f,
+            sleepMinutes = minutes, sleepRemainSec = minutes * 60,
+            sleepEpisodes = 0, volume = 1f,
+        )
+        controller.setVolume(1f)
+    }
+
+    /** 定时按集数：播完 N 集停（N=1 即播完本集）；与分钟定时互斥，0=关闭 */
+    fun setSleepEpisodes(episodes: Int) {
+        player = player.copy(
+            sleepEpisodes = episodes.coerceAtLeast(0),
+            sleepMinutes = 0, sleepRemainSec = 0, volume = 1f,
         )
         controller.setVolume(1f)
     }
@@ -3164,6 +3174,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (advancing) return
         advancing = true
         countEpisodeFinished()
+        // 定时按集数：播完这一集后计数，剩 0 集就停下不连播
+        val (episodesLeft, stopAfterThis) =
+            io.github.aaa0820.audiobook.player.SleepEpisodes
+                .onEpisodeFinished(player.sleepEpisodes)
+        if (player.sleepEpisodes > 0) {
+            player = player.copy(sleepEpisodes = episodesLeft)
+        }
+        if (stopAfterThis) {
+            advancing = false
+            player = player.copy(playing = false)
+            controller.pause()
+            flushProgress()
+            showSkipNotice("定时到，已播完本集停下") { togglePlay() }
+            return
+        }
         val fromIndex = player.chapterIndex
         val outroSec = effectiveOutroSec()
         val fromDuration = effectiveDurationSec().toInt()
@@ -3188,7 +3213,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         } else {
             advancing = false
-            player = player.copy(playing = false)
+            player = player.copy(playing = false, sleepEpisodes = 0)
             flushProgress()
         }
     }
@@ -3329,7 +3354,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val outroSec = effectiveOutroSec()
             val dur = effectiveDurationSec()
             val currentKey = "${player.bookId}:${player.chapterIndex}"
-            if (outroSec > 0 && dur > outroSec &&
+            // 定时剩最后 1 集：不跳片尾，播到真结尾再停
+            if (player.sleepEpisodes != 1 && outroSec > 0 && dur > outroSec &&
                 player.positionSec >= dur - outroSec &&
                 suppressOutroKey != currentKey && !advancing
             ) {

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import io.github.aaa0820.audiobook.data.fmtTime
 import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
@@ -301,8 +303,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) {
                     PlayerLabeledTool(
                         icon = Icons.Rounded.Timer,
-                        label = if (vm.player.sleepMinutes > 0) fmtTime(vm.player.sleepRemainSec) else "定时",
-                        active = vm.player.sleepMinutes > 0,
+                        label = when {
+                            vm.player.sleepEpisodes > 0 -> "剩${vm.player.sleepEpisodes}集"
+                            vm.player.sleepMinutes > 0 -> fmtTime(vm.player.sleepRemainSec)
+                            else -> "定时"
+                        },
+                        active = vm.player.sleepMinutes > 0 || vm.player.sleepEpisodes > 0,
                     ) { panel = Panel.Sleep }
                     val skipOn = vm.settings.autoSkipIntro || vm.settings.autoSkipOutro ||
                         vm.settings.skipIntroSec > 0 || vm.settings.skipOutroSec > 0
@@ -453,16 +459,39 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             Text(msg, color = Palette.PlayerAccent, fontSize = 12.sp)
                             Spacer(Modifier.height(6.dp))
                         }
-                        LazyColumn(Modifier.height(380.dp)) {
+                        // 打开目录定位正在播放集（2026-12-25 真机：播第12集弹层却从第1集开始）：
+                        // 按当前集在列表中的位置算初始滚动，首帧即居中，不先闪顶部再跳。
+                        // key 带当前集+总集数：章节后加载到/切集后重开都重新定位。
+                        val currentPos = vm.currentChapters.indexOfFirst {
+                            it.index == vm.player.chapterIndex
+                        }
+                        androidx.compose.runtime.key(vm.player.chapterIndex, vm.currentChapters.size) {
+                        val (initialIndex, initialOffsetDp) =
+                            chapterSheetInitialPosition(currentPos)
+                        val density = LocalDensity.current
+                        val chapterListState = rememberLazyListState(
+                            initialFirstVisibleItemIndex = initialIndex,
+                            initialFirstVisibleItemScrollOffset =
+                                with(density) { initialOffsetDp.dp.roundToPx() },
+                        )
+                        LazyColumn(Modifier.height(380.dp), state = chapterListState) {
                             items(vm.currentChapters, key = { it.index }, contentType = { "chapter" }) { ch ->
                                 val current = ch.index == vm.player.chapterIndex
                                 Row(
                                     Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (current) {
+                                                sheetAccent.copy(alpha = 0.20f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                        )
                                         .clickable {
                                             vm.playBook(book, ch.index, 0, vm.currentChapters.toList())
                                             panel = Panel.None
                                         }
-                                        .padding(vertical = 12.dp),
+                                        .padding(vertical = 12.dp, horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (current) {
@@ -509,6 +538,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                             }
                         }
+                        }
                     }
                     Panel.Sleep -> {
                         SheetTitle("定时关闭", Icons.Rounded.Timer, iconTint = sheetAccent, textColor = Color.White)
@@ -520,11 +550,32 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             SLEEP_OPTIONS.forEach { m ->
                                 Chip(
                                     if (m == 0) "关闭" else "$m 分钟",
-                                    active = vm.player.sleepMinutes == m,
+                                    active = vm.player.sleepMinutes == m &&
+                                        vm.player.sleepEpisodes == 0,
                                     activeColor = sheetAccent,
                                     inactiveColor = Color.White.copy(alpha = 0.12f),
                                     inactiveTextColor = Color.White.copy(alpha = 0.78f),
                                 ) { vm.setSleep(m) }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            "按集数停（睡前听几集）",
+                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            listOf(1, 2, 3, 5).forEach { n ->
+                                Chip(
+                                    if (n == 1) "播完本集" else "播 $n 集",
+                                    active = vm.player.sleepEpisodes == n,
+                                    activeColor = sheetAccent,
+                                    inactiveColor = Color.White.copy(alpha = 0.12f),
+                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                ) { vm.setSleepEpisodes(n) }
                             }
                         }
                     }
@@ -897,6 +948,19 @@ private fun Chip(
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
+}
+
+/**
+ * 目录弹层初始滚动位置：让正在播放集居中。
+ * 弹层列表高 380dp、每行 65dp（上下 padding 12 + 内容 40 + 分隔线 1），
+ * 居中需当前行上方露出 (380-65)/2≈157dp，即前 2 行整行 + 再前一行露 27dp
+ * （首个可见行是当前集往前第 3 行、已滚过 65-27=38dp）。
+ * 当前集在前 3 集/未找到时从顶部开始，不留空白。
+ * 返回 (首个可见行下标, 该行滚动偏移 dp)。
+ */
+internal fun chapterSheetInitialPosition(currentPos: Int): Pair<Int, Int> {
+    if (currentPos < 3) return 0 to 0
+    return (currentPos - 3) to 38
 }
 
 private fun trimSpeed(s: Float): String =

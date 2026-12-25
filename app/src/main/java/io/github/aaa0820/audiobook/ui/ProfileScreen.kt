@@ -109,6 +109,14 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 vm.settings.sleepFadeOut,
             ) { vm.updateSettings { s -> s.copy(sleepFadeOut = it) } }
             SwitchRow(
+                "跳过静音", "长停顿自动快进，听书更紧凑",
+                vm.settings.skipSilence,
+            ) { vm.updateSettings { s -> s.copy(skipSilence = it) } }
+            SwitchRow(
+                "音量均衡", "不同源音量忽大忽小自动拉平",
+                vm.settings.volumeBalance,
+            ) { vm.updateSettings { s -> s.copy(volumeBalance = it) } }
+            SwitchRow(
                 "拔耳机暂停", "耳机拔掉或蓝牙断开自动暂停",
                 vm.settings.pauseOnHeadsetUnplug,
             ) { vm.updateSettings { s -> s.copy(pauseOnHeadsetUnplug = it) } }

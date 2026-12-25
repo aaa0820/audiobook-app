@@ -1,5 +1,7 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.ui.chapterSheetInitialPosition
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -41,5 +43,20 @@ class PlayerInstantTest {
         assertTrue(!src("ui/AppRoot.kt").contains("playerLoading || vm.playerBuffering"))
         // 起播门槛低于默认 2.5 秒
         assertTrue(src("player/PlaybackService.kt").contains("setBufferDurationsMs(15_000, 50_000, 800, 1_500)"))
+    }
+
+    /** 目录弹层定位不到播放集（2026-12-25 真机播第12集弹层从第1集开始） */
+    @Test fun chapterSheetOpensCenteredOnCurrentChapter() {
+        // 第12集（下标11）：首个可见第9集（下标8）滚过38dp，当前集居中
+        assertEquals(8 to 38, chapterSheetInitialPosition(11))
+        assertEquals(0 to 0, chapterSheetInitialPosition(0))
+        assertEquals(0 to 0, chapterSheetInitialPosition(2))
+        assertEquals(0 to 0, chapterSheetInitialPosition(-1))
+        val player = src("ui/PlayerScreen.kt")
+        assertTrue(player.contains("rememberLazyListState("))
+        assertTrue(player.contains("initialFirstVisibleItemIndex = initialIndex"))
+        assertTrue(player.contains("indexOfFirst"))
+        // 当前集高亮底色，不只靠字色
+        assertTrue(player.contains("sheetAccent.copy(alpha = 0.20f)"))
     }
 }

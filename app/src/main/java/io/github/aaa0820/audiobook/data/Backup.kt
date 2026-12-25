@@ -115,6 +115,8 @@ object Backup {
             put("childLockStartMinute", s.childLockStartMinute)
             put("childLockEndHour", s.childLockEndHour)
             put("childLockEndMinute", s.childLockEndMinute)
+            put("skipSilence", s.skipSilence)
+            put("volumeBalance", s.volumeBalance)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -173,6 +175,8 @@ object Backup {
             childLockStartMinute = s.optInt("childLockStartMinute", d.childLockStartMinute),
             childLockEndHour = s.optInt("childLockEndHour", d.childLockEndHour),
             childLockEndMinute = s.optInt("childLockEndMinute", d.childLockEndMinute),
+            skipSilence = s.optBoolean("skipSilence", d.skipSilence),
+            volumeBalance = s.optBoolean("volumeBalance", d.volumeBalance),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

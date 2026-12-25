@@ -64,6 +64,10 @@ data class PlaybackSettings(
     val childLockStartMinute: Int = 30,
     val childLockEndHour: Int = 7,
     val childLockEndMinute: Int = 0,
+    /** 跳过静音：长停顿自动快进（Media3 内置 SilenceSkipping），默认关 */
+    val skipSilence: Boolean = false,
+    /** 音量均衡：不同源音量差自动拉平（响度处理器），默认关 */
+    val volumeBalance: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -101,6 +105,8 @@ class SettingsStore(private val context: Context) {
         val childLockEndMinute = intPreferencesKey("child_lock_end_minute")
         val followState = stringPreferencesKey("follow_state")
         val homeCache = stringPreferencesKey("home_cache")
+        val skipSilence = booleanPreferencesKey("skip_silence")
+        val volumeBalance = booleanPreferencesKey("volume_balance")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -138,6 +144,8 @@ class SettingsStore(private val context: Context) {
             childLockStartMinute = this[Keys.childLockStartMinute] ?: d.childLockStartMinute,
             childLockEndHour = this[Keys.childLockEndHour] ?: d.childLockEndHour,
             childLockEndMinute = this[Keys.childLockEndMinute] ?: d.childLockEndMinute,
+            skipSilence = this[Keys.skipSilence] ?: d.skipSilence,
+            volumeBalance = this[Keys.volumeBalance] ?: d.volumeBalance,
         )
     }
 
@@ -173,6 +181,8 @@ class SettingsStore(private val context: Context) {
         this[Keys.childLockStartMinute] = next.childLockStartMinute
         this[Keys.childLockEndHour] = next.childLockEndHour
         this[Keys.childLockEndMinute] = next.childLockEndMinute
+        this[Keys.skipSilence] = next.skipSilence
+        this[Keys.volumeBalance] = next.volumeBalance
     }
 
     suspend fun save(next: PlaybackSettings) {

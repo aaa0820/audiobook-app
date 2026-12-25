@@ -20,6 +20,8 @@ data class PlayerUiState(
     val speed: Float = 1.25f,
     val sleepMinutes: Int = 0,
     val sleepRemainSec: Int = 0,
+    /** 定时按集数：还允许播完的集数（含当前集），0=未设；与分钟定时互斥 */
+    val sleepEpisodes: Int = 0,
     /** 当前音量 0..1（定时淡出时渐小，平时 1） */
     val volume: Float = 1f,
 )

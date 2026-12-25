@@ -18,6 +18,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import androidx.media3.exoplayer.audio.SonicAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
@@ -53,6 +58,8 @@ import kotlinx.coroutines.launch
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
+    /** 音量均衡处理器（设置开关实时翻 enabled，不重建播放器） */
+    private val loudnessProcessor = LoudnessAudioProcessor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -69,6 +76,7 @@ class PlaybackService : MediaSessionService() {
                     .setBufferDurationsMs(15_000, 50_000, 800, 1_500)
                     .build(),
             )
+            .setRenderersFactory(EnhanceRenderersFactory(this, loudnessProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -104,6 +112,9 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             SettingsStore(this@PlaybackService).settings.collect { settings ->
                 bluetoothNextChapter = settings.bluetoothNextChapter
+                // 跳过静音（Media3 内置处理器开关）+ 音量均衡，设置改了立即生效
+                player.skipSilenceEnabled = settings.skipSilence
+                loudnessProcessor.enabled = settings.volumeBalance
                 // 同时听增强：拔耳机/蓝牙断开也不暂停
                 player.setHandleAudioBecomingNoisy(
                     settings.pauseOnHeadsetUnplug && !settings.simultaneousEnhanced,
@@ -422,5 +433,33 @@ private class ArtworkBitmapLoader : BitmapLoader {
             }
         }.start()
         return future
+    }
+}
+
+/**
+ * 自定义音频链：音量均衡（最前）-> 跳过静音 -> 倍速 Sonic。
+ * 默认链只有后两者；不加均衡时 loudnessProcessor 关闭透传，无副作用。
+ * 跳静音开关由 player.skipSilenceEnabled 控制（Media3 标准做法）。
+ */
+@UnstableApi
+private class EnhanceRenderersFactory(
+    context: Context,
+    private val loudnessProcessor: LoudnessAudioProcessor,
+) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink {
+        val chain = DefaultAudioSink.DefaultAudioProcessorChain(
+            arrayOf(loudnessProcessor),
+            SilenceSkippingAudioProcessor(),
+            SonicAudioProcessor(),
+        )
+        return DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioProcessorChain(chain)
+            .build()
     }
 }
