@@ -58,4 +58,14 @@ class StyleConsistencyTest {
     fun noMockDataInMain() {
         assertFalse(File("src/main/java/io/github/aaa0820/audiobook/data/MockData.kt").exists())
     }
+
+    @Test
+    fun historyRowIsLargeAndFilled() {
+        val history = File(ui, "HistoryScreen.kt").readText()
+        assertTrue("历史封面加大", history.contains("Cover(book, 76.dp, 100.dp"))
+        assertTrue("历史书名 18sp", history.contains("book.title, fontSize = 18.sp"))
+        assertTrue("历史章节 14sp", history.contains("fontSize = 14.sp, lineHeight = 20.sp"))
+        assertTrue("历史时间 13sp", history.contains("fmtRelativeTime(item.updatedAt), color = Palette.Muted, fontSize = 13.sp"))
+        assertTrue("章节剥书名前缀", history.contains("stripChapterBookPrefix(book.title, item.chapterTitle)"))
+    }
 }

@@ -216,6 +216,22 @@ object PrefetchCache {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     fun cacheKey(bookId: String, chapterIndex: Int): String = "$bookId:$chapterIndex"
+
+    /**
+     * 该集音频是否已完整进 SimpleCache：内容长度已知且 spans 覆盖
+     * [0, contentLength) 才算。只缓冲一部分不算——剩余部分还要走
+     * 上游，地址过期照样播不了，不能拿旧地址硬播。
+     */
+    fun isFullyCached(context: Context, key: String): Boolean = runCatching {
+        val cache = getCache(context)
+        val length = cache.getContentLength(key)
+        length > 0 && cache.isCached(key, 0L, length)
+    }.getOrDefault(false)
+
+    /** 内容长度是否已知：已知却没全覆盖 = 缓存被 LRU 淘汰过一部分，不能假装全缓冲 */
+    fun hasKnownContentLength(context: Context, key: String): Boolean = runCatching {
+        getCache(context).getContentLength(key) > 0
+    }.getOrDefault(false)
 }
 
 enum class PrefetchStatus {
@@ -477,6 +493,41 @@ class PrefetchManager(private val context: Context) {
         resolved[PrefetchCache.cacheKey(bookId, chapterIndex)] =
             ResolvedAudio(audio, System.currentTimeMillis())
         PrefetchCache.registerHeaders(audio.url, audio.headers)
+    }
+
+    /**
+     * 已完整缓冲的集直接给可播地址，跳过 resolveAudio：
+     * 原先地址超过 TTL（免费源 10 分钟）或重启后内存地址缓存为空，
+     * 明明音频全在 SimpleCache 里，还要先等源重新取址才 prepare，
+     * 这就是「缓冲过的再点还要转圈」的主因。地址只作 MediaItem 的
+     * uri 占位，CacheDataSource 按 customCacheKey 命中全缓存不走上游，
+     * 过期地址也无妨；优先用内存里旧地址，其次 DownloadManager 索引里
+     * 已完成任务的原始 uri（重启后仍在），都没有才用占位 uri。
+     * 未完整缓冲返回 null，照旧 freshAudio 取址。
+     */
+    fun cachedAudio(bookId: String, chapterIndex: Int): ChapterAudio? {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+        val completed = runCatching {
+            downloadManager.currentDownloads.firstOrNull {
+                it.request.id == key && it.state == Download.STATE_COMPLETED
+            }
+        }.getOrNull()
+        val fullyCached = PrefetchCache.isFullyCached(context, key)
+        // 已完成任务只在内容长度未知时作全缓冲证据；长度已知却没全覆盖
+        // 说明缓存被淘汰过，必须重新取址走上游补齐
+        if (!fullyCached &&
+            !(completed != null && !PrefetchCache.hasKnownContentLength(context, key))
+        ) {
+            return null
+        }
+        val stale = resolved[key]?.audio
+        return ChapterAudio(
+            chapterIndex = chapterIndex,
+            url = stale?.url ?: completed?.request?.uri?.toString()
+                ?: "https://cache.invalid/$key",
+            headers = stale?.headers ?: emptyMap(),
+            durationSec = stale?.durationSec ?: 0,
+        )
     }
 
     suspend fun freshAudio(

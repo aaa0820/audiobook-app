@@ -100,6 +100,7 @@ class SettingsStore(private val context: Context) {
         val childLockEndHour = intPreferencesKey("child_lock_end_hour")
         val childLockEndMinute = intPreferencesKey("child_lock_end_minute")
         val followState = stringPreferencesKey("follow_state")
+        val homeCache = stringPreferencesKey("home_cache")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -206,5 +207,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveFollowState(raw: String) {
         context.dataStore.edit { it[Keys.followState] = raw }
+    }
+
+    // ---- 首页缓存（上次 discover 书目，冷启动先显后刷，不进备份）----
+    val homeCacheRaw: Flow<String?> = context.dataStore.data.map { it[Keys.homeCache] }
+
+    suspend fun saveHomeCache(raw: String) {
+        context.dataStore.edit { it[Keys.homeCache] = raw }
     }
 }

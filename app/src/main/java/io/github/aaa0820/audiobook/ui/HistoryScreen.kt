@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aaa0820.audiobook.data.fmtRelativeTime
 import io.github.aaa0820.audiobook.data.fmtTime
+import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import io.github.aaa0820.audiobook.data.toBook
 
 /**
@@ -40,13 +41,13 @@ fun HistorySection(vm: AppViewModel) {
     Column {
         Text(
             "${history.size} 条 · 点一条从断点继续播放",
-            color = Palette.Muted, fontSize = 12.sp,
-            modifier = Modifier.padding(bottom = 6.dp),
+            color = Palette.Muted, fontSize = 14.sp,
+            modifier = Modifier.padding(bottom = 8.dp),
         )
         if (history.isEmpty()) {
             Text(
                 "还没有收听记录，去首页挑一本开始听吧",
-                color = Palette.Muted, fontSize = 13.sp,
+                color = Palette.Muted, fontSize = 15.sp,
                 modifier = Modifier.padding(vertical = 24.dp),
             )
         }
@@ -55,37 +56,37 @@ fun HistorySection(vm: AppViewModel) {
             Row(
                 Modifier.fillMaxWidth()
                     .clickable { vm.playBook(book, item.chapterIndex, item.positionSec) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(book, 48.dp, 64.dp, titleSize = 10)
-                Spacer(Modifier.width(12.dp))
+                Cover(book, 76.dp, 100.dp, titleSize = 13)
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            book.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            book.title, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Text(fmtRelativeTime(item.updatedAt), color = Palette.Muted, fontSize = 11.sp)
+                        Text(fmtRelativeTime(item.updatedAt), color = Palette.Muted, fontSize = 13.sp)
                     }
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        "${io.github.aaa0820.audiobook.data.cleanChapterTitle(item.chapterTitle).ifEmpty { "第 ${item.chapterIndex + 1} 集" }} · 已听 ${fmtTime(item.positionSec)}" +
+                        "${stripChapterBookPrefix(book.title, item.chapterTitle).ifEmpty { "第 ${item.chapterIndex + 1} 集" }} · 已听 ${fmtTime(item.positionSec)}" +
                             if (item.durationSec > 0) " / ${fmtTime(item.durationSec)}" else "",
-                        color = Palette.Muted, fontSize = 12.sp, maxLines = 1,
+                        color = Palette.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(7.dp))
                     LinearProgressIndicator(
                         progress = { item.progress },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)),
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
                         color = Palette.Primary,
                         trackColor = Palette.Surface2,
                     )
                 }
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(6.dp))
                 Box(
-                    Modifier.size(32.dp).clip(RoundedCornerShape(999.dp))
+                    Modifier.size(40.dp).clip(RoundedCornerShape(999.dp))
                         .clickable { vm.deleteHistory(item.bookKey) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -93,12 +94,12 @@ fun HistorySection(vm: AppViewModel) {
                         Icons.Rounded.Close,
                         contentDescription = "删除这条历史",
                         tint = Palette.Muted,
-                        modifier = Modifier.size(17.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
             if (index < history.lastIndex) {
-                HorizontalDivider(color = Palette.Outline, modifier = Modifier.padding(start = 60.dp))
+                HorizontalDivider(color = Palette.Outline, modifier = Modifier.padding(start = 92.dp))
             }
         }
     }

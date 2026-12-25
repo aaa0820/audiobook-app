@@ -31,6 +31,8 @@ import io.github.aaa0820.audiobook.data.BackupData
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.HistoryEntity
+import io.github.aaa0820.audiobook.data.HomeCacheCodec
+import io.github.aaa0820.audiobook.data.HomeCacheData
 import io.github.aaa0820.audiobook.data.PlaybackSettings
 import io.github.aaa0820.audiobook.data.PointsCallCodec
 import io.github.aaa0820.audiobook.data.PointsSaver
@@ -104,6 +106,9 @@ import java.time.LocalTime
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
 enum class Screen { Home, Shelf, Search, CategoryList, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
+
+/** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
+const val BUFFERING_SPINNER_DELAY_MS = 450L
 
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
@@ -1605,6 +1610,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 首页当前数据对应的源标识（key+版本+包路径），源切换/更新时重拉 */
     private var homeSourceStamp: String? = null
 
+    /** 落盘首页缓存：冷启动先显上次书目，后台刷新（2026-12-25） */
+    private var homeCache: HomeCacheData? = null
+    private var homeCacheLoaded = false
+
+    init {
+        viewModelScope.launch {
+            settingsStore.homeCacheRaw.collect { raw ->
+                if (homeCacheLoaded) return@collect
+                homeCacheLoaded = true
+                homeCache = HomeCacheCodec.decode(raw)
+                // 源先恢复、缓存后到：首页还空着/加载中就先把缓存顶上
+                if (homeBooks.isEmpty() && homeSections.all { it.books.isEmpty() }) {
+                    applyHomeCache()
+                }
+            }
+        }
+    }
+
+    /** 缓存与当前源对上才显（切源不串书）；返回是否已显缓存 */
+    private fun applyHomeCache(): Boolean {
+        val cache = homeCache ?: return false
+        val source = currentSource ?: return false
+        if (cache.stamp != homeStampOf(source)) return false
+        var shown = false
+        if (cache.books.isNotEmpty() &&
+            (homeCategory == null || cache.categoryId == homeCategory?.id)
+        ) {
+            homeBooks.clear(); homeBooks.addAll(cache.books)
+            cache.books.forEach { bookCache[it.id] = it }
+            homePage = 1
+            shown = true
+        }
+        if (homeSections.isEmpty() && cache.sections.isNotEmpty()) {
+            val declared = source.module.extensions?.sections
+                ?.filter { it.style != "banner" } ?: emptyList()
+            declared.forEach { section ->
+                val state = SectionState(section)
+                cache.sections[section.id]?.let { books ->
+                    state.books.addAll(books)
+                    books.forEach { bookCache[it.id] = it }
+                    shown = true
+                }
+                homeSections += state
+            }
+        } else {
+            homeSections.forEach { state ->
+                if (state.books.isEmpty()) {
+                    cache.sections[state.section.id]?.let { books ->
+                        state.books.addAll(books)
+                        books.forEach { bookCache[it.id] = it }
+                        shown = true
+                    }
+                }
+            }
+        }
+        if (shown) {
+            homeLoading = false
+            homeError = null
+        }
+        return shown
+    }
+
+    private fun homeStampOf(source: InstalledSource): String =
+        "${source.key}|${source.version}|${source.packagePath}"
+
+    /** 首页取书成功后落盘（分区+分类一起存，下次冷启动先显） */
+    private fun saveHomeCache() {
+        val source = currentSource ?: return
+        val sections = homeSections.associate { it.section.id to it.books.toList() }
+            .filterValues { it.isNotEmpty() }
+        if (homeBooks.isEmpty() && sections.isEmpty()) return
+        val data = HomeCacheData(
+            stamp = homeStampOf(source),
+            savedAtMs = System.currentTimeMillis(),
+            categoryId = homeCategory?.id,
+            books = homeBooks.toList(),
+            sections = sections,
+        )
+        homeCache = data
+        viewModelScope.launch { settingsStore.saveHomeCache(HomeCacheCodec.encode(data)) }
+    }
+
     val homeCategories: List<DiscoverCategory>
         get() = currentSource?.module?.categories ?: emptyList()
 
@@ -1639,21 +1726,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         homeCategorySelected = false
         homeCategory = source?.module?.categories?.firstOrNull()
         homeBooks.clear()
+        homeSections.clear()
         homeError = null
         homeEndReached = false
         homePage = 0
+        // 先显落盘缓存（同源才显），首帧有书不等网络
+        val shownCache = source != null && applyHomeCache()
         if (pointsSaverApplies(source)) {
-            // 付费插件首页自动 discover 每次启动/切源都扣分，改手动加载
-            homeManualLoad = true
+            // 付费插件不自动 discover 扣分；有缓存先看缓存，手动点才刷新
+            homeManualLoad = !shownCache
             sectionJobs.values.forEach { it.cancel() }
             sectionJobs.clear()
-            homeSections.clear()
             return
         }
         homeManualLoad = false
-        loadHomeSections(source)
-        if (source != null && homeCategory != null && homeSections.isEmpty()) {
-            loadHomePage(reset = true)
+        // 缓存新鲜（10 分钟内）不取书；过期后台刷新替换，界面不转圈
+        if (shownCache && homeCache?.isFresh(System.currentTimeMillis()) == true) return
+        loadHomeSections(source, keepCached = shownCache)
+        if (source != null && homeCategory != null &&
+            homeSections.all { it.books.isEmpty() }
+        ) {
+            loadHomePage(reset = true, silent = shownCache)
         }
     }
 
@@ -1700,19 +1793,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadHomePage(reset = false)
     }
 
-    private fun loadHomePage(reset: Boolean) {
+    private fun loadHomePage(reset: Boolean, silent: Boolean = false) {
         val source = currentSource ?: return
         val category = homeCategory ?: return
         homeJob?.cancel()
         if (reset) {
-            homeLoading = true
-            homePage = 0
+            // 后台刷新（已有缓存书目）不转圈、不清屏
+            homeLoading = !silent
+            if (!silent) homePage = 0
             homeEndReached = false
         } else {
             homeLoadingMore = true
         }
         homeError = null
-        val page = homePage + 1
+        val page = if (reset) 1 else homePage + 1
         homeJob = viewModelScope.launch {
             countPaidCall(source)
             val result = runCatching { engine.discover(source, category.id, page) }
@@ -1734,11 +1828,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (books.isEmpty()) homeEndReached = true
                 homePage = page
             }.onFailure {
-                homeError = friendlyError(it)
+                // 有缓存书目时刷新失败不盖屏报错，继续看缓存
+                if (homeBooks.isEmpty()) homeError = friendlyError(it)
                 if (!reset) homeEndReached = true
             }
             homeLoading = false
             homeLoadingMore = false
+            if (result.isSuccess && reset) saveHomeCache()
         }
     }
 
@@ -1755,17 +1851,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val homeSections = mutableStateListOf<SectionState>()
     private var sectionJobs = mutableMapOf<String, Job>()
 
-    private fun loadHomeSections(source: InstalledSource?) {
+    private fun loadHomeSections(source: InstalledSource?, keepCached: Boolean = false) {
         sectionJobs.values.forEach { it.cancel() }
         sectionJobs.clear()
-        homeSections.clear()
+        if (!keepCached) homeSections.clear()
         // banner 按用户偏好不渲染（轮播图已去掉）
         val declared = source?.module?.extensions?.sections
             ?.filter { it.style != "banner" } ?: emptyList()
         if (source == null || declared.isEmpty()) return
         declared.forEach { section ->
-            val state = SectionState(section)
-            homeSections += state
+            val state = homeSections.firstOrNull { it.section.id == section.id }
+                ?: SectionState(section).also { homeSections += it }
             loadSection(source, state)
         }
     }
@@ -1773,7 +1869,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadSection(source: InstalledSource, state: SectionState) {
         val categoryId = state.categoryId ?: return
         sectionJobs[state.section.id]?.cancel()
-        state.loading = true
+        state.loading = state.books.isEmpty()
         state.error = null
         sectionJobs[state.section.id] = viewModelScope.launch {
             countPaidCall(source)
@@ -1787,9 +1883,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 state.books.clear()
                 state.books.addAll(books.take(state.section.limit))
             }.onFailure {
-                state.error = friendlyError(it)
+                if (state.books.isEmpty()) state.error = friendlyError(it)
             }
             state.loading = false
+            if (result.isSuccess) saveHomeCache()
         }
     }
 
@@ -2451,6 +2548,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var playerLoading by mutableStateOf(false)
         private set
+    /**
+     * 转圈是否显示：缓冲持续超过 [BUFFERING_SPINNER_DELAY_MS] 才显示。
+     * 已缓冲的集 prepare 到 READY 通常几百毫秒内，无条件立即转圈
+     * 只会闪一下像没缓冲；图标先翻播放态即时反馈，真等才转圈。
+     */
+    var playerBuffering by mutableStateOf(false)
+        private set
+    private var bufferingSpinnerJob: Job? = null
+
+    private fun scheduleBufferingSpinner() {
+        if (playerBuffering || bufferingSpinnerJob?.isActive == true) return
+        bufferingSpinnerJob = viewModelScope.launch {
+            delay(BUFFERING_SPINNER_DELAY_MS)
+            if (playerLoading || controller.playbackState == Player.STATE_BUFFERING) {
+                playerBuffering = true
+            }
+        }
+    }
+
+    private fun clearBufferingSpinner() {
+        bufferingSpinnerJob?.cancel()
+        bufferingSpinnerJob = null
+        playerBuffering = false
+    }
     var playerError by mutableStateOf<String?>(null)
         private set
 
@@ -2494,6 +2615,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         controller.onPlayerEvent = { _, _, _, state, error ->
+            if (state == Player.STATE_BUFFERING) scheduleBufferingSpinner()
+            else clearBufferingSpinner()
             when {
                 error != null -> {
                     player = player.copy(playing = false)
@@ -2603,8 +2726,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen != Screen.Player) playerOrigin = screen
         screen = Screen.Player
         playerBook = book
+        // 同一集已装在播放器里（暂停/播完后重点）：直接 seek+resume，
+        // 不重走取址+setMediaItem+prepare 把已缓冲的内存缓冲全丢掉重攒
+        val sameKey = "${book.id}:$chapterIndex"
+        if (playerError == null && !playerLoading &&
+            mediaKeyLoaded == sameKey && controller.currentMediaId == sameKey
+        ) {
+            val startSec = if (positionSec > 0) {
+                (positionSec - settings.resumeRewindSec).coerceAtLeast(0)
+            } else {
+                positionSec.coerceAtLeast(0)
+            }
+            clearBufferingSpinner()
+            player = player.copy(
+                bookId = book.id, chapterIndex = chapterIndex,
+                positionSec = startSec.toFloat(), playing = true, volume = 1f,
+            )
+            controller.setVolume(1f)
+            controller.seekTo(startSec.toLong())
+            controller.resume()
+            schedulePrefetch()
+            return
+        }
         playerLoading = true
+        scheduleBufferingSpinner()
         playerError = null
+        // 点播立即响应：图标先翻暂停态，取址/缓冲在后台，真等超 450ms 才转圈
+        player = player.copy(playing = true)
         launchPlay {
             val resolved = chapters?.takeIf { it.isNotEmpty() }
                 ?: chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
@@ -2625,6 +2773,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 playerLoading = false
+                if (controller.playbackState != Player.STATE_BUFFERING) {
+                    clearBufferingSpinner()
+                }
                 advancing = false
                 player = player.copy(playing = false)
                 handlePlaybackFailure(friendlyError(e))
@@ -2663,12 +2814,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             bookId = book.id, chapterIndex = idx,
             positionSec = startSec.toFloat(),
             durationSec = chapter.durationSec.toFloat(),
-            playing = false, volume = 1f,
+            playing = true, volume = 1f,
         )
         playerLoading = true
+        scheduleBufferingSpinner()
         playerError = null
         mediaKeyLoaded = null
-        val audio = prefetchManager.freshAudio(
+        // 已完整缓冲：免取址直接 prepare（地址过期/重启也不等源），秒播
+        val audio = withContext(Dispatchers.IO) {
+            prefetchManager.cachedAudio(book.id, idx)
+        } ?: prefetchManager.freshAudio(
             book.id, idx, chapterAudioProvider,
             ttlMs = if (pointsSaverApplies(sourceByKey(book.sourceKey))) {
                 PointsSaver.PAID_ADDRESS_TTL_MS
@@ -2784,6 +2939,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val resumePos = player.positionSec.toInt()
         switchingSource = true
         playerLoading = true
+        scheduleBufferingSpinner()
         playerError = "这一集播放失败，正在换源…"
         switchJob?.cancel()
         switchJob = viewModelScope.launch {
@@ -2872,6 +3028,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         switchTriedSources.add(candidate.sourceKey)
         switchingSource = true
         playerLoading = true
+        scheduleBufferingSpinner()
         playerError = "正在换到「${candidate.sourceName}」…"
         switchJob?.cancel()
         switchJob = viewModelScope.launch {
@@ -2897,10 +3054,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePlay() {
         val book = playerBook ?: return
-        if (playerLoading) return
+        if (playerLoading) {
+            // 加载中点按立即响应：取消这次取址/装载（原先直接吞掉点按，像没反应）
+            playJob?.cancel()
+            playerLoading = false
+            clearBufferingSpinner()
+            player = player.copy(playing = false)
+            controller.pause()
+            return
+        }
         if (player.playing) {
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
+            clearBufferingSpinner()
             controller.pause()
             flushProgress()
             return
@@ -2929,6 +3095,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 (player.positionSec - settings.resumeRewindSec).coerceAtLeast(0f)
             } else {
                 player.positionSec
+            }
+            if (controller.playbackState == Player.STATE_BUFFERING) {
+                scheduleBufferingSpinner()
+            } else {
+                clearBufferingSpinner()
             }
             player = player.copy(playing = true, positionSec = pos, volume = 1f)
             controller.setVolume(1f)

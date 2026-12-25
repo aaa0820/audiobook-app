@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -144,24 +145,42 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             // drawable.intrinsicWidth<360 误触发模糊底+圆角卡；源图再小也全宽 Crop，
             // 并显式 ImageRequest size(1080) 绕开小图缓存、强制大图解码。
             Box(Modifier.fillMaxWidth().fillMaxHeight(0.50f)) {
-                // 占位书名垫底：封面加载中/失败不再整片空白（详情有封面、播放器空白的真机问题）
-                Box(
-                    Modifier.fillMaxSize().padding(28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        cleanBookTitle(book.title), color = Color.White.copy(alpha = 0.9f),
-                        fontSize = 36.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp,
-                    )
+                // 封面首帧不闪字：底层用迷你/详情同款原图请求（已缓存，首帧即图），
+                // 上层升大图好了再淡入盖上；书名占位只在无封面/两层都失败时出现。
+                // 原先只有升大图一层+书名垫底，大图未缓存时先出字后出图。
+                var coverFailed by remember(book.coverUrl) { mutableStateOf(book.coverUrl == null) }
+                if (coverFailed) {
+                    Box(
+                        Modifier.fillMaxSize().padding(28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            cleanBookTitle(book.title), color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 36.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp,
+                        )
+                    }
                 }
                 if (book.coverUrl != null) {
                     val context = LocalContext.current
+                    var baseFailed by remember(book.coverUrl) { mutableStateOf(false) }
                     var coverAttempt by remember(book.coverUrl) { mutableIntStateOf(0) }
-                    // 第 1 次升大图；失败回退详情同款原图 URL（升尺寸后部分图床 404，
-                    // 原先重试同一坏 URL 三次永远空白）；第 3 次原图绕缓存再试
+                    // 底层原图：与 Cover() 同 URL 同请求头，命中迷你胶囊/详情的内存缓存
+                    if (!baseFailed) {
+                        AsyncImage(
+                            model = remember(book.coverUrl) {
+                                coverRequest(context, book, book.coverUrl, 0)
+                            },
+                            contentDescription = book.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            onError = { baseFailed = true },
+                        )
+                    }
+                    // 上层大图：第 1 次升大图；失败回退原图绕缓存（升尺寸后部分图床 404）
                     val coverModel = remember(book.coverUrl, coverAttempt) {
                         if (coverAttempt == 0) {
                             coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 1080)
+                                .newBuilder().crossfade(200).build()
                         } else {
                             coverRequest(context, book, book.coverUrl, coverAttempt)
                         }
@@ -172,7 +191,10 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             contentDescription = book.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
-                            onError = { if (coverAttempt < 2) coverAttempt++ },
+                            onError = {
+                                if (coverAttempt < 2) coverAttempt++
+                                else if (baseFailed) coverFailed = true
+                            },
                         )
                     }
                 }
@@ -210,9 +232,9 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     .padding(horizontal = 20.dp)
                     .padding(top = 12.dp, bottom = 18.dp),
             ) {
-                if (vm.playerError != null || vm.playerLoading) {
+                if (vm.playerError != null || vm.playerBuffering) {
                     Text(
-                        vm.playerError ?: "正在加载…",
+                        vm.playerError ?: "缓冲中…",
                         color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -362,7 +384,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.SkipPrevious, contentDescription = "上一集",
                         enabled = vm.player.chapterIndex > 0,
                     ) { vm.jumpChapter(-1) }
-                    PlayPauseButton(playing = vm.player.playing, iconColor = Color.White) {
+                    PlayPauseButton(playing = vm.player.playing, buffering = vm.playerBuffering, iconColor = Color.White) {
                         vm.togglePlay()
                     }
                     SkipButton(
@@ -656,7 +678,7 @@ private fun Seek15Button(forward: Boolean, onClick: () -> Unit) {
  * 轻阴影托起，点按缩放 0.94 + 圆形波纹。
  */
 @Composable
-private fun PlayPauseButton(playing: Boolean, iconColor: Color, onClick: () -> Unit) {
+private fun PlayPauseButton(playing: Boolean, buffering: Boolean = false, iconColor: Color, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -677,7 +699,12 @@ private fun PlayPauseButton(playing: Boolean, iconColor: Color, onClick: () -> U
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
+        if (buffering) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(40.dp),
+                color = iconColor, strokeWidth = 3.5.dp,
+            )
+        } else Icon(
             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             contentDescription = if (playing) "暂停" else "播放",
             tint = iconColor,

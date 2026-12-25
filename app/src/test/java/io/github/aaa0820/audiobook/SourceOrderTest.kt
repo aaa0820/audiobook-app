@@ -61,4 +61,23 @@ class SourceOrderTest {
         assert(plugin.contains("reorderSources")) { "拖完应落盘" }
         assert(!plugin.contains("放到前面")) { "放到前面按钮已删" }
     }
+
+    @Test
+    fun dragOffsetReadInDrawPhaseOnly() {
+        // 拖动不顺滑防回归：偏移只在 graphicsLayer 绘制阶段读，
+        // 手指移动不重组整表；被拖行无位置动画、边缘滚动帧同步
+        val root = File("src/main/java/io/github/aaa0820/audiobook")
+        val plugin = File(root, "ui/PluginScreen.kt").readText()
+        assert(plugin.contains("dragOffsetState?.floatValue")) {
+            "拖动偏移应在 graphicsLayer 里读 State"
+        }
+        assert(!plugin.contains("dragOffsetY = if (draggingKey")) {
+            "偏移不能以 Float 传参（每帧全表重组）"
+        }
+        assert(plugin.contains("placementSpec = if (draggingKey == source.key)")) {
+            "被拖行应关位置动画跟手"
+        }
+        assert(plugin.contains("withFrameNanos")) { "边缘滚动应帧同步" }
+        assert(!plugin.contains("delay(16)")) { "边缘滚动不能定速步进" }
+    }
 }

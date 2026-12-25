@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,10 +50,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aaa0820.audiobook.data.SourceOrder
 import io.github.aaa0820.audiobook.data.fmtRelativeTime
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import io.github.aaa0820.audiobook.source.InstalledSource
 
 /**
@@ -101,27 +102,38 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
     val listState = rememberLazyListState()
     var orderedKeys by remember { mutableStateOf(vm.sources.map { it.key }) }
     var draggingKey by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    // 偏移用 State 持有、只在行 graphicsLayer（绘制阶段）读：手指移动只平移
+    // 图层，不重组整页/整表（此前 Float 传参每帧全表重组，拖动发涩）
+    val dragOffsetState = remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by dragOffsetState
     var lastDragEndAt by remember { mutableStateOf(0L) }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     LaunchedEffect(vm.sources.map { it.key }) {
         if (draggingKey == null) orderedKeys = vm.sources.map { it.key }
     }
-    val orderedSources = orderedKeys.mapNotNull { key ->
-        vm.sources.firstOrNull { it.key == key }
-    } + vm.sources.filter { it.key !in orderedKeys }
+    val orderedSources = remember(orderedKeys, vm.sources) {
+        val byKey = vm.sources.associateBy { it.key }
+        val orderedKeySet = orderedKeys.toSet()
+        orderedKeys.mapNotNull { byKey[it] } +
+            vm.sources.filter { it.key !in orderedKeySet }
+    }
 
     fun checkDragSwap() {
         val key = draggingKey ?: return
         val info = listState.layoutInfo
         val dragging = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return
         val center = dragging.offset + dragOffsetY + dragging.size / 2f
+        // 中心越过邻行中线才换位（此前一进邻行边界就换，行提前让位显跳）
         val target = info.visibleItemsInfo.firstOrNull { item ->
             val itemKey = item.key as? String
-            itemKey != null && itemKey != key && itemKey in orderedKeys &&
-                center >= item.offset && center < item.offset + item.size
+            if (itemKey == null || itemKey == key) return@firstOrNull false
+            if (center < item.offset || center >= item.offset + item.size) {
+                return@firstOrNull false
+            }
+            val itemCenter = item.offset + item.size / 2f
+            if (item.offset > dragging.offset) center > itemCenter
+            else center < itemCenter
         } ?: return
         val from = orderedKeys.indexOf(key)
         val to = orderedKeys.indexOf(target.key as String)
@@ -155,25 +167,40 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
         vm.reorderSources(keys)
     }
 
-    // 拖到列表上下边缘自动滚动，边滚边换位（源多时能拖过一屏）
+    // 拖到列表上下边缘自动滚动，边滚边换位（源多时能拖过一屏）。
+    // 帧同步 + 按探入边缘深度比例加速（此前 delay(16) 定速 14px 步进，
+    // 与 90/120Hz 刷新率错拍且慢，边缘拖动一顿一顿）
     LaunchedEffect(draggingKey) {
         if (draggingKey == null) return@LaunchedEffect
         val edgePx = with(density) { 90.dp.toPx() }
+        val maxSpeedPxPerSec = with(density) { 720.dp.toPx() }
+        var lastFrameNanos = 0L
         while (true) {
+            val frameNanos = withFrameNanos { it }
+            val dtSec = if (lastFrameNanos == 0L) {
+                0f
+            } else {
+                (frameNanos - lastFrameNanos) / 1_000_000_000f
+            }
+            lastFrameNanos = frameNanos
+            if (dtSec <= 0f) continue
             val info = listState.layoutInfo
             val dragging = info.visibleItemsInfo
-                .firstOrNull { it.key == draggingKey }
-            if (dragging != null) {
-                val center = dragging.offset + dragOffsetY + dragging.size / 2f
-                when {
-                    center < info.viewportStartOffset + edgePx ->
-                        listState.scrollBy(-14f)
-                    center > info.viewportEndOffset - edgePx ->
-                        listState.scrollBy(14f)
-                }
+                .firstOrNull { it.key == draggingKey } ?: continue
+            val center = dragging.offset + dragOffsetY + dragging.size / 2f
+            val topEdge = info.viewportStartOffset + edgePx
+            val bottomEdge = info.viewportEndOffset - edgePx
+            val penetration = when {
+                center < topEdge -> (topEdge - center) / edgePx
+                center > bottomEdge -> (center - bottomEdge) / edgePx
+                else -> 0f
+            }
+            if (penetration > 0f) {
+                val direction = if (center < topEdge) -1f else 1f
+                val speed = maxSpeedPxPerSec * penetration.coerceIn(0.15f, 1f)
+                listState.scrollBy(direction * speed * dtSec)
                 checkDragSwap()
             }
-            delay(16)
         }
     }
 
@@ -371,6 +398,25 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                 key = { _, s -> s.key },
                 contentType = { _, _ -> "plugin" },
             ) { index, source ->
+              Box(
+                Modifier
+                    .zIndex(if (draggingKey == source.key) 1f else 0f)
+                    .animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        // 被拖行不做位置动画（跟手平移，动画会与手指打架显粘）；
+                        // 其余行弹簧让位
+                        placementSpec = if (draggingKey == source.key) {
+                            null
+                        } else {
+                            spring(
+                                dampingRatio = 0.9f,
+                                stiffness = Spring.StiffnessMediumLow,
+                            )
+                        },
+                    ),
+              ) {
+                Column {
                 PluginRow(
                     vm = vm,
                     index = index,
@@ -380,11 +426,10 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     batchMode = batchMode,
                     selected = source.key in selectedKeys,
                     dragging = draggingKey == source.key,
-                    dragOffsetY = if (draggingKey == source.key) dragOffsetY else 0f,
+                    dragOffsetState = dragOffsetState,
                     onDragStart = { onDragStart(source.key) },
                     onDrag = { onDrag(it) },
                     onDragEnd = { onDragEnd() },
-                    modifier = Modifier.animateItem(),
                     onRowClick = {
                         // 拖完松手不误触展开
                         if (draggingKey != null ||
@@ -405,6 +450,8 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                     onDelete = { pendingDelete = source },
                 )
                 HorizontalDivider(color = Palette.Outline)
+                }
+              }
             }
             if (vm.sources.isNotEmpty()) {
                 item {
@@ -601,7 +648,7 @@ private fun PluginRow(
     batchMode: Boolean,
     selected: Boolean,
     dragging: Boolean = false,
-    dragOffsetY: Float = 0f,
+    dragOffsetState: MutableFloatState? = null,
     onDragStart: () -> Unit = {},
     onDrag: (Float) -> Unit = {},
     onDragEnd: () -> Unit = {},
@@ -611,10 +658,14 @@ private fun PluginRow(
 ) {
     Column(
         modifier.fillMaxWidth()
-            .zIndex(if (dragging) 1f else 0f)
             .graphicsLayer {
-                translationY = if (dragging) dragOffsetY else 0f
-                shadowElevation = if (dragging) 14f else 0f
+                // 绘制阶段读偏移：移动只平移本行图层，零重组
+                translationY = if (dragging) {
+                    dragOffsetState?.floatValue ?: 0f
+                } else {
+                    0f
+                }
+                shadowElevation = if (dragging) 8f else 0f
                 shape = RoundedCornerShape(12.dp)
                 clip = false
             }

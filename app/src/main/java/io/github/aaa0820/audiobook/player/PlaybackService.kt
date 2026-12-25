@@ -16,6 +16,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.Player
@@ -60,6 +61,14 @@ class PlaybackService : MediaSessionService() {
         // 未命中走 OkHttp 上游（请求头按 URL 注册表注入，见 Prefetch.kt）
         val dataSourceFactory = PrefetchCache.cacheDataSourceFactory(this)
         player = ExoPlayer.Builder(this)
+            // 起播门槛：默认要攒 2.5 秒音频（重缓冲 5 秒）才出声，
+            // 已缓冲的集 prepare 后也要等攒够才 READY、转圈可见。
+            // 有声书码率低，降到 0.8/1.5 秒起播，最大缓冲仍 50 秒抗抖动。
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 800, 1_500)
+                    .build(),
+            )
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()

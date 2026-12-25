@@ -164,6 +164,15 @@ fun AppRoot(vm: AppViewModel) {
 @Composable
 private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
     val book = vm.currentBook ?: return
+    // 预加载播放器大图：点胶囊进全屏时封面已在缓存，不先出字后出图
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(book.coverUrl) {
+        book.coverUrl?.let { url ->
+            coil.Coil.imageLoader(context).enqueue(
+                coverRequest(context, book, upgradeCoverUrl(url), 0, sizePx = 1080),
+            )
+        }
+    }
     val chapter = vm.currentChapter
     // 照参考图量：胶囊约屏宽 1/3、高 56dp（132x56dp），圆封面 46dp、
     // 播放进度环 38dp、× 触区 30dp；白色底+轻阴影，悬浮不占满整行。
@@ -199,7 +208,12 @@ private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
                 Modifier.size(34.dp).clip(CircleShape).clickable { vm.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
+                if (vm.playerBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Palette.Text, strokeWidth = 2.dp,
+                    )
+                } else Icon(
                     if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (vm.player.playing) "暂停" else "播放",
                     tint = Palette.Text, modifier = Modifier.size(20.dp),
