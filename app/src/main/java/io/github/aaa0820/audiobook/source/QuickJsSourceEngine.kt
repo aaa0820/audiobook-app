@@ -6,7 +6,6 @@ import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.SourceData
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -39,7 +38,8 @@ import java.util.zip.ZipFile
  */
 class QuickJsSourceEngine : SourceEngine {
 
-    private val jsDispatcher = Dispatchers.IO.limitedParallelism(1)
+    // 单线程优先级队列：详情/点集取址插队，首页/搜索普通，后台预取垫底（见 JsPriority）
+    private val jsDispatcher = PriorityDispatcher("source-js")
     private val scriptCache = ConcurrentHashMap<String, String>()
 
     override suspend fun search(source: InstalledSource, keyword: String, page: Int): List<Book> {
@@ -127,13 +127,14 @@ class QuickJsSourceEngine : SourceEngine {
         fields: JSONObject,
         missingEntryAsEmpty: Boolean = false,
     ): String {
-        val script = withContext(jsDispatcher) { loadScript(source) }
-        val code = buildJsCode(fields, script, entry)
-        // 必须切到 jsDispatcher 再 evaluate：QuickJs.create(dispatcher) 只决定
-        // 内部任务调度，evaluate 在调用线程同步执行，宿主 http 同步阻塞，
+        // 读脚本+拼代码+evaluate 一次派发完成：分两次派发中间会被别的
+        // 任务插队，详情目录又要多等一轮队列。必须切到 jsDispatcher 再
+        // evaluate：QuickJs.create(dispatcher) 只决定内部任务调度，
+        // evaluate 在调用线程同步执行，宿主 http 同步阻塞，
         // 不切线程会在主线程抛 NetworkOnMainThreadException（真机已复现）。
         val result = withSourceTimeout(source, entry) {
             withContext(jsDispatcher) {
+            val code = buildJsCode(fields, loadScript(source), entry)
             val quickJs = QuickJs.create(jsDispatcher)
             try {
                 quickJs.memoryLimit = 64L * 1024 * 1024

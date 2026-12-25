@@ -74,7 +74,8 @@ object MusicFreeEngine {
         val defaultSearchType: String?,
     )
 
-    private val dispatcher = Dispatchers.IO.limitedParallelism(1)
+    // 单线程优先级队列：详情/点集取址插队，后台预取垫底（见 JsPriority）
+    private val dispatcher = PriorityDispatcher("musicfree-js")
     private val scriptCache = ConcurrentHashMap<String, String>()
 
     /** 编译探测元信息+能力标签；失败抛中文 IllegalStateException */
@@ -99,7 +100,7 @@ object MusicFreeEngine {
         val result = runPlugin(
             source = source,
             sourceName = source.name,
-            script = loadScript(source),
+            script = loadScriptAsync(source),
             userVariables = SourceData.settingsFor(source),
             args = JSONObject()
                 .put("op", "search")
@@ -125,7 +126,7 @@ object MusicFreeEngine {
         val result = runPlugin(
             source = source,
             sourceName = source.name,
-            script = loadScript(source),
+            script = loadScriptAsync(source),
             userVariables = SourceData.settingsFor(source),
             args = JSONObject()
                 .put("op", "discover")
@@ -161,7 +162,7 @@ object MusicFreeEngine {
         val result = runPlugin(
             source = source,
             sourceName = source.name,
-            script = loadScript(source),
+            script = loadScriptAsync(source),
             userVariables = SourceData.settingsFor(source),
             args = JSONObject()
                 .put("op", "details")
@@ -202,7 +203,7 @@ object MusicFreeEngine {
         val result = runPlugin(
             source = source,
             sourceName = source.name,
-            script = loadScript(source),
+            script = loadScriptAsync(source),
             userVariables = SourceData.settingsFor(source),
             args = JSONObject()
                 .put("op", "resolveAudio")
@@ -240,7 +241,7 @@ object MusicFreeEngine {
         val result = runPlugin(
             source = source,
             sourceName = source.name,
-            script = loadScript(source),
+            script = loadScriptAsync(source),
             userVariables = SourceData.settingsFor(source),
             args = JSONObject()
                 .put("op", "subtitles")
@@ -258,6 +259,10 @@ object MusicFreeEngine {
     }
 
     /* ---------------- 脚本加载 ---------------- */
+
+    /** 读插件文件（最大 1MB）不在调用线程做：详情/搜索入口常在主线程调用 */
+    private suspend fun loadScriptAsync(source: InstalledSource): String =
+        withContext(Dispatchers.IO) { loadScript(source) }
 
     private fun loadScript(source: InstalledSource): String {
         val file = File(source.packagePath)
