@@ -457,7 +457,7 @@ private fun GoalRing(percent: Int) {
 @Composable
 private fun MineMiniStat(parts: Pair<String, String>, label: String, modifier: Modifier = Modifier) {
     Column(
-        modifier.clip(RoundedCornerShape(14.dp))
+        modifier.clip(RoundedCornerShape(16.dp))
             .background(Palette.Surface)
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

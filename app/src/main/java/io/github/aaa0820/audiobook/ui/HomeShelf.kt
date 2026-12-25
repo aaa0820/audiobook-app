@@ -521,11 +521,11 @@ private fun SourceSwitchSheet(
                 Row(
                     Modifier.fillMaxWidth()
                         .height(64.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Palette.Surface)
                         .border(
                             1.dp, Palette.HomeGold.copy(alpha = 0.55f),
-                            RoundedCornerShape(14.dp),
+                            RoundedCornerShape(16.dp),
                         )
                         .clickable(onClick = onManage)
                         .padding(horizontal = 16.dp),
@@ -566,13 +566,13 @@ private fun SourceSwitchRow(
     Box(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(
             Modifier.fillMaxWidth().height(60.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(if (isCurrent) Palette.HomeGoldSoft else Color.Transparent)
                 .then(
                     if (isCurrent) {
                         Modifier.border(
                             1.dp, Palette.HomeGold.copy(alpha = 0.55f),
-                            RoundedCornerShape(14.dp),
+                            RoundedCornerShape(16.dp),
                         )
                     } else {
                         Modifier
@@ -606,7 +606,7 @@ private fun SourceSwitchRow(
                     if (isCurrent) {
                         Spacer(Modifier.width(7.dp))
                         Box(
-                            Modifier.clip(RoundedCornerShape(6.dp))
+                            Modifier.clip(RoundedCornerShape(8.dp))
                                 .background(Palette.HomeGold)
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
@@ -750,7 +750,7 @@ private fun HomeBookCard(book: Book, modifier: Modifier = Modifier, onClick: () 
                 Box(
                     Modifier.align(Alignment.TopStart)
                         .padding(start = 6.dp, top = 6.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(badge.second)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {

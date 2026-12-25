@@ -680,14 +680,14 @@ private fun PluginRow(
                     0f
                 }
                 shadowElevation = if (dragging) 8f else 0f
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(16.dp)
                 clip = false
             },
     ) {
         // 行样式照选择站源浮层：无独立大卡片，当前源浅金底+金边框+对勾
         Row(
             Modifier.fillMaxWidth().height(60.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(
                     when {
                         dragging -> Palette.Surface
@@ -699,7 +699,7 @@ private fun PluginRow(
                     if (isCurrent) {
                         Modifier.border(
                             1.dp, Palette.HomeGold.copy(alpha = 0.55f),
-                            RoundedCornerShape(14.dp),
+                            RoundedCornerShape(16.dp),
                         )
                     } else {
                         Modifier
@@ -757,7 +757,7 @@ private fun PluginRow(
                     if (isCurrent) {
                         Spacer(Modifier.width(7.dp))
                         Box(
-                            Modifier.clip(RoundedCornerShape(6.dp))
+                            Modifier.clip(RoundedCornerShape(8.dp))
                                 .background(Palette.HomeGold)
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
