@@ -126,12 +126,15 @@ private val INTRO_STAT_TOKEN = Regex(
  * 只留纯书名。作者/演播已有独立字段另行显示。
  * 「|」后任意后缀段都剥（演播/多人剧/标签等写法无穷，标记表总漏，
  * 2026-12-24 真机「我的治愈系游戏|紫襟多人剧」未清洗）；正文书名不带「|」。
+ * 分隔符不止半角/全角竖线：喜马标题常用汉字竖笔「丨」（U+4E28），
+ * 2026-12-25 真机「第九特区 丨 头陀渊演播 丨 搞笑…」就是漏了这个，
+ * 连带第二行书名前缀也剥不掉。制表符竖线等形近分隔符一并认。
  */
 fun cleanBookTitle(raw: String): String {
     var text = raw.trim().trim('《', '》').trim()
     if (text.isEmpty()) return text
     // 「书名 | 任意后缀」：只留第一段（第一段为空则不剥，防误伤）
-    val segments = text.split('|', '｜')
+    val segments = text.split(*TITLE_SEPARATORS)
     if (segments.size > 1 && segments.first().isNotBlank() &&
         segments.drop(1).any { it.isNotBlank() }
     ) {
@@ -144,8 +147,11 @@ fun cleanBookTitle(raw: String): String {
     text = text.replace(TITLE_STAT_SUFFIX, "").trim()
     // 分隔符后缀：「诡秘之主 - 爱潜水的乌贼著」「第九特区：头陀渊演播」
     text = text.replace(TITLE_SEP_SUFFIX, "").trim()
-    return text.trim(' ', '-', '—', '·', '|', '｜', ':', '：').ifEmpty { raw.trim() }
+    return text.trim(' ', '-', '—', '·', ':', '：', *TITLE_SEPARATORS).ifEmpty { raw.trim() }
 }
+
+/** 书名后缀分隔符：半角/全角竖线、汉字竖笔「丨」、制表符竖线等形近字 */
+private val TITLE_SEPARATORS = charArrayOf('|', '｜', '丨', '│', '┃', '❘', '︱', '⎮', '¦')
 
 private val TITLE_TAG_PREFIX = Regex(
     """^[【\[][^【】\[\]]{1,12}[】\]]\s*""",
@@ -157,7 +163,7 @@ private val TITLE_STAT_SUFFIX = Regex(
     """\s*[-—–·:：]\s*(?:已?完结|完本|连载中?|更新中|付费|免费|会员|全\d+集|共\d+集)\s*$""",
 )
 private val TITLE_SEP_SUFFIX = Regex(
-    """\s*[-—–·:：]\s*[^|｜]*?(?:演播|主播|播讲|朗读|领衔[^|｜]*|有声剧|广播剧|多人剧|作者|原著|著)\s*$""",
+    """\s*[-—–·:：]\s*[^|｜丨│┃❘︱⎮¦]*?(?:演播|主播|播讲|朗读|领衔[^|｜丨│┃❘︱⎮¦]*|有声剧|广播剧|多人剧|作者|原著|著)\s*$""",
 )
 
 /**
@@ -171,7 +177,7 @@ fun cleanChapterTitle(raw: String): String {
     val cleaned = raw
         .replace(Regex("""[（(【\[][^（）()【】\[\]]*[）)】\]]"""), " ")
         .replace(Regex("""\s+"""), " ")
-        .trim(' ', '-', '—', '·', '|', '｜', ':', '：', ',', '，')
+        .trim(' ', '-', '—', '·', ':', '：', ',', '，', *TITLE_SEPARATORS)
     return cleaned.ifEmpty { raw.trim() }
 }
 
@@ -188,7 +194,7 @@ fun stripChapterBookPrefix(bookTitle: String, chapterTitle: String): String {
         }
         val stripped = rest.trimStart(
             ' ', '\t', '\n', '-', '—', '–', '_', '·', '•', '・',
-            '|', '｜', '/', '、', ',', '，', ';', '；', ':', '：',
+            '/', '、', ',', '，', ';', '；', ':', '：', *TITLE_SEPARATORS,
         ).trim()
         if (stripped.isEmpty()) return text
         text = stripped

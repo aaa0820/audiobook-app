@@ -146,7 +146,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             // AsyncImage 默认按约束取图、且与列表小图同 URL 时命中小图缓存，
             // drawable.intrinsicWidth<360 误触发模糊底+圆角卡；源图再小也全宽 Crop，
             // 并显式 ImageRequest size(1080) 绕开小图缓存、强制大图解码。
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.50f)) {
+            // 无字幕时封面加高到 58%：标题与功能行之间不再空一大块
+            // （2026-12-25 真机截图）；有字幕保持 50% 给字幕行留位。
+            // 按「有没有字幕轨」判断，不按当前行，避免行间空隙时布局跳动
+            val hasSubtitles = vm.subtitleLines.isNotEmpty()
+            Box(
+                Modifier.fillMaxWidth()
+                    .fillMaxHeight(if (hasSubtitles) 0.50f else 0.58f),
+            ) {
                 // 封面首帧不闪字：底层用迷你/详情同款原图请求（已缓存，首帧即图），
                 // 上层升大图好了再淡入盖上；书名占位只在无封面/两层都失败时出现。
                 // 原先只有升大图一层+书名垫底，大图未缓存时先出字后出图。
@@ -286,13 +293,19 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                vm.currentSubtitle?.let { subtitle ->
+                if (hasSubtitles) {
+                    // 字幕区固定高度：行与行之间的空隙不让功能行上下跳
                     Spacer(Modifier.height(18.dp))
-                    Text(
-                        subtitle,
-                        color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp,
-                        lineHeight = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
+                    Box(Modifier.fillMaxWidth().height(48.dp)) {
+                        vm.currentSubtitle?.let { subtitle ->
+                            Text(
+                                subtitle,
+                                color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp,
+                                lineHeight = 24.sp, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 // 功能行五入口带小字（照参考图）：定时 / 跳过头尾(开启橙色) / 倍速 / 目录 / 加入书架

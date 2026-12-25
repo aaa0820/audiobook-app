@@ -48,6 +48,27 @@ class ChapterTitleTest {
         // 真机截图例：「|」后任意后缀都剥，不靠标记表
         assertEquals("我的治愈系游戏", cleanBookTitle("我的治愈系游戏|紫襟多人剧"))
         assertEquals("某书", cleanBookTitle("某书|随便什么后缀"))
+        // 2026-12-25 真机截图：分隔符是汉字竖笔「丨」不是半角竖线，
+        // 第一行没净化干净、第二行书名前缀也连带剥不掉
+        assertEquals("第九特区", cleanBookTitle("第九特区 丨 头陀渊演播 丨 搞笑热血"))
+        assertEquals(
+            "七宗罪1",
+            stripChapterBookPrefix(
+                "第九特区 丨 头陀渊演播 丨 搞笑热血",
+                "第九特区 七宗罪1",
+            ),
+        )
+        assertEquals(
+            "第九特区 七宗罪1",
+            mediaNotificationTitle("第九特区 丨 头陀渊演播 丨 搞笑", "第九特区 七宗罪1"),
+        )
+        // 同类格式：主播/播讲/括号演播/全角竖线/制表符竖线
+        assertEquals("某书", cleanBookTitle("某书 丨 张三主播 丨 都市"))
+        assertEquals("某书", cleanBookTitle("某书｜李四播讲｜悬疑"))
+        assertEquals("某书", cleanBookTitle("某书│王五演播│热血"))
+        assertEquals("第九特区", cleanBookTitle("第九特区（头陀渊演播）"))
+        assertEquals("第九特区", cleanBookTitle("第九特区【头陀渊主播】"))
+        assertEquals("第九特区", cleanBookTitle("第九特区 - 头陀渊演播"))
         assertEquals(
             "第01集 玩游戏吗？ 玩之前先开颅",
             stripChapterBookPrefix(
