@@ -194,7 +194,7 @@ fun decodeUserVariables(json: String): List<SourceSetting> {
 /** 插件名归一：去掉「卍-」这类前缀符号与空白，供 platform 改名时同名兜底匹配 */
 fun normalizePluginName(name: String): String =
     name.trim().lowercase()
-        .replace(Regex("(?U)^[^\\p{L}\\p{N}]+"), "")
+        .replace(Regex("(?U)^[\\s\\p{P}\\p{S}卍卐]+"), "")
         .replace(Regex("[\\s\\-_·|]+"), "")
 
 private fun isSecretLikeSetting(s: SourceSetting): Boolean {
