@@ -2,7 +2,6 @@ package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.source.JsPriority
 import io.github.aaa0820.audiobook.source.PriorityDispatcher
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -12,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 
 /**
  * 源 JS 优先级队列：详情目录/点集取址插队到队首，
@@ -23,8 +23,8 @@ class JsPriorityTest {
     fun highPriorityJumpsQueuedNormalAndLow() = runBlocking {
         val dispatcher = PriorityDispatcher("test-js")
         val order = Collections.synchronizedList(mutableListOf<String>())
-        val gate = CompletableDeferred<Unit>()
-        // 先占住单线程，模拟正在跑的 discover
+        // 真阻塞占住单线程（挂起会让出线程），模拟正在跑的 discover
+        val gate = CountDownLatch(1)
         val running = async(dispatcher) {
             gate.await()
             order += "running"
@@ -36,7 +36,7 @@ class JsPriorityTest {
         val high = async(dispatcher + JsPriority.High) { order += "high" }
         // 等四项都入队再放行
         Thread.sleep(200)
-        gate.complete(Unit)
+        gate.countDown()
         withTimeout(5_000) {
             running.await(); low.await(); normal1.await(); normal2.await(); high.await()
         }
@@ -50,7 +50,7 @@ class JsPriorityTest {
     fun priorityPropagatesThroughWithContext() = runBlocking {
         val dispatcher = PriorityDispatcher("test-js2")
         val order = Collections.synchronizedList(mutableListOf<String>())
-        val gate = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
         val running = async(dispatcher) { gate.await(); order += "running" }
         val normal = async(dispatcher) { order += "normal" }
         // 引擎内部 withContext(dispatcher) 应继承外层 High
@@ -60,7 +60,7 @@ class JsPriorityTest {
             }
         }
         Thread.sleep(200)
-        gate.complete(Unit)
+        gate.countDown()
         withTimeout(5_000) { running.await(); normal.await(); high.await() }
         assertEquals(listOf("running", "high", "normal"), order.toList())
     }
