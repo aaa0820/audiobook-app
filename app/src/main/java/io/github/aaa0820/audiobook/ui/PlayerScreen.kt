@@ -1071,6 +1071,7 @@ private fun SimplePlayerContent(
         }
         SimpleGradientBackground(coverColors, playing = vm.player.playing)
         BoxWithConstraints(Modifier.fillMaxSize()) {
+        val screenHeight = maxHeight
         Column(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
                 .padding(horizontal = 28.dp)
@@ -1149,7 +1150,7 @@ private fun SimplePlayerContent(
             // 减状态栏约24+顶距30+标题块约50，多余高度全放封面下方字幕区吸收
             Spacer(
                 Modifier.height(
-                    (maxHeight * 0.231f - 104.dp).coerceAtLeast(12.dp),
+                    (screenHeight * 0.231f - 104.dp).coerceAtLeast(12.dp),
                 ),
             )
             // 方形封面卡片：升大图同经典页，失败回退原图，再失败书名占位；

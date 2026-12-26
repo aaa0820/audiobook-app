@@ -84,7 +84,7 @@ class PlayerInstantTest {
         assertTrue(player.contains("padding(horizontal = 28.dp)"))
         // 2026-12-26 真机封面顶约254dp远低原图185dp：弹性权重随屏高漂移，
         // 改封面顶距锚定屏高23.1%（185/800），多余高度放封面下方吸收
-        assertTrue(player.contains("maxHeight * 0.231f - 104.dp"))
+        assertTrue(player.contains("screenHeight * 0.231f - 104.dp"))
         assertTrue(player.contains("Spacer(Modifier.weight(1f))"))
         assertTrue(player.contains("padding(top = 30.dp, bottom = 16.dp)"))
         assertTrue(player.contains("RoundedCornerShape(8.dp)"))
