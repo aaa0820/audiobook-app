@@ -1,3 +1,5 @@
+import File
+import Base64
 import java.util.Properties
 
 plugins {
@@ -118,12 +120,12 @@ dependencies {
 // 本地已有二进制时解码覆盖同内容，不报错。
 val decodePrebuiltBinaries by tasks.registering {
     val base = layout.projectDirectory.asFile
-    val pairs: List<Pair<List<java.io.File>, java.io.File>> = listOf(
+    val pairs: List<Pair<List<File>, File>> = listOf(
         listOf("00", "01", "02", "03").map {
-            java.io.File(base, "src/main/cpp/prebuilt/libcover_sr.so.b64.$it")
-        } to java.io.File(base, "src/main/jniLibs/arm64-v8a/libcover_sr.so"),
-        listOf(java.io.File(base, "src/main/cpp/prebuilt/realesr-animevideov3-x3.bin.b64")) to
-            java.io.File(base, "src/main/assets/models/realesr-animevideov3-x3.bin"),
+            File(base, "src/main/cpp/prebuilt/libcover_sr.so.b64.$it")
+        } to File(base, "src/main/jniLibs/arm64-v8a/libcover_sr.so"),
+        listOf(File(base, "src/main/cpp/prebuilt/realesr-animevideov3-x3.bin.b64")) to
+            File(base, "src/main/assets/models/realesr-animevideov3-x3.bin"),
     )
     inputs.files(pairs.flatMap { it.first })
     outputs.files(pairs.map { it.second })
@@ -132,7 +134,7 @@ val decodePrebuiltBinaries by tasks.registering {
             if (srcFiles.all { it.exists() }) {
                 dstFile.parentFile.mkdirs()
                 val text = srcFiles.joinToString("") { it.readText() }
-                val decoded = java.util.Base64.getMimeDecoder()
+                val decoded = Base64.getMimeDecoder()
                     .decode(text.replace("\\s".toRegex(), ""))
                 dstFile.writeBytes(decoded)
             }
