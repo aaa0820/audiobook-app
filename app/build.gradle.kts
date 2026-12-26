@@ -118,7 +118,7 @@ dependencies {
 // 本地已有二进制时解码覆盖同内容，不报错。
 val decodePrebuiltBinaries by tasks.registering {
     val base = layout.projectDirectory.asFile
-    val pairs = listOf(
+    val pairs: List<Pair<List<java.io.File>, java.io.File>> = listOf(
         listOf("00", "01", "02", "03").map {
             java.io.File(base, "src/main/cpp/prebuilt/libcover_sr.so.b64.$it")
         } to java.io.File(base, "src/main/jniLibs/arm64-v8a/libcover_sr.so"),
