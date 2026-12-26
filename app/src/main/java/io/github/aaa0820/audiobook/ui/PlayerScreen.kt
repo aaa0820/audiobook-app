@@ -1,4 +1,5 @@
 package io.github.aaa0820.audiobook.ui
+// 经典 / 简洁两套播放页
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
