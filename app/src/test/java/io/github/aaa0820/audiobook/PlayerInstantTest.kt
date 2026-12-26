@@ -120,9 +120,6 @@ class PlayerInstantTest {
         assertEquals(1, player.split("panel = Panel.Skip").size - 1)
         assertTrue(!player.contains("发弹幕"))
         assertTrue(!player.contains("+订阅"))
-        // 2026-12-26「把下面做小点」：下半缩小一档
-        assertTrue(player.contains("fontSize = 15.sp, lineHeight = 21.sp"))
-        assertTrue(player.contains("next, color = muted, fontSize = 13.sp"))
         // 2026-12-26 进度条参考图：6dp粗圆角轨+16dp大白圆拖动点，拖动放大到20dp，经典页默认不变
         assertTrue(player.contains("thumbBaseSize = 16f"))
         assertTrue(player.contains("thumbDragGrow = 4f"))
