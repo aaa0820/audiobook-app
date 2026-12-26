@@ -124,6 +124,9 @@ object Backup {
             put("skipSilence", s.skipSilence)
             put("volumeBalance", s.volumeBalance)
             put("dailyGoalMinutes", s.dailyGoalMinutes)
+            put("playerStyle", s.playerStyle.name)
+            put("audioFxPreset", s.audioFxPreset)
+            put("audioFxStrength", s.audioFxStrength)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -187,6 +190,12 @@ object Backup {
             skipSilence = s.optBoolean("skipSilence", d.skipSilence),
             volumeBalance = s.optBoolean("volumeBalance", d.volumeBalance),
             dailyGoalMinutes = s.optInt("dailyGoalMinutes", d.dailyGoalMinutes),
+            // 旧备份无此字段回退经典，不误切样式
+            playerStyle = PlayerStyle.entries.firstOrNull { it.name == s.optString("playerStyle") }
+                ?: d.playerStyle,
+            // 旧备份无音效字段回退原声/80，不误开音效
+            audioFxPreset = s.optString("audioFxPreset", d.audioFxPreset),
+            audioFxStrength = s.optInt("audioFxStrength", d.audioFxStrength).coerceIn(0, 100),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

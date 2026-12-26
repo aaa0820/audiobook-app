@@ -17,6 +17,9 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 /** 深色模式：跟随系统 / 浅色 / 深色（用户 2026-12-24 定，全 App 真切换） */
 enum class ThemeMode { System, Light, Dark }
 
+/** 播放页样式（用户 2026-12-26 定再做一套）：经典=沉浸大封面（默认），简洁=封面卡片极简 */
+enum class PlayerStyle { Classic, Simple }
+
 data class PlaybackSettings(
     val defaultSpeed: Float = 1.25f,
     val skipIntroSec: Int = 0,
@@ -70,6 +73,12 @@ data class PlaybackSettings(
     val volumeBalance: Boolean = false,
     /** 每日收听目标分钟（「我的」页目标环/胶囊，15/30/60/90/120），默认 30 */
     val dailyGoalMinutes: Int = 30,
+    /** 播放页样式：经典（默认，原沉浸页）/ 简洁（封面卡片极简页），设置-外观切换 */
+    val playerStyle: PlayerStyle = PlayerStyle.Classic,
+    /** 音效档位 id（见 AudioFxPresets，original=原声直通），默认原声不擅自改变听感 */
+    val audioFxPreset: String = "original",
+    /** 音效强度百分比 0..100，默认 80（照喜马定制版） */
+    val audioFxStrength: Int = 80,
 )
 
 class SettingsStore(private val context: Context) {
@@ -110,6 +119,9 @@ class SettingsStore(private val context: Context) {
         val skipSilence = booleanPreferencesKey("skip_silence")
         val volumeBalance = booleanPreferencesKey("volume_balance")
         val dailyGoalMinutes = intPreferencesKey("daily_goal_minutes")
+        val playerStyle = stringPreferencesKey("player_style")
+        val audioFxPreset = stringPreferencesKey("audio_fx_preset")
+        val audioFxStrength = intPreferencesKey("audio_fx_strength")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -150,6 +162,11 @@ class SettingsStore(private val context: Context) {
             skipSilence = this[Keys.skipSilence] ?: d.skipSilence,
             volumeBalance = this[Keys.volumeBalance] ?: d.volumeBalance,
             dailyGoalMinutes = this[Keys.dailyGoalMinutes] ?: d.dailyGoalMinutes,
+            playerStyle = this[Keys.playerStyle]
+                ?.let { name -> PlayerStyle.entries.firstOrNull { it.name == name } }
+                ?: d.playerStyle,
+            audioFxPreset = this[Keys.audioFxPreset] ?: d.audioFxPreset,
+            audioFxStrength = (this[Keys.audioFxStrength] ?: d.audioFxStrength).coerceIn(0, 100),
         )
     }
 
@@ -188,6 +205,9 @@ class SettingsStore(private val context: Context) {
         this[Keys.skipSilence] = next.skipSilence
         this[Keys.volumeBalance] = next.volumeBalance
         this[Keys.dailyGoalMinutes] = next.dailyGoalMinutes
+        this[Keys.playerStyle] = next.playerStyle.name
+        this[Keys.audioFxPreset] = next.audioFxPreset
+        this[Keys.audioFxStrength] = next.audioFxStrength.coerceIn(0, 100)
     }
 
     suspend fun save(next: PlaybackSettings) {

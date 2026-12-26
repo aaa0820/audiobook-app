@@ -5,6 +5,7 @@ import io.github.aaa0820.audiobook.data.Backup
 import io.github.aaa0820.audiobook.data.BackupData
 import io.github.aaa0820.audiobook.data.HistoryEntity
 import io.github.aaa0820.audiobook.data.PlaybackSettings
+import io.github.aaa0820.audiobook.data.PlayerStyle
 import io.github.aaa0820.audiobook.data.ShelfEntity
 import io.github.aaa0820.audiobook.data.ThemeMode
 import io.github.aaa0820.audiobook.data.UpdateCheck
@@ -67,6 +68,9 @@ class BackupTest {
                 autoPlayOnBluetooth = true,
                 cacheLimitMb = 1024,
                 themeMode = ThemeMode.Dark,
+                playerStyle = PlayerStyle.Simple,
+                audioFxPreset = "theater",
+                audioFxStrength = 65,
             ),
             account = AccountState(
                 nickname = "听书人",

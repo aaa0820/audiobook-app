@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -52,13 +56,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
 import io.github.aaa0820.audiobook.data.Levels
+import io.github.aaa0820.audiobook.data.PlayerStyle
 import io.github.aaa0820.audiobook.data.ThemeMode
 import io.github.aaa0820.audiobook.data.fmtListen
+import io.github.aaa0820.audiobook.player.AudioFxPresets
 
 /**
  * 设置子页（用户 2026-12-24 定全套）：播放 / 下载缓存 / 外观 / 数据 / 关于
  * 五组，全部真生效并持久化 DataStore，无假开关。简单干净：细线分组。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
     val exportLauncher = rememberLauncherForActivityResult(
@@ -116,6 +123,45 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 "音量均衡", "不同源音量忽大忽小自动拉平",
                 vm.settings.volumeBalance,
             ) { vm.updateSettings { s -> s.copy(volumeBalance = it) } }
+            SegmentedRow("音效") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AudioFxPresets.ALL.forEach { preset ->
+                        val active = vm.settings.audioFxPreset == preset.id
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(if (active) Palette.Primary else Palette.Surface2)
+                                .clickable {
+                                    vm.updateSettings { it.copy(audioFxPreset = preset.id) }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                preset.name, fontSize = 13.sp,
+                                color = if (active) Color.White else Palette.Text2,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("音效强度", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        "${vm.settings.audioFxStrength}%", fontSize = 14.sp,
+                        color = Palette.Primary, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Slider(
+                    value = vm.settings.audioFxStrength.toFloat(),
+                    onValueChange = { v ->
+                        vm.updateSettings { it.copy(audioFxStrength = v.toInt().coerceIn(0, 100)) }
+                    },
+                    valueRange = 0f..100f,
+                )
+            }
+            SettingNote("软件音效蓝牙也生效，原声为直通；强度默认 80%，0% 等于原声。播放页「音效」也能调。")
             SwitchRow(
                 "拔耳机暂停", "耳机拔掉或蓝牙断开自动暂停",
                 vm.settings.pauseOnHeadsetUnplug,
@@ -264,6 +310,19 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) { v -> vm.updateSettings { it.copy(themeMode = v) } }
             }
             SettingNote("播放器和详情页的封面取色深底不受影响。")
+            SegmentedRow("播放页样式") {
+                Segmented(
+                    options = PlayerStyle.entries,
+                    selected = vm.settings.playerStyle,
+                    label = {
+                        when (it) {
+                            PlayerStyle.Classic -> "经典"
+                            PlayerStyle.Simple -> "简洁"
+                        }
+                    },
+                ) { v -> vm.updateSettings { it.copy(playerStyle = v) } }
+            }
+            SettingNote("经典是沉浸大封面；简洁是封面卡片极简页，功能一样。")
 
             SettingGroup("数据")
             ActionRow(

@@ -2687,6 +2687,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return subtitleLines.lastOrNull { pos >= it.startSec && pos < it.endSec }?.text
         }
 
+    /** 下一行字幕（简洁播放页字幕区第二行灰字；无当前行时不单独显示下一行） */
+    val nextSubtitle: String?
+        get() {
+            if (currentSubtitle == null) return null
+            val pos = player.positionSec.toDouble()
+            return subtitleLines.firstOrNull { it.startSec > pos }?.text
+        }
+
     val currentBook: Book? get() = playerBook
     val currentChapters: List<Chapter> get() = playerChapters
     val currentChapter: Chapter? get() = playerChapters.getOrNull(player.chapterIndex)

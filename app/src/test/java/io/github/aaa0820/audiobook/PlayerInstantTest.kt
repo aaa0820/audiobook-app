@@ -65,6 +65,70 @@ class PlayerInstantTest {
         assertTrue(player.contains("Palette.HomeGoldLight.copy(alpha = 0.78f), fontSize = 17.sp"))
     }
 
+    /** 第二套简洁播放页（2026-12-26 参考图）：经典默认保留，设置切换，功能全真 */
+    @Test fun simplePlayerStyleSwitchableAndWired() {
+        val player = src("ui/PlayerScreen.kt")
+        val settings = src("data/SettingsStore.kt")
+        val profile = src("ui/ProfileScreen.kt")
+        val backup = src("data/Backup.kt")
+        // 默认经典，简洁为第二套；选择持久化+进备份
+        assertTrue(settings.contains("enum class PlayerStyle { Classic, Simple }"))
+        assertTrue(settings.contains("val playerStyle: PlayerStyle = PlayerStyle.Classic"))
+        assertTrue(settings.contains("stringPreferencesKey(\"player_style\")"))
+        assertTrue(backup.contains("put(\"playerStyle\", s.playerStyle.name)"))
+        // 设置-外观有切换入口
+        assertTrue(profile.contains("SegmentedRow(\"播放页样式\")"))
+        assertTrue(profile.contains("PlayerStyle.Simple -> \"简洁\""))
+        // 简洁页照原图对齐：边距28、封面304dp圆角8、细轨2dp、字幕两行、背景大面积模糊渐变
+        assertTrue(player.contains("SimplePlayerContent("))
+        assertTrue(player.contains("padding(horizontal = 28.dp)"))
+        // 2026-12-26 照原图对齐：整体下移（顶距30、弹性1.35/0.65），底部只留4dp+手势区
+        assertTrue(player.contains("Spacer(Modifier.weight(1.35f))"))
+        assertTrue(player.contains("Spacer(Modifier.weight(0.65f))"))
+        assertTrue(player.contains("padding(top = 30.dp, bottom = 4.dp)"))
+        assertTrue(player.contains("RoundedCornerShape(8.dp)"))
+        assertTrue(player.contains("fontSize = 21.sp, fontWeight = FontWeight.Normal"))
+        assertTrue(player.contains("Color.White.copy(alpha = 0.48f)"))
+        assertTrue(player.contains("Brush.linearGradient("))
+        assertTrue(player.contains("alpha = if (dark) 0.92f else 0.5f"))
+        assertTrue(player.contains(".aspectRatio(1f)"))
+        assertTrue(player.contains("trackHeight = 2.dp"))
+        assertTrue(player.contains("vm.nextSubtitle"))
+        assertTrue(player.contains(".blur(48.dp)"))
+        // 底部五功能全真入口共用弹层，无弹幕/评论/订阅假入口
+        assertTrue(player.contains("onPanel(Panel.Sleep)"))
+        assertTrue(player.contains("onPanel(Panel.Speed)"))
+        assertTrue(player.contains("onPanel(Panel.Chapters)"))
+        assertTrue(player.contains("onPanel(Panel.Skip)"))
+        assertTrue(!player.contains("发弹幕"))
+        assertTrue(!player.contains("+订阅"))
+        // 2026-12-26「把下面做小点」：下半缩小一档
+        assertTrue(player.contains("fontSize = 15.sp, lineHeight = 21.sp"))
+        assertTrue(player.contains("next, color = muted, fontSize = 13.sp"))
+        // 2026-12-26 照原图放大图：进度细线2dp无拖动点（拖动保留）
+        assertTrue(player.contains("thumbBaseSize = 0f"))
+        assertTrue(player.contains("showThumb = false"))
+        // 控键照放大图量：播放圆角宽三角字形26dp（图标27dp触控60dp）、上下集圆角竖线+三角字形19.2dp（图标20dp）、
+        // 三键中心距约74dp即间距20dp（原40dp中心距94dp太宽）
+        assertTrue(player.contains("SimplePlayIcon"))
+        assertTrue(player.contains("SimpleSkipPrevIcon"))
+        assertTrue(player.contains("SimpleSkipNextIcon"))
+        assertTrue(player.contains("Modifier.size(27.dp)"))
+        assertTrue(player.contains("touchSize = 48.dp, iconSize = 20.dp"))
+        assertEquals(2, player.split("Spacer(Modifier.width(20.dp))").size - 1)
+        // 底部五图标细线圆角自绘（同原图风格），小字保留
+        assertTrue(player.contains("SimpleTimerIcon"))
+        assertTrue(player.contains("SimpleSpeedIcon"))
+        assertTrue(player.contains("SimpleListIcon"))
+        assertTrue(player.contains("SimpleBookmarkIcon"))
+        assertTrue(player.contains("SimpleSkipIntroIcon"))
+        assertTrue(player.contains("strokeLineWidth = 1.8f"))
+        assertTrue(player.contains("label, color = tint, fontSize = 10.sp"))
+        // 浅色主题成立：浅底深字分支
+        assertTrue(player.contains("lighten(baseColor, 0.84f)"))
+        assertTrue(player.contains("if (dark) Color.White else Palette.Text"))
+    }
+
     /** 目录弹层定位不到播放集（2026-12-25 真机播第12集弹层从第1集开始） */
     @Test fun chapterSheetOpensCenteredOnCurrentChapter() {
         // 第12集（下标11）：首个可见第9集（下标8）滚过38dp，当前集居中

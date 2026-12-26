@@ -60,6 +60,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     /** 音量均衡处理器（设置开关实时翻 enabled，不重建播放器） */
     private val loudnessProcessor = LoudnessAudioProcessor()
+    /** 音效处理器（档位/强度设置实时生效，不重建播放器） */
+    private val audioFxProcessor = AudioFxProcessor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -77,7 +79,7 @@ class PlaybackService : MediaSessionService() {
                     .setBufferDurationsMs(15_000, 50_000, 350, 800)
                     .build(),
             )
-            .setRenderersFactory(EnhanceRenderersFactory(this, loudnessProcessor))
+            .setRenderersFactory(EnhanceRenderersFactory(this, loudnessProcessor, audioFxProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -116,6 +118,8 @@ class PlaybackService : MediaSessionService() {
                 // 跳过静音（Media3 内置处理器开关）+ 音量均衡，设置改了立即生效
                 player.skipSilenceEnabled = settings.skipSilence
                 loudnessProcessor.enabled = settings.volumeBalance
+                audioFxProcessor.presetId = settings.audioFxPreset
+                audioFxProcessor.strengthPercent = settings.audioFxStrength
                 // 同时听增强：拔耳机/蓝牙断开也不暂停
                 player.setHandleAudioBecomingNoisy(
                     settings.pauseOnHeadsetUnplug && !settings.simultaneousEnhanced,
@@ -438,7 +442,7 @@ private class ArtworkBitmapLoader : BitmapLoader {
 }
 
 /**
- * 自定义音频链：音量均衡（最前）-> 跳过静音 -> 倍速 Sonic。
+ * 自定义音频链：音量均衡（最前）-> 音效 -> 跳过静音 -> 倍速 Sonic。
  * 默认链只有后两者；不加均衡时 loudnessProcessor 关闭透传，无副作用。
  * 跳静音开关由 player.skipSilenceEnabled 控制（Media3 标准做法）。
  */
@@ -446,6 +450,7 @@ private class ArtworkBitmapLoader : BitmapLoader {
 private class EnhanceRenderersFactory(
     context: Context,
     private val loudnessProcessor: LoudnessAudioProcessor,
+    private val audioFxProcessor: AudioFxProcessor,
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
@@ -453,7 +458,7 @@ private class EnhanceRenderersFactory(
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
         val chain = DefaultAudioSink.DefaultAudioProcessorChain(
-            arrayOf(loudnessProcessor),
+            arrayOf(loudnessProcessor, audioFxProcessor),
             SilenceSkippingAudioProcessor(),
             SonicAudioProcessor(),
         )
