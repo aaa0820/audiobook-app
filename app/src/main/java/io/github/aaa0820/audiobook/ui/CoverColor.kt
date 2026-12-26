@@ -230,7 +230,7 @@ internal fun lighten(color: Color, amount: Float): Color {
 }
 
 /** 取色失败回退深灰（固定深色基调不变） */
-internal val DynamicColorFallback = Color(0xFF2B2B30)
+internal val DynamicColorFallback get() = Palette.DynamicFallback
 
 /**
  * 简洁页背景色（2026-12-26 用户点醒：听书同一封面看几百章，不能按音乐 App

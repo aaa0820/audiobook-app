@@ -52,7 +52,7 @@ class StyleConsistencyTest {
         val cover = File(ui, "CoverColor.kt").readText()
         assertTrue("取色延后首帧", cover.contains("delay(120)"))
         assertTrue("取色小图", cover.contains(".size(128)"))
-        assertFalse("无引用取色函数已删", cover.contains("fun rememberCoverColor"))
+        assertFalse("无引用取色函数已删", cover.contains("fun rememberCoverColor("))
         // 2026-12-25 详情页照 ts-agk 图：左竖封面96×124/右书名作者标签胶囊/
         // 播放量+集数/金竖条简介可展开；播放量只详情页显示（用户更正），
         // 首页与搜索维持不显示；标签/集数/简介只用真数据

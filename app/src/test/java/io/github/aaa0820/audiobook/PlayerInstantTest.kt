@@ -33,7 +33,7 @@ class PlayerInstantTest {
         assertTrue(prefetch.contains("fun cachedAudio"))
         assertTrue(prefetch.contains("isFullyCached"))
         assertTrue(prefetch.contains("STATE_COMPLETED"))
-        assertTrue(vm.contains("prefetchManager.cachedAudio(book.id, idx)"))
+        assertTrue(vm.contains("prefetchManager.cachedAudio(book.id, idx, settings.audioQuality)"))
         // 同一集已装载直接 seek+resume，不重走 prepare
         assertTrue(vm.contains("mediaKeyLoaded == sameKey"))
         // 转圈延迟显示，界面不再被 playerLoading 立即点亮
@@ -240,8 +240,8 @@ class PlaybackSpeedTest {
         // 免费源地址也复用（10 分钟），不再每回重新走源取址
         assertTrue(vm.contains("已解析地址复用"))
         // 预取跳过已缓冲/地址未过期的集
-        assertTrue(prefetch.contains("peekResolved(bookId, index, ADDRESS_TTL_MS)"))
-        assertTrue(prefetch.contains("cachedAudio(bookId, index) != null"))
+        assertTrue(prefetch.contains("peekResolved(bookId, index, ADDRESS_TTL_MS, quality)"))
+        assertTrue(prefetch.contains("cachedAudio(bookId, index, quality) != null"))
         // 详情打开预取址（付费源省积分不预取）
         assertTrue(vm.contains("preResolveDetailChapter"))
         assertTrue(vm.contains("付费插件不预取"))

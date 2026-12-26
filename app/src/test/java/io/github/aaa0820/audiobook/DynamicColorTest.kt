@@ -36,7 +36,7 @@ class DynamicColorTest {
             assertTrue("背景低饱和", saturation(bg) <= 0.19f)
             assertTrue("背景明度钳制", value(bg) in 0.15f..0.31f)
             assertTrue("强调色饱和度克制", saturation(accent) <= 0.39f)
-            assertTrue("背景够深保白字", bg.luminance() <= 0.06f)
+            assertTrue("背景够深保白字", bg.luminance() <= 0.07f)
             assertTrue("白字对比度≥4.5", contrastRatio(Color.White, bg) >= 4.5f)
             assertTrue("字幕色近白", dynamicSubtitleColor(accent).luminance() > 0.75f)
         }

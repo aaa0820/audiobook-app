@@ -64,6 +64,8 @@ object Palette {
         private set
     var HomeGoldLight by mutableStateOf(Color(0xFFDCBE82))
         private set
+    /** 简洁页取色失败回退深灰（固定深色基调） */
+    val DynamicFallback = Color(0xFF2B2B30)
     var HomeGoldText by mutableStateOf(Color(0xFF9A7422))
         private set
     var HomeGoldSoft by mutableStateOf(Color(0xFFF6ECD7))
