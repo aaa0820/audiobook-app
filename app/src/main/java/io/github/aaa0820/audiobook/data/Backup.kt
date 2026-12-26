@@ -127,6 +127,7 @@ object Backup {
             put("playerStyle", s.playerStyle.name)
             put("audioFxPreset", s.audioFxPreset)
             put("audioFxStrength", s.audioFxStrength)
+            put("audioQuality", s.audioQuality.name)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -196,6 +197,9 @@ object Backup {
             // 旧备份无音效字段回退原声/80，不误开音效
             audioFxPreset = s.optString("audioFxPreset", d.audioFxPreset),
             audioFxStrength = s.optInt("audioFxStrength", d.audioFxStrength).coerceIn(0, 100),
+            // 旧备份无音质字段回退标准，不误开高音质耗流量
+            audioQuality = AudioQuality.entries.firstOrNull { it.name == s.optString("audioQuality") }
+                ?: d.audioQuality,
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

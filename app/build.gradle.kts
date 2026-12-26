@@ -84,8 +84,8 @@ dependencies {
     // 网络与图片
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    // 封面动态取色：详情/播放器背景随封面主色（Coil 位图 + Palette）
-    implementation("androidx.palette:palette-ktx:1.0.0")
+    // 封面动态取色：Coil 位图 + 自研按面积权重取色（不用 Palette vibrant 优先，
+    // 小面积高饱和印章会抢主色，2026-12-26 白封面取成红后改）
 
     // 本地存储：Room 存书架/进度/源，DataStore 存设置
     implementation("androidx.room:room-runtime:2.8.5")

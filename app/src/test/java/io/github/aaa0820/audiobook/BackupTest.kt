@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.data.AccountState
+import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.Backup
 import io.github.aaa0820.audiobook.data.BackupData
 import io.github.aaa0820.audiobook.data.HistoryEntity
@@ -71,6 +72,7 @@ class BackupTest {
                 playerStyle = PlayerStyle.Simple,
                 audioFxPreset = "theater",
                 audioFxStrength = 65,
+                audioQuality = AudioQuality.High,
             ),
             account = AccountState(
                 nickname = "听书人",

@@ -224,7 +224,20 @@ object PrefetchCache {
             .setUpstreamDataSourceFactory(upstreamFactory())
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-    fun cacheKey(bookId: String, chapterIndex: Int): String = "$bookId:$chapterIndex"
+    /**
+     * 缓存 key 按音质分开：标准档沿用旧 key（已有缓存/下载不丢），
+     * 高清/无损优先加后缀，切换音质不命中旧档音频缓存。
+     */
+    fun cacheKey(
+        bookId: String,
+        chapterIndex: Int,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ): String = if (quality == io.github.aaa0820.audiobook.data.AudioQuality.Standard) {
+        "$bookId:$chapterIndex"
+    } else {
+        "$bookId:$chapterIndex@${quality.name.lowercase()}"
+    }
 
     /**
      * 该集音频是否已完整进 SimpleCache：内容长度已知且 spans 覆盖
@@ -338,12 +351,14 @@ class PrefetchManager(private val context: Context) {
         lastChapterIndex: Int,
         wifiOnly: Boolean,
         provider: (suspend (String, Int) -> ChapterAudio?)?,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ) {
         scheduleJob?.cancel()
         val wanted = (1..count)
             .map { fromChapter + it }
             .filter { it <= lastChapterIndex }
-            .map { PrefetchCache.cacheKey(bookId, it) }
+            .map { PrefetchCache.cacheKey(bookId, it, quality) }
             .toSet()
         // 取消无关预取（换书/跳集/关预缓冲），已完成的留缓存待 LRU
         activeKeys.filter { it !in wanted }.forEach { key ->
@@ -358,14 +373,14 @@ class PrefetchManager(private val context: Context) {
             kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
             val wifi = isWifi()
             for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
-                val key = PrefetchCache.cacheKey(bookId, index)
+                val key = PrefetchCache.cacheKey(bookId, index, quality)
                 // 已完整缓冲/地址未过期：不重复走源取址（JS 单线程，
                 // 重复取址会堵住用户点集的取址排队）
-                if (cachedAudio(bookId, index) != null) {
+                if (cachedAudio(bookId, index, quality) != null) {
                     onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Cached, 100f))
                     continue
                 }
-                val audio = peekResolved(bookId, index, ADDRESS_TTL_MS)
+                val audio = peekResolved(bookId, index, ADDRESS_TTL_MS, quality)
                     ?: runCatching { provider(bookId, index) }.getOrNull()
                     ?: continue
                 resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
@@ -425,8 +440,14 @@ class PrefetchManager(private val context: Context) {
      * 状态经 onStateChanged 回调（Downloading 百分比 / Cached / Failed）。
      * 调用方先 resolveAudio 拿直链+请求头（见 AppViewModel.toggleDownload）。
      */
-    fun downloadChapter(bookId: String, chapterIndex: Int, audio: ChapterAudio) {
-        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+    fun downloadChapter(
+        bookId: String,
+        chapterIndex: Int,
+        audio: ChapterAudio,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ) {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
         PrefetchCache.registerHeaders(audio.url, audio.headers)
         manualKeys.add(key)
@@ -446,8 +467,13 @@ class PrefetchManager(private val context: Context) {
     }
 
     /** 删除手动下载（连缓存内容一起删，DownloadManager 负责清理） */
-    fun removeDownload(bookId: String, chapterIndex: Int) {
-        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+    fun removeDownload(
+        bookId: String,
+        chapterIndex: Int,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ) {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         manualKeys.remove(key)
         activeKeys.remove(key)
         runCatching { downloadManager.removeDownload(key) }
@@ -480,8 +506,13 @@ class PrefetchManager(private val context: Context) {
      * 预缓冲可能把坏响应（防盗链错误页等）写进 SimpleCache，播放先读缓存
      * 会一直 Source error，一并清掉该集缓存 span（手动下载已完成的不动）。
      */
-    fun invalidateResolved(bookId: String, chapterIndex: Int) {
-        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+    fun invalidateResolved(
+        bookId: String,
+        chapterIndex: Int,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ) {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         resolved.remove(key)
         val manualCompleted = key in manualKeys && runCatching {
             downloadManager.currentDownloads.any {
@@ -506,8 +537,14 @@ class PrefetchManager(private val context: Context) {
     }
 
     /** 查已解析地址缓存（未过期才返回）；手动下载等直调路径复用，省付费调用 */
-    fun peekResolved(bookId: String, chapterIndex: Int, ttlMs: Long): ChapterAudio? {
-        val cached = resolved[PrefetchCache.cacheKey(bookId, chapterIndex)]
+    fun peekResolved(
+        bookId: String,
+        chapterIndex: Int,
+        ttlMs: Long,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ): ChapterAudio? {
+        val cached = resolved[PrefetchCache.cacheKey(bookId, chapterIndex, quality)]
             ?: return null
         return cached.audio.takeIf {
             System.currentTimeMillis() - cached.resolvedAtMs < ttlMs
@@ -515,8 +552,14 @@ class PrefetchManager(private val context: Context) {
     }
 
     /** 登记已解析地址进缓存（直调 resolveAudio 后回填，后续播放/下载复用） */
-    fun storeResolved(bookId: String, chapterIndex: Int, audio: ChapterAudio) {
-        resolved[PrefetchCache.cacheKey(bookId, chapterIndex)] =
+    fun storeResolved(
+        bookId: String,
+        chapterIndex: Int,
+        audio: ChapterAudio,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ) {
+        resolved[PrefetchCache.cacheKey(bookId, chapterIndex, quality)] =
             ResolvedAudio(audio, System.currentTimeMillis())
         PrefetchCache.registerHeaders(audio.url, audio.headers)
     }
@@ -531,8 +574,13 @@ class PrefetchManager(private val context: Context) {
      * 已完成任务的原始 uri（重启后仍在），都没有才用占位 uri。
      * 未完整缓冲返回 null，照旧 freshAudio 取址。
      */
-    fun cachedAudio(bookId: String, chapterIndex: Int): ChapterAudio? {
-        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+    fun cachedAudio(
+        bookId: String,
+        chapterIndex: Int,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ): ChapterAudio? {
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         val completed = runCatching {
             downloadManager.currentDownloads.firstOrNull {
                 it.request.id == key && it.state == Download.STATE_COMPLETED
@@ -553,6 +601,7 @@ class PrefetchManager(private val context: Context) {
                 ?: "https://cache.invalid/$key",
             headers = stale?.headers ?: emptyMap(),
             durationSec = stale?.durationSec ?: 0,
+            actualQuality = stale?.actualQuality ?: "缓存",
         )
     }
 
@@ -561,8 +610,10 @@ class PrefetchManager(private val context: Context) {
         chapterIndex: Int,
         provider: (suspend (String, Int) -> ChapterAudio?)?,
         ttlMs: Long = ADDRESS_TTL_MS,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ): ChapterAudio? {
-        val key = PrefetchCache.cacheKey(bookId, chapterIndex)
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         val cached = resolved[key]
         if (cached != null &&
             System.currentTimeMillis() - cached.resolvedAtMs < ttlMs

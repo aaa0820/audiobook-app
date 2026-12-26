@@ -79,57 +79,125 @@ class PlayerInstantTest {
         // 设置-外观有切换入口
         assertTrue(profile.contains("SegmentedRow(\"播放页样式\")"))
         assertTrue(profile.contains("PlayerStyle.Simple -> \"简洁\""))
-        // 简洁页照原图对齐：边距28、封面304dp圆角8、细轨2dp、字幕两行、背景大面积模糊渐变
+        // 简洁页照原图对齐：边距28、封面304dp圆角8、粗轨6dp大白拖动点、字幕两行、背景大面积模糊渐变
         assertTrue(player.contains("SimplePlayerContent("))
         assertTrue(player.contains("padding(horizontal = 28.dp)"))
-        // 2026-12-26 照原图对齐：整体下移（顶距30、弹性1.35/0.65），底部只留4dp+手势区
-        assertTrue(player.contains("Spacer(Modifier.weight(1.35f))"))
-        assertTrue(player.contains("Spacer(Modifier.weight(0.65f))"))
-        assertTrue(player.contains("padding(top = 30.dp, bottom = 4.dp)"))
+        // 2026-12-26 真机封面顶约254dp远低原图185dp：弹性权重随屏高漂移，
+        // 改封面顶距锚定屏高23.1%（185/800），多余高度放封面下方吸收
+        assertTrue(player.contains("maxHeight * 0.231f - 104.dp"))
+        assertTrue(player.contains("Spacer(Modifier.weight(1f))"))
+        assertTrue(player.contains("padding(top = 30.dp, bottom = 16.dp)"))
         assertTrue(player.contains("RoundedCornerShape(8.dp)"))
         assertTrue(player.contains("fontSize = 21.sp, fontWeight = FontWeight.Normal"))
         assertTrue(player.contains("Color.White.copy(alpha = 0.48f)"))
         assertTrue(player.contains("Brush.linearGradient("))
-        assertTrue(player.contains("alpha = if (dark) 0.92f else 0.5f"))
+        assertTrue(player.contains("alpha = 0.18f"))
+        assertTrue(player.contains("SimpleGradientBackground(coverColors"))
+        assertTrue(player.contains("dt / 14000f"))
         assertTrue(player.contains(".aspectRatio(1f)"))
-        assertTrue(player.contains("trackHeight = 2.dp"))
+        assertTrue(player.contains("trackHeight = 6.dp"))
         assertTrue(player.contains("vm.nextSubtitle"))
         assertTrue(player.contains(".blur(48.dp)"))
-        // 底部五功能全真入口共用弹层，无弹幕/评论/订阅假入口
+        // 简洁页底部五图标定时/倍速/目录/跳过头尾/…（2026-12-26 用户把定时移出来），
+        // 无弹幕/评论/订阅假入口；经典页入口不动
         assertTrue(player.contains("onPanel(Panel.Sleep)"))
         assertTrue(player.contains("onPanel(Panel.Speed)"))
         assertTrue(player.contains("onPanel(Panel.Chapters)"))
         assertTrue(player.contains("onPanel(Panel.Skip)"))
+        assertTrue(player.contains("onPanel(Panel.More)"))
+        assertTrue(!player.contains("onPanel(Panel.AudioFx)"))
+        // 音效/音质/加入书架仍收进更多弹层，点进各自原弹层，功能不丢；
+        // 定时已移出底部，更多弹层不再重复定时入口
+        assertTrue(player.contains("Panel.More ->"))
+        assertTrue(player.contains(".clickable { panel = Panel.AudioFx }"))
+        assertTrue(player.contains(".clickable { panel = Panel.Quality }"))
+        assertTrue(!player.contains(".clickable { panel = Panel.Sleep }"))
+        assertTrue(player.contains("AudioFxPresets.byId(vm.settings.audioFxPreset).name +"))
+        assertTrue(player.contains("vm.toggleShelf(book)"))
+        // panel = Panel.Skip 只剩经典页一处，更多弹层不再重复跳过头尾入口
+        assertEquals(1, player.split("panel = Panel.Skip").size - 1)
         assertTrue(!player.contains("发弹幕"))
         assertTrue(!player.contains("+订阅"))
         // 2026-12-26「把下面做小点」：下半缩小一档
         assertTrue(player.contains("fontSize = 15.sp, lineHeight = 21.sp"))
         assertTrue(player.contains("next, color = muted, fontSize = 13.sp"))
-        // 2026-12-26 照原图放大图：进度细线2dp无拖动点（拖动保留）
-        assertTrue(player.contains("thumbBaseSize = 0f"))
-        assertTrue(player.contains("showThumb = false"))
+        // 2026-12-26 进度条参考图：6dp粗圆角轨+16dp大白圆拖动点，拖动放大到20dp，经典页默认不变
+        assertTrue(player.contains("thumbBaseSize = 16f"))
+        assertTrue(player.contains("thumbDragGrow = 4f"))
+        assertTrue(player.contains("thumbColor = Color.White"))
+        assertTrue(player.contains("showThumb = true"))
+        assertTrue(player.contains("thumbDragGrow: Float = 6f"))
         // 控键照放大图量：播放圆角宽三角字形26dp（图标27dp触控60dp）、上下集圆角竖线+三角字形19.2dp（图标20dp）、
-        // 三键中心距约74dp即间距20dp（原40dp中心距94dp太宽）
+        // 三键中心距原图实测约72dp即间距18dp；底部五图标列宽40dp、页边距28dp、行内无边距，
+        // 中心48/114/180/246/312dp（照原图五图标66dp中心距）
         assertTrue(player.contains("SimplePlayIcon"))
         assertTrue(player.contains("SimpleSkipPrevIcon"))
         assertTrue(player.contains("SimpleSkipNextIcon"))
-        assertTrue(player.contains("Modifier.size(27.dp)"))
-        assertTrue(player.contains("touchSize = 48.dp, iconSize = 20.dp"))
-        assertEquals(2, player.split("Spacer(Modifier.width(20.dp))").size - 1)
-        // 底部五图标细线圆角自绘（同原图风格），小字保留
-        assertTrue(player.contains("SimpleTimerIcon"))
+        assertTrue(player.contains("Modifier.size(32.dp)"))
+        assertTrue(player.contains("touchSize = 48.dp, iconSize = 23.dp"))
+        assertEquals(2, player.split("Spacer(Modifier.width(18.dp))").size - 1)
+        // 底部五纯图标无小字：定时/倍速/目录/跳过头尾/…，定时/跳过开启态白+小点，
+        // 跳过长按快速开关；音效图标只在更多弹层行里出现
+        assertTrue(player.contains("SimpleTimerIcon, label = \"定时\""))
+        assertTrue(player.contains("active = vm.player.sleepMinutes > 0 || vm.player.sleepEpisodes > 0,"))
         assertTrue(player.contains("SimpleSpeedIcon"))
         assertTrue(player.contains("SimpleListIcon"))
-        assertTrue(player.contains("SimpleBookmarkIcon"))
         assertTrue(player.contains("SimpleSkipIntroIcon"))
+        assertTrue(player.contains("SimpleMoreIcon"))
+        assertTrue(player.contains("active = skipOn, fg = fg,"))
+        // 底部功能行不用金色（2026-12-26 用户「下面的金色去掉」）：
+        // 经典选中纯白+加粗+小点，简洁徽标/小点白色，无金色 activeColor
+        assertTrue(!player.contains("activeColor = Palette.HomeGoldLight"))
+        assertTrue(player.contains("if (active) Color.White else Color.White.copy(alpha = 0.65f)"))
+        assertTrue(player.contains("badge, color = fg, fontSize = 10.sp"))
+        assertTrue(!player.contains("Modifier.fillMaxWidth().padding(horizontal = 33.dp)"))
+        assertTrue(player.contains("Modifier.width(40.dp)"))
         assertTrue(player.contains("strokeLineWidth = 1.8f"))
-        assertTrue(player.contains("label, color = tint, fontSize = 10.sp"))
-        // 浅色主题成立：浅底深字分支
-        assertTrue(player.contains("lighten(baseColor, 0.84f)"))
-        assertTrue(player.contains("if (dark) Color.White else Palette.Text"))
+        assertTrue(player.contains("Modifier.size(4.dp).clip(CircleShape).background(fg)"))
+        // 克制动态取色（2026-12-26 用户点醒听书几百章不变、要耐看）：
+        // 背景深neutral低饱和晕染，强调色只用进度，控键图标字幕白色
+        assertTrue(player.contains("val animatedBg = dynamicBackgroundColor(baseColor)"))
+        assertTrue(player.contains("val fg = Color.White"))
+        assertTrue(player.contains("val accent = dynamicAccentColor(baseColor, animatedBg)"))
+        assertTrue(player.contains("activeColor = accent"))
+        assertTrue(player.contains("line, color = fg,"))
+        assertTrue(player.contains("val tint = if (active) fg"))
+        assertTrue(player.contains("spotColor = accent.copy(alpha = 0.18f)"))
+        assertTrue(!player.contains("lighten(baseColor, 0.84f)"))
+        // 切集动画照录屏量（2026-12-26 逐帧：切歌约400-500ms）：
+        // 封面交叉淡化400ms、背景模糊+取色450ms、书名/章节/字幕淡入上移350ms、控键圆形涟漪
+        assertTrue(player.contains("label = \"simpleCover\""))
+        assertTrue(player.contains("animationSpec = tween(durationMillis = 400)"))
+        assertTrue(player.contains("label = \"simpleBgCover\""))
+        // 背景色450ms在取色层动画（baseColor），派生色同步过渡不双重动画
+        assertEquals(1, player.split("tween(durationMillis = 450)").size - 1)
+        assertTrue(src("ui/CoverColor.kt").contains("tween(durationMillis = 450)"))
+        assertTrue(player.contains("SimpleAnimatedText(cleanBookTitle(book.title)"))
+        assertTrue(player.contains("label = \"simpleChapterTitle\""))
+        assertTrue(player.contains("label = \"simpleSubtitle\""))
+        assertTrue(player.contains("slideInVertically(tween(durationMillis = 350))"))
+        assertTrue(player.contains("bounded = false, radius = 24.dp"))
     }
 
     /** 目录弹层定位不到播放集（2026-12-25 真机播第12集弹层从第1集开始） */
+    @Test fun playerImmersiveFullscreenBothStyles() {
+        // 播放页沉浸全屏（2026-12-26）：两样式都隐藏系统栏、手势临时滑出、退出恢复；
+        // 背景铺满含挖孔，内容只避挖孔不吃系统栏 inset（显隐不跳动）
+        val root = src("ui/AppRoot.kt")
+        val player = src("ui/PlayerScreen.kt")
+        assertTrue(root.contains("val playerImmersive = vm.screen == Screen.Player"))
+        assertTrue(root.contains("DisposableEffect(playerImmersive)"))
+        assertTrue(root.contains("BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE"))
+        assertTrue(root.contains("controller.hide(WindowInsetsCompat.Type.systemBars())"))
+        assertTrue(root.contains("controller.show(WindowInsetsCompat.Type.systemBars())"))
+        assertTrue(root.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"))
+        assertTrue(root.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT"))
+        assertTrue(player.contains("windowInsetsPadding(WindowInsets.displayCutout)"))
+        assertTrue(!player.contains("statusBarsPadding"))
+        assertTrue(player.contains("setPlayerImmersive(it, hide = true)"))
+        assertTrue(player.contains("Modifier.navigationBarsPadding().padding("))
+    }
+
     @Test fun chapterSheetOpensCenteredOnCurrentChapter() {
         // 第12集（下标11）：首个可见第9集（下标8）滚过38dp，当前集居中
         assertEquals(8 to 38, chapterSheetInitialPosition(11))

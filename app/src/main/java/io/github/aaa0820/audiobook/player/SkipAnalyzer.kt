@@ -10,6 +10,8 @@ data class ChapterAudio(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val durationSec: Int,
+    /** 实际音质显示名（源回退后如实标，如 高清/源默认） */
+    val actualQuality: String = "源默认",
 )
 
 /** 解码出的单声道 PCM（-1..1），sampleRate 为抽取后采样率 */

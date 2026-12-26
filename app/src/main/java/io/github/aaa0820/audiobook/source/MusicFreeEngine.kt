@@ -249,7 +249,13 @@ object MusicFreeEngine {
         return build(chapters, complete = true)
     }
 
-    suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
+    suspend fun resolveAudio(
+        source: InstalledSource,
+        book: Book,
+        chapter: Chapter,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ): AudioSource {
         val item = parseItemJson(chapter.url, source)
         val result = runPlugin(
             source = source,
@@ -258,7 +264,8 @@ object MusicFreeEngine {
             userVariables = SourceData.settingsFor(source),
             args = JSONObject()
                 .put("op", "resolveAudio")
-                .put("item", item),
+                .put("item", item)
+                .put("qualities", org.json.JSONArray(quality.musicFreeOrder)),
             entry = "resolveAudio",
             budgetMs = DEFAULT_BUDGET_MS,
         )
@@ -284,6 +291,13 @@ object MusicFreeEngine {
         return AudioSource(
             url = SourceMapping.resolveUrl(url, null),
             headers = headers,
+            actualQuality = when (result.stringOrEmpty("quality")) {
+                "low" -> "流畅"
+                "standard" -> "标准"
+                "high" -> "高清"
+                "super" -> "无损"
+                else -> "源默认"
+            },
         )
     }
 
@@ -3220,19 +3234,21 @@ async function __mfDetails() {
 async function __mfResolveAudio() {
   var fn = __mfMethod("getMediaSource");
   if (!fn) throw new Error("插件不支持播放");
-  var qualities = ["standard", "high", "low", "super"];
+  var qualities = Array.isArray(__mfArgs.qualities) && __mfArgs.qualities.length
+    ? __mfArgs.qualities : ["standard", "low", "high", "super"];
   var lastError = null;
   for (var i = 0; i < qualities.length; i++) {
     try {
       var result = await fn.call(__mfPlugin, __mfArgs.item, qualities[i]);
       if (typeof result === "string" && result.trim()) {
-        return { url: result.trim(), headers: {}, userAgent: null };
+        return { url: result.trim(), headers: {}, userAgent: null, quality: qualities[i] };
       }
       if (result && typeof result.url === "string" && result.url.trim()) {
         return {
           url: result.url.trim(),
           headers: result.headers || {},
-          userAgent: result.userAgent || null
+          userAgent: result.userAgent || null,
+          quality: qualities[i]
         };
       }
     } catch (e) {

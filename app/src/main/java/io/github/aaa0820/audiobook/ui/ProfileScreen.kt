@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
+import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.Levels
 import io.github.aaa0820.audiobook.data.PlayerStyle
 import io.github.aaa0820.audiobook.data.ThemeMode
@@ -162,6 +163,20 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 )
             }
             SettingNote("软件音效蓝牙也生效，原声为直通；强度默认 80%，0% 等于原声。播放页「音效」也能调。")
+            SegmentedRow("音质") {
+                Segmented(
+                    options = AudioQuality.entries,
+                    selected = vm.settings.audioQuality,
+                    label = { it.label },
+                ) { q -> vm.setAudioQuality(q) }
+            }
+            SettingNote(
+                "源支持哪档用哪档，不支持自动回退，播放页…里显示实际音质。" +
+                    "高清/无损优先耗流量明显更多，移动网络慎用" +
+                    if (vm.settings.audioQuality != AudioQuality.Standard && !vm.isOnWifi()) {
+                        "（当前不在 Wi-Fi）"
+                    } else "",
+            )
             SwitchRow(
                 "拔耳机暂停", "耳机拔掉或蓝牙断开自动暂停",
                 vm.settings.pauseOnHeadsetUnplug,

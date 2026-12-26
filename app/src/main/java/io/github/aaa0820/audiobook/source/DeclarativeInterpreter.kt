@@ -82,11 +82,20 @@ object DeclarativeInterpreter {
         throw IllegalStateException("源「${source.name}」详情数据格式不对")
     }
 
-    fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
+    fun resolveAudio(
+        source: InstalledSource,
+        book: Book,
+        chapter: Chapter,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ): AudioSource {
         val module = moduleJson(source)
         val audio = module.optJSONObject("audio")
             ?: throw IllegalStateException("源「${source.name}」不支持播放")
         val vars = baseVars(source, bookUrl = book.bookUrl, chapterUrl = chapter.url)
+        // 声明式模板可用 ${quality}（standard/high/lossless）拼音质参数；
+        // 没用此变量的源照旧单档，实际音质如实标源默认
+        vars["quality"] = quality.name.lowercase()
         val steps = audio.optJSONArray("steps")
         if (steps != null) {
             for (i in 0 until steps.length()) {

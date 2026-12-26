@@ -20,6 +20,19 @@ enum class ThemeMode { System, Light, Dark }
 /** 播放页样式（用户 2026-12-26 定再做一套）：经典=沉浸大封面（默认），简洁=封面卡片极简 */
 enum class PlayerStyle { Classic, Simple }
 
+/**
+ * 音质档位（2026-12-26 用户「可以弄个音质」）：源支持哪档用哪档，不支持回退。
+ * MusicFree getMediaSource(item, quality) 的 quality 取值 low/standard/high/super，
+ * 按档位给尝试顺序，首个成功即实际音质；yqp 源经 ctx.quality 收到
+ * standard/high/lossless，自行选址并可回传 quality 字段标实际档；
+ * 声明式源模板变量 ${quality}。默认标准，不擅自多耗流量。
+ */
+enum class AudioQuality(val label: String, val musicFreeOrder: List<String>) {
+    Standard("标准", listOf("standard", "low", "high", "super")),
+    High("高清", listOf("high", "standard", "super", "low")),
+    Lossless("无损优先", listOf("super", "high", "standard", "low")),
+}
+
 data class PlaybackSettings(
     val defaultSpeed: Float = 1.25f,
     val skipIntroSec: Int = 0,
@@ -79,6 +92,8 @@ data class PlaybackSettings(
     val audioFxPreset: String = "original",
     /** 音效强度百分比 0..100，默认 80（照喜马定制版） */
     val audioFxStrength: Int = 80,
+    /** 音质档位，默认标准省流量；源不支持自动回退，实际音质如实显示 */
+    val audioQuality: AudioQuality = AudioQuality.Standard,
 )
 
 class SettingsStore(private val context: Context) {
@@ -122,6 +137,7 @@ class SettingsStore(private val context: Context) {
         val playerStyle = stringPreferencesKey("player_style")
         val audioFxPreset = stringPreferencesKey("audio_fx_preset")
         val audioFxStrength = intPreferencesKey("audio_fx_strength")
+        val audioQuality = stringPreferencesKey("audio_quality")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -167,6 +183,9 @@ class SettingsStore(private val context: Context) {
                 ?: d.playerStyle,
             audioFxPreset = this[Keys.audioFxPreset] ?: d.audioFxPreset,
             audioFxStrength = (this[Keys.audioFxStrength] ?: d.audioFxStrength).coerceIn(0, 100),
+            audioQuality = this[Keys.audioQuality]
+                ?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
+                ?: d.audioQuality,
         )
     }
 
@@ -208,6 +227,7 @@ class SettingsStore(private val context: Context) {
         this[Keys.playerStyle] = next.playerStyle.name
         this[Keys.audioFxPreset] = next.audioFxPreset
         this[Keys.audioFxStrength] = next.audioFxStrength.coerceIn(0, 100)
+        this[Keys.audioQuality] = next.audioQuality.name
     }
 
     suspend fun save(next: PlaybackSettings) {

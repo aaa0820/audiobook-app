@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook.source
 
 import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.Chapter
 
 /**
@@ -69,7 +70,13 @@ interface SourceEngine {
         onPartial: ((BookDetail) -> Unit)? = null,
         allowPaging: Boolean = false,
     ): BookDetail
-    suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource
+    /** quality 为用户选档；源不支持回退，实际档见 [AudioSource.actualQuality] */
+    suspend fun resolveAudio(
+        source: InstalledSource,
+        book: Book,
+        chapter: Chapter,
+        quality: AudioQuality = AudioQuality.Standard,
+    ): AudioSource
 
     /** 字幕/文稿行；源没实现 subtitles 入口（或声明式模块）时返回空列表，不报错 */
     suspend fun subtitles(source: InstalledSource, book: Book, chapter: Chapter): List<SubtitleLine>
@@ -87,6 +94,8 @@ data class BookDetail(
 data class AudioSource(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    /** 实际音质显示名（如 标准/高清/无损/源默认）；源没分档如实标源默认，不假装 */
+    val actualQuality: String = "源默认",
 )
 
 data class SubtitleLine(

@@ -24,6 +24,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import io.github.aaa0820.audiobook.data.AccountState
+import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.AccountStore
 import io.github.aaa0820.audiobook.data.AppDatabase
 import io.github.aaa0820.audiobook.data.Backup
@@ -341,6 +342,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val snapshot = settings
         viewModelScope.launch { settingsStore.save(snapshot) }
     }
+
+    /** 当前集实际音质显示名（源回退后如实标，如 高清/源默认/缓存） */
+    var currentActualQuality by mutableStateOf("源默认")
+        private set
+
+    /**
+     * 切换音质：持久化后当前集按新档重新取址续播（保持进度/播放态）。
+     * 地址与音频缓存按档分开，切回旧档命中旧缓存不重复取址；
+     * 付费源只重取当前一集（预缓冲仍关），积分消耗最小化。
+     */
+    fun setAudioQuality(quality: AudioQuality) {
+        if (settings.audioQuality == quality) return
+        updateSettings { it.copy(audioQuality = quality) }
+        val book = playerBook ?: return
+        if (playerChapters.isEmpty() || mediaKeyLoaded == null) return
+        val wasPlaying = player.playing
+        val pos = player.positionSec.toInt()
+        val index = player.chapterIndex
+        val chapters = playerChapters.toList()
+        launchPlay {
+            startChapter(book, chapters, index, pos)
+            if (!wasPlaying) {
+                controller.pause()
+                player = player.copy(playing = false)
+            }
+        }
+    }
+
+    /** 当前是否 Wi-Fi（音质流量提示用，不强制拦截） */
+    fun isOnWifi(): Boolean = isWifi()
 
     private var settingsLoaded = false
 
@@ -2401,7 +2432,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val index = history.firstOrNull { it.bookKey == book.id }
             ?.chapterIndex?.takeIf { it in chapters.indices } ?: 0
         if (prefetchManager.peekResolved(
-                book.id, index, PrefetchManager.ADDRESS_TTL_MS,
+                book.id, index, PrefetchManager.ADDRESS_TTL_MS, settings.audioQuality,
             ) != null
         ) return
         preResolveJob?.cancel()
@@ -2700,8 +2731,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val currentChapter: Chapter? get() = playerChapters.getOrNull(player.chapterIndex)
 
     private val controller = PlayerController(app).also { it.connect() }
-    /** 已装进播放器的媒体 key（"$bookId:$chapterIndex"），状态同步按此核对防串集 */
+    /** 已装进播放器的媒体 key（bookId:chapterIndex[@quality]），状态同步按此核对防串集/串音质 */
     private var mediaKeyLoaded: String? = null
+
+    private fun mediaKey(bookId: String, chapterIndex: Int): String =
+        PrefetchCache.cacheKey(bookId, chapterIndex, settings.audioQuality)
     private var playJob: Job? = null
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
@@ -2722,7 +2756,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     player = player.copy(playing = false)
                     // 回滚未验证地址：失效该集缓存并卸媒体，再点播放重新取址装载
                     playerBook?.let {
-                        prefetchManager.invalidateResolved(it.id, player.chapterIndex)
+                        prefetchManager.invalidateResolved(it.id, player.chapterIndex, settings.audioQuality)
                     }
                     mediaKeyLoaded = null
                     flushProgress()
@@ -2806,16 +2840,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 PrefetchManager.ADDRESS_TTL_MS
             },
+            settings.audioQuality,
         )?.let { return it }
         countPaidCall(source)
-        val audio = engine.resolveAudio(source, book, chapter)
+        val audio = engine.resolveAudio(source, book, chapter, settings.audioQuality)
         val chapterAudio = ChapterAudio(
             chapterIndex = chapterIndex,
             url = audio.url,
             headers = audio.headers,
             durationSec = chapter.durationSec,
+            actualQuality = audio.actualQuality,
         )
-        prefetchManager.storeResolved(bookId, chapterIndex, chapterAudio)
+        prefetchManager.storeResolved(bookId, chapterIndex, chapterAudio, settings.audioQuality)
         return chapterAudio
     }
 
@@ -2843,7 +2879,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerBook = book
         // 同一集已装在播放器里（暂停/播完后重点）：直接 seek+resume，
         // 不重走取址+setMediaItem+prepare 把已缓冲的内存缓冲全丢掉重攒
-        val sameKey = "${book.id}:$chapterIndex"
+        val sameKey = mediaKey(book.id, chapterIndex)
         if (playerError == null && !playerLoading &&
             mediaKeyLoaded == sameKey && controller.currentMediaId == sameKey
         ) {
@@ -2962,7 +2998,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         mediaKeyLoaded = null
         // 已完整缓冲：免取址直接 prepare（地址过期/重启也不等源），秒播
         val audio = withContext(Dispatchers.IO) {
-            prefetchManager.cachedAudio(book.id, idx)
+            prefetchManager.cachedAudio(book.id, idx, settings.audioQuality)
         } ?: withContext(JsPriority.High) {
             prefetchManager.freshAudio(
             book.id, idx, chapterAudioProvider,
@@ -2971,22 +3007,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 PrefetchManager.ADDRESS_TTL_MS
             },
+            quality = settings.audioQuality,
             )
         }
             ?: throw IllegalStateException("拿不到这一集的播放地址，源可能已失效或需要登录")
         controller.play(
-            mediaId = "${book.id}:$idx",
+            mediaId = mediaKey(book.id, idx),
             audioUrl = audio.url,
             title = chapter.title,
             bookTitle = book.title,
             coverUrl = book.coverUrl,
             startPositionSec = startSec.toLong(),
-            cacheKey = PrefetchCache.cacheKey(book.id, idx),
+            cacheKey = PrefetchCache.cacheKey(book.id, idx, settings.audioQuality),
             headers = audio.headers,
         )
+        currentActualQuality = audio.actualQuality
         controller.setSpeed(player.speed)
         controller.setVolume(1f)
-        mediaKeyLoaded = "${book.id}:$idx"
+        mediaKeyLoaded = mediaKey(book.id, idx)
         player = player.copy(playing = true)
         playerLoading = false
         advancing = false
@@ -3223,13 +3261,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playerError = childLockText()
             return
         }
-        val key = "${book.id}:${player.chapterIndex}"
+        val key = mediaKey(book.id, player.chapterIndex)
         if (playerError != null) {
             // 手动重试：换源尝试记录清零，这次失败可再自动换一轮
             switchTriedSources.clear()
             switchForKey = null
             // 已报错：不 resume 坏媒体，重新 resolveAudio 取址+prepare 装载
-            prefetchManager.invalidateResolved(book.id, player.chapterIndex)
+            prefetchManager.invalidateResolved(book.id, player.chapterIndex, settings.audioQuality)
             mediaKeyLoaded = null
             playBook(
                 book, player.chapterIndex, player.positionSec.toInt(),
@@ -3694,7 +3732,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun prefetchState(bookId: String, chapterIndex: Int): PrefetchState? =
-        prefetchStates["$bookId:$chapterIndex"]
+        prefetchStates[PrefetchCache.cacheKey(bookId, chapterIndex, settings.audioQuality)]
 
     /**
      * 按当前播放位置调度预取：播放/跳集/自动进新集/改设置时调用，
@@ -3713,6 +3751,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             provider = { bookId, index ->
                 withContext(JsPriority.Low) { chapterAudioProvider(bookId, index) }
             },
+            quality = settings.audioQuality,
         )
     }
 
@@ -3727,10 +3766,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun isDownloaded(bookId: String, chapterIndex: Int): Boolean =
-        downloadedStates["$bookId:$chapterIndex"]?.status == PrefetchStatus.Cached
+        downloadedStates[PrefetchCache.cacheKey(bookId, chapterIndex, settings.audioQuality)]
+            ?.status == PrefetchStatus.Cached
 
     fun downloadState(bookId: String, chapterIndex: Int): PrefetchState? =
-        downloadedStates["$bookId:$chapterIndex"]
+        downloadedStates[PrefetchCache.cacheKey(bookId, chapterIndex, settings.audioQuality)]
 
     /** 下载被拦/失败提示（如仅 Wi-Fi 下载开着且当前是流量） */
     var downloadMessage by mutableStateOf<String?>(null)
@@ -3749,7 +3789,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun toggleDownload(book: Book, chapter: Chapter) {
         bookCache[book.id] = book
-        val key = PrefetchCache.cacheKey(book.id, chapter.index)
+        val key = PrefetchCache.cacheKey(book.id, chapter.index, settings.audioQuality)
         val state = downloadedStates[key]
         if (state?.status == PrefetchStatus.Cached ||
             state?.status == PrefetchStatus.Downloading
@@ -3757,7 +3797,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             manualDownloadKeys.remove(key)
             downloadedStates.remove(key)
             prefetchStates.remove(key)
-            prefetchManager.removeDownload(book.id, chapter.index)
+            prefetchManager.removeDownload(book.id, chapter.index, settings.audioQuality)
             downloadMessage = null
             return
         }
@@ -3784,7 +3824,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 downloadMessage = "下载失败：拿不到播放地址，源可能已失效"
                 return@launch
             }
-            prefetchManager.downloadChapter(book.id, chapter.index, audio)
+            prefetchManager.downloadChapter(book.id, chapter.index, audio, settings.audioQuality)
         }
     }
 

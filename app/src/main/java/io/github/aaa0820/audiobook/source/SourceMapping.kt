@@ -434,6 +434,9 @@ object SourceMapping {
                 AudioSource(
                     url = if (urlAsIs) rawUrl else resolveUrl(rawUrl, baseUrl),
                     headers = headers,
+                    // yqp 源可回传 quality/actualQuality 标实际档，没回传如实源默认
+                    actualQuality = firstString(value, "actualQuality", "quality")
+                        .trim().ifEmpty { "源默认" },
                 )
             }
             else -> {

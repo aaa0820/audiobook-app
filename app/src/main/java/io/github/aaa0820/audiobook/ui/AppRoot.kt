@@ -1,6 +1,9 @@
 package io.github.aaa0820.audiobook.ui
 
 import android.app.Activity
+import android.os.Build
+import android.view.Window
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -32,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -93,6 +99,17 @@ fun AppRoot(vm: AppViewModel) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.isAppearanceLightStatusBars = if (immersive) false else !Palette.isDark
             controller.isAppearanceLightNavigationBars = if (immersive) false else !Palette.isDark
+        }
+    }
+    // 播放页沉浸全屏（2026-12-26 用户定，经典/简洁两样式都沉浸）：
+    // 隐藏状态栏+导航栏，手势滑出临时显示（transient），背景渐变铺满含挖孔区；
+    // 退出播放页恢复系统栏与挖孔模式。详情页只铺背景不隐藏（原样）。
+    val playerImmersive = vm.screen == Screen.Player
+    DisposableEffect(playerImmersive) {
+        val window = (context as? Activity)?.window
+        if (playerImmersive && window != null) setPlayerImmersive(window, hide = true)
+        onDispose {
+            if (playerImmersive && window != null) setPlayerImmersive(window, hide = false)
         }
     }
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -164,6 +181,32 @@ fun AppRoot(vm: AppViewModel) {
                     .padding(start = 12.dp, bottom = 84.dp),
             )
         }
+    }
+}
+
+/**
+ * 播放页沉浸全屏开关：hide 时隐藏状态栏+导航栏、手势滑出临时显示，
+ * 挖孔区短边全铺（背景渐变含挖孔）；恢复时 show 系统栏、行为与挖孔模式回默认。
+ * 目录等弹层打开后由 PlayerScreen 再调一次 hide，防弹层窗口把系统栏带回来跳动。
+ */
+internal fun setPlayerImmersive(window: Window, hide: Boolean) {
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    if (hide) {
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    } else {
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val attrs = window.attributes
+        attrs.layoutInDisplayCutoutMode = if (hide) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        }
+        window.attributes = attrs
     }
 }
 

@@ -1,7 +1,15 @@
 package io.github.aaa0820.audiobook.ui
 // 经典 / 简洁两套播放页
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.foundation.background
@@ -26,8 +34,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +62,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +78,8 @@ import androidx.compose.material3.ripple
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +90,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -104,12 +119,12 @@ import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import io.github.aaa0820.audiobook.player.AudioFxPresets
 import kotlinx.coroutines.delay
 
-private enum class Panel { None, Chapters, Sleep, Speed, Skip, AudioFx }
+private enum class Panel { None, Chapters, Sleep, Speed, Skip, AudioFx, Quality, More }
 
 /**
  * 简洁页控键图标（2026-12-26 照原图放大图量：播放三角 26×26dp 圆角宽三角、
  * 上下集 19.2×19.2dp 圆角竖线+三角；Material 图标字形尖且留白多，故自绘满框字形）。
- * 底部五图标同原图细线圆角风格（线宽约 1.8/24），小字保留认功能。
+ * 底部图标同原图细线圆角风格（线宽约 1.8/24）。
  */
 private fun simpleIcon(
     name: String,
@@ -142,18 +157,18 @@ private val SimplePlayIcon = simpleIcon("SimplePlay") {
     close()
 }
 
-/** 暂停：两根圆角竖条，与播放同视觉重量 */
+/** 暂停：两根细圆角竖条（2026-12-26 真机粗黑块被指出，照原图风格收细） */
 private val SimplePauseIcon = simpleIcon("SimplePause") {
-    moveTo(6.2f, 3.6f); horizontalLineTo(8.2f)
-    quadTo(9.6f, 3.6f, 9.6f, 5f); verticalLineTo(19f)
-    quadTo(9.6f, 20.4f, 8.2f, 20.4f); horizontalLineTo(6.2f)
-    quadTo(4.8f, 20.4f, 4.8f, 19f); verticalLineTo(5f)
-    quadTo(4.8f, 3.6f, 6.2f, 3.6f); close()
-    moveTo(15.8f, 3.6f); horizontalLineTo(17.8f)
-    quadTo(19.2f, 3.6f, 19.2f, 5f); verticalLineTo(19f)
-    quadTo(19.2f, 20.4f, 17.8f, 20.4f); horizontalLineTo(15.8f)
-    quadTo(14.4f, 20.4f, 14.4f, 19f); verticalLineTo(5f)
-    quadTo(14.4f, 3.6f, 15.8f, 3.6f); close()
+    moveTo(6.4f, 4.4f); horizontalLineTo(7.6f)
+    quadTo(8.8f, 4.4f, 8.8f, 5.6f); verticalLineTo(18.4f)
+    quadTo(8.8f, 19.6f, 7.6f, 19.6f); horizontalLineTo(6.4f)
+    quadTo(5.2f, 19.6f, 5.2f, 18.4f); verticalLineTo(5.6f)
+    quadTo(5.2f, 4.4f, 6.4f, 4.4f); close()
+    moveTo(16.4f, 4.4f); horizontalLineTo(17.6f)
+    quadTo(18.8f, 4.4f, 18.8f, 5.6f); verticalLineTo(18.4f)
+    quadTo(18.8f, 19.6f, 17.6f, 19.6f); horizontalLineTo(16.4f)
+    quadTo(15.2f, 19.6f, 15.2f, 18.4f); verticalLineTo(5.6f)
+    quadTo(15.2f, 4.4f, 16.4f, 4.4f); close()
 }
 
 /** 上一集：圆角竖线（宽约总宽 1/6）+ 左指圆角三角 */
@@ -225,20 +240,10 @@ private val SimpleListIcon = simpleIcon("SimpleList", stroke = true) {
     moveTo(9f, 18f); horizontalLineTo(20.5f)
 }
 
-/** 书架：细线圆角书签（同原图细线风格；已加书架仍用描边+强调色区分） */
-private val SimpleBookmarkIcon = simpleIcon("SimpleBookmark", stroke = true) {
-    moveTo(6.5f, 3.5f)
-    horizontalLineTo(17.5f)
-    verticalLineTo(20.5f)
-    lineTo(12f, 16.2f)
-    lineTo(6.5f, 20.5f)
-    close()
-}
-
-/** 跳过头尾：细线双右三角（快进式，圆角描边） */
+/** 跳过头尾：细线双三角（同原图细线风格） */
 private val SimpleSkipIntroIcon = simpleIcon("SimpleSkipIntro", stroke = true) {
-    moveTo(4f, 5.5f); lineTo(11f, 12f); lineTo(4f, 18.5f); close()
-    moveTo(12.5f, 5.5f); lineTo(19.5f, 12f); lineTo(12.5f, 18.5f); close()
+    moveTo(3.5f, 5f); lineTo(11f, 12f); lineTo(3.5f, 19f); close()
+    moveTo(12.5f, 5f); lineTo(20f, 12f); lineTo(12.5f, 19f); close()
 }
 
 /** 音效：细线均衡器竖条+圆点（同原图细线风格） */
@@ -249,6 +254,13 @@ private val SimpleFxIcon = simpleIcon("SimpleFx", stroke = true) {
     moveTo(3.4f, 9f); horizontalLineTo(6.6f)
     moveTo(10.4f, 15f); horizontalLineTo(13.6f)
     moveTo(17.4f, 7f); horizontalLineTo(20.6f)
+}
+
+/** 更多：三圆点（照原图底部最右） */
+private val SimpleMoreIcon = simpleIcon("SimpleMore", stroke = true) {
+    moveTo(4.6f, 12f); horizontalLineTo(5f)
+    moveTo(11.8f, 12f); horizontalLineTo(12.2f)
+    moveTo(19f, 12f); horizontalLineTo(19.4f)
 }
 
 /** 参考图橙色（来源名/跳过头尾开启/播放键/进度点） */
@@ -291,18 +303,24 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     // 全部弹层（章节/倍速/定时）底压深 0.38 与背景分层，
     // 开关/选中态/当前集高亮用主色压深 0.18 后提亮 0.28 的同色；
     // 都从已动画的主色算，换书平滑过渡，底色够深保白字对比，不用固定白底蓝开关。
-    val baseColor = rememberCoverBaseColor(book)
+    val coverColors = rememberCoverColors(book)
+    val baseColor = coverColors.first()
     val bgColor = darkenForContrast(baseColor, 0.55f)
     val sheetColor = darkenForContrast(baseColor, 0.38f)
     val sheetAccent = lighten(darkenForContrast(baseColor, 0.18f), 0.28f)
+    // 简洁页目录跟随封面（2026-12-26 用户图深红底）：目录弹层专用压深低饱和取色，
+    // 当前集卡片同色系略亮；只简洁页目录跟随，经典页目录与其余弹层原样不动
+    val simpleStyle = vm.settings.playerStyle == PlayerStyle.Simple
+    val directoryColor = dynamicDirectoryColor(baseColor)
+    val directoryCardColor = dynamicDirectoryCardColor(directoryColor)
 
     Box(Modifier.fillMaxSize().background(bgColor)) {
         // 第二套「简洁」播放页（2026-12-26 参考图）：只换布局，状态/弹层/功能全共用；
         // 经典为默认，设置-外观-播放页样式切换
-        if (vm.settings.playerStyle == PlayerStyle.Simple) {
+        if (simpleStyle) {
             SimplePlayerContent(
                 vm = vm, book = book, chapter = chapter, nextChapter = nextChapter,
-                baseColor = baseColor, onPanel = { panel = it },
+                baseColor = baseColor, coverColors = coverColors, onPanel = { panel = it },
             )
         } else Column(Modifier.fillMaxSize()) {
             // 上半：封面全宽贴边约屏高 50%（照参考图量），下沿渐变融入取色深底。
@@ -378,7 +396,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 )
                 // 顶部只留收起左（「更多」整个删掉，无在听人数、无分享假入口、不重复入口）
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding()
+                    Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.displayCutout)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -394,7 +412,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             }
             // 下半：书名 / 章节名 / 字幕 / 功能行 / 进度 / 主控
             Column(
-                Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()
+                Modifier.fillMaxWidth().weight(1f)
                     .padding(horizontal = 20.dp)
                     .padding(top = 12.dp, bottom = 18.dp),
             ) {
@@ -486,7 +504,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.FastForward,
                         label = "跳过头尾",
                         active = skipOn,
-                        activeColor = Palette.HomeGoldLight,
                         onLongClick = {
                             if (skipOn) {
                                 vm.setAutoSkipIntro(false)
@@ -522,7 +539,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.GraphicEq,
                         label = "音效",
                         active = vm.settings.audioFxPreset != "original",
-                        activeColor = Palette.HomeGoldLight,
                     ) { panel = Panel.AudioFx }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -612,10 +628,27 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     }
 
     if (panel != Panel.None) {
+        // 弹层是独立窗口，可能把系统栏带回来：打开时重申沉浸隐藏，关掉不恢复
+        // （仍在播放页），弹层内容吃 navigationBarsPadding，系统栏显隐不跳动
+        val sheetContext = LocalContext.current
+        SideEffect {
+            (sheetContext as? android.app.Activity)?.window?.let {
+                setPlayerImmersive(it, hide = true)
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { panel = Panel.None },
             sheetState = sheetState,
-            containerColor = sheetColor,
+            containerColor = if (panel == Panel.Chapters && simpleStyle) {
+                directoryColor
+            } else {
+                sheetColor
+            },
+            shape = if (panel == Panel.Chapters && simpleStyle) {
+                RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            } else {
+                RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            },
             dragHandle = {
                 Box(
                     Modifier.padding(top = 10.dp, bottom = 6.dp)
@@ -625,10 +658,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 )
             },
         ) {
-            Column(Modifier.padding(horizontal = 22.dp, vertical = 6.dp)) {
+            Column(
+                Modifier.navigationBarsPadding().padding(
+                    horizontal = if (panel == Panel.Chapters && simpleStyle) 20.dp else 22.dp,
+                    vertical = 6.dp,
+                ),
+            ) {
                 when (panel) {
                     Panel.Chapters -> {
-                        SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = if (simpleStyle) Color.White.copy(alpha = 0.75f) else sheetAccent, textColor = Color.White)
                         Spacer(Modifier.height(6.dp))
                         vm.downloadMessage?.let { msg ->
                             Text(msg, color = Palette.HomeGoldLight, fontSize = 12.sp)
@@ -654,47 +692,51 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                 val current = ch.index == vm.player.chapterIndex
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(if (simpleStyle) 14.dp else 12.dp))
                                         .background(
-                                            if (current) {
-                                                sheetAccent.copy(alpha = 0.20f)
-                                            } else {
-                                                Color.Transparent
+                                            when {
+                                                current && simpleStyle -> directoryCardColor
+                                                current -> sheetAccent.copy(alpha = 0.20f)
+                                                else -> Color.Transparent
                                             },
                                         )
                                         .clickable {
                                             vm.playBook(book, ch.index, 0, vm.currentChapters.toList())
                                             panel = Panel.None
                                         }
-                                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                                        .padding(vertical = 12.dp, horizontal = if (simpleStyle) 16.dp else 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     if (current) {
                                         Icon(
                                             Icons.Rounded.GraphicEq,
                                             contentDescription = "正在播放",
-                                            tint = sheetAccent,
-                                            modifier = Modifier.size(18.dp),
+                                            tint = if (simpleStyle) Color.White.copy(alpha = 0.65f) else sheetAccent,
+                                            modifier = Modifier.size(if (simpleStyle) 20.dp else 18.dp),
                                         )
                                         Spacer(Modifier.width(8.dp))
                                     }
                                     Text(
                                         stripChapterBookPrefix(book.title, ch.title),
-                                        fontSize = 14.sp,
-                                        fontWeight = if (current) {
+                                        fontSize = if (simpleStyle) 16.sp else 14.sp,
+                                        fontWeight = if (current && !simpleStyle) {
                                             FontWeight.Bold
                                         } else {
                                             FontWeight.Normal
                                         },
-                                        color = if (current) sheetAccent else Color.White.copy(alpha = 0.9f),
+                                        color = when {
+                                            current && simpleStyle -> Color.White.copy(alpha = 0.65f)
+                                            current -> sheetAccent
+                                            else -> Color.White.copy(alpha = 0.92f)
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
                                         fmtTime(ch.durationSec),
-                                        color = Color.White.copy(alpha = 0.55f),
-                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = if (simpleStyle) 0.65f else 0.55f),
+                                        fontSize = if (simpleStyle) 13.sp else 12.sp,
                                     )
                                     // 下载本集（原「更多」里，按钮删后放目录行尾，不重复入口）
                                     val downloaded = vm.isDownloaded(book.id, ch.index)
@@ -705,7 +747,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                         Icon(
                                             if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                                             contentDescription = if (downloaded) "已下载，点击删除" else "下载本集",
-                                            tint = if (downloaded) sheetAccent else Color.White.copy(alpha = 0.7f),
+                                            tint = when {
+                                                downloaded && simpleStyle -> Color.White
+                                                downloaded -> sheetAccent
+                                                simpleStyle -> Color.White.copy(alpha = 0.85f)
+                                                else -> Color.White.copy(alpha = 0.7f)
+                                            },
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
@@ -861,6 +908,103 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
                         )
                     }
+                    Panel.Quality -> {
+                        SheetTitle("音质", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = Color.White)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "源支持哪档用哪档，不支持自动回退；当前实际音质：${vm.currentActualQuality}",
+                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            io.github.aaa0820.audiobook.data.AudioQuality.entries.forEach { q ->
+                                Chip(
+                                    q.label,
+                                    active = vm.settings.audioQuality == q,
+                                    activeColor = sheetAccent,
+                                    inactiveColor = Color.White.copy(alpha = 0.12f),
+                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                ) { vm.setAudioQuality(q) }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            "切换后当前集按新档重新取址续播，进度不变；缓存按档分开。" +
+                                "高清/无损优先耗流量明显更多" +
+                                if (vm.settings.audioQuality !=
+                                    io.github.aaa0820.audiobook.data.AudioQuality.Standard &&
+                                    !vm.isOnWifi()
+                                ) "，当前不在 Wi-Fi，留意流量。" else "，移动网络慎用。",
+                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
+                        )
+                    }
+                    Panel.More -> {
+                        // 简洁页底部五图标定时/倍速/目录/跳过头尾/…（2026-12-26 用户把定时移出来）：
+                        // 音效/音质/加入书架收进更多，点进各自原弹层，功能不丢
+                        SheetTitle("更多", Icons.Rounded.MoreHoriz, iconTint = sheetAccent, textColor = Color.White)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { panel = Panel.AudioFx }
+                                .padding(vertical = 14.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                SimpleFxIcon,
+                                contentDescription = null, tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text("音效", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                AudioFxPresets.byId(vm.settings.audioFxPreset).name +
+                                    if (vm.settings.audioFxPreset != "original") {
+                                        " · ${vm.settings.audioFxStrength}%"
+                                    } else "",
+                                color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                            )
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { panel = Panel.Quality }
+                                .padding(vertical = 14.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                SimpleSpeedIcon,
+                                contentDescription = null, tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text("音质", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "${vm.settings.audioQuality.label} · 实际 ${vm.currentActualQuality}",
+                                color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                            )
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { vm.toggleShelf(book) }
+                                .padding(vertical = 14.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (vm.isInShelf(book.id)) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = null, tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                if (vm.isInShelf(book.id)) "已加入书架，点击移出" else "加入书架",
+                                color = Color.White, fontSize = 15.sp,
+                            )
+                        }
+                    }
                     Panel.None -> Unit
                 }
                 Spacer(Modifier.height(28.dp))
@@ -876,9 +1020,9 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
  * 顶部左书名 21sp 常规粗细 + 章节 13sp 压灰，右上收起（参考图右上图标位，
  * 不做投屏假入口）；中间方形封面卡片（宽=屏宽-56dp、轻阴影）；
  * 封面下字幕当前行 15sp + 下一行 13sp 灰（无字幕不占位，弹性间距吸收）；
- * 细进度轨 3dp 可拖 + 时间两端 11sp；主控上一集/播放/下一集无圆底大图标；
- * 底部五功能图标+小字（定时/倍速/目录/书架/跳过头尾，全真功能，
- * 无弹幕/评论/订阅）。背景封面模糊+取色压暗（深色）/提亮（浅色，深字）。
+ * 粗进度轨 6dp 圆角 + 16dp 白色圆形拖动点（拖动放大到 20dp）+ 时间两端灰字；主控上一集/播放/下一集无圆底大图标；
+ * 底部五纯图标无小字（定时/倍速/目录/跳过头尾/…，音效/音质/书架在更多弹层，
+ * 无弹幕/评论/订阅）。固定深色基调+克制动态取色：背景深neutral低饱和晕染，强调色只用进度/选中小点，控键图标字幕白色（同一封面看几百章要耐看）。
  * 播放状态与弹层全复用经典页同一套，不复制状态。
  */
 @Composable
@@ -888,67 +1032,78 @@ private fun SimplePlayerContent(
     chapter: Chapter?,
     nextChapter: Chapter?,
     baseColor: Color,
+    coverColors: List<Color>,
     onPanel: (Panel) -> Unit,
 ) {
-    val dark = Palette.isDark
-    val bg = if (dark) darkenForContrast(baseColor, 0.42f) else lighten(baseColor, 0.84f)
-    val fg = if (dark) Color.White else Palette.Text
-    val muted = if (dark) Color.White.copy(alpha = 0.48f) else Palette.Text2
-    val accent = if (dark) Palette.HomeGoldLight else Palette.Primary
+    // 简洁页克制动态取色（2026-12-26 用户点醒：听音乐每首歌都变，听书几百章
+    // 都不变，要耐看）：背景深 neutral 为主、封面色低饱和晕染（饱和度≤0.18、
+    // 明度0.16–0.30），强调色只用进度已播/选中小点/倍速角标（饱和度≤0.38），
+    // 播放键/图标/字幕保持白色；baseColor 已在取色层 450ms 动画，换书平滑过渡。
+    val animatedBg = dynamicBackgroundColor(baseColor)
+    val fg = Color.White
+    val muted = Color.White.copy(alpha = 0.48f)
+    val accent = dynamicAccentColor(baseColor, animatedBg)
     val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
         ?: chapter?.durationSec ?: 0
     val skipOn = vm.settings.autoSkipIntro || vm.settings.autoSkipOutro ||
         vm.settings.skipIntroSec > 0 || vm.settings.skipOutroSec > 0
     val inShelf = vm.isInShelf(book.id)
 
-    Box(Modifier.fillMaxSize().background(bg)) {
-        // 背景：封面大模糊 + 取色渐变罩，换书跟色（低 API 无模糊时只剩取色底，仍成立）
-        if (book.coverUrl != null) {
-            val context = LocalContext.current
-            AsyncImage(
-                model = remember(book.coverUrl) {
-                    coverRequest(context, book, book.coverUrl, 0, sizePx = 256)
-                },
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(48.dp)
-                    .graphicsLayer { alpha = if (dark) 0.92f else 0.5f },
-            )
+    Box(Modifier.fillMaxSize().background(animatedBg)) {
+        // 背景：封面大模糊 + 多色低饱和渐变缓慢漂移（照录屏，见 SimpleGradientBackground）
+        val bgContext = LocalContext.current
+        Crossfade(
+            targetState = book.coverUrl,
+            animationSpec = tween(durationMillis = 450),
+            label = "simpleBgCover",
+        ) { coverUrl ->
+            if (coverUrl != null) {
+                AsyncImage(
+                    model = remember(coverUrl) {
+                        coverRequest(bgContext, book, coverUrl, 0, sizePx = 256)
+                    },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(48.dp)
+                        .graphicsLayer { alpha = 0.18f },
+                )
+            }
         }
-        Box(
-            Modifier.fillMaxSize().background(
-                // 照原图：封面色大面积模糊透出，左上深、右侧亮的斜向渐变，不均匀压暗
-                Brush.linearGradient(
-                    0f to bg.copy(alpha = if (dark) 0.62f else 0.35f),
-                    0.55f to bg.copy(alpha = if (dark) 0.18f else 0.12f),
-                    1f to bg.copy(alpha = if (dark) 0.42f else 0.28f),
-                ),
-            ),
-        )
+        SimpleGradientBackground(coverColors, playing = vm.player.playing)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
                 .padding(horizontal = 28.dp)
-                .padding(top = 30.dp, bottom = 4.dp),
+                // 沉浸全屏：系统栏隐藏后 insets 为 0，底部留 16dp 避手势区不贴边
+                .padding(top = 30.dp, bottom = 16.dp),
         ) {
             // 顶部：左书名纯书名+章节名，右上收起
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        cleanBookTitle(book.title),
-                        color = fg, fontSize = 21.sp, fontWeight = FontWeight.Normal,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 27.sp,
-                        modifier = Modifier.clickable { vm.openDetail(book) },
-                    )
+                    // 书名/章节切换交叉淡化+轻微上移（照录屏约350ms）
+                    SimpleAnimatedText(cleanBookTitle(book.title), label = "simpleBookTitle") { title ->
+                        Text(
+                            title,
+                            color = fg, fontSize = 21.sp, fontWeight = FontWeight.Normal,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 27.sp,
+                            modifier = Modifier.clickable { vm.openDetail(book) },
+                        )
+                    }
                     Spacer(Modifier.height(3.dp))
-                    Text(
+                    SimpleAnimatedText(
                         stripChapterBookPrefix(
                             book.title,
                             chapter?.title ?: vm.playerChapterTitle
                                 .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
                         ),
-                        color = muted, fontSize = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                        label = "simpleChapterTitle",
+                    ) { chapterTitle ->
+                        Text(
+                            chapterTitle,
+                            color = muted, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 IconButton(onClick = { vm.goBack() }) {
                     Icon(
@@ -984,62 +1139,83 @@ private fun SimplePlayerContent(
                                 .clickable { vm.manualSwitchSource(candidate) }
                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                         ) {
-                            Text(candidate.sourceName, color = accent, fontSize = 12.sp)
+                            Text(candidate.sourceName, color = fg, fontSize = 12.sp)
                         }
                     }
                 }
             }
-            // 弹性间距上多下少：封面和下半整体下移，底部不留空（2026-12-26 用户）
-            Spacer(Modifier.weight(1.35f))
-            // 方形封面卡片：升大图同经典页，失败回退原图，再失败书名占位
-            var coverFailed by remember(book.coverUrl) { mutableStateOf(book.coverUrl == null) }
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(1f)
-                    .shadow(18.dp, RoundedCornerShape(8.dp))
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(book.coverColor)),
-            ) {
-                if (coverFailed) {
-                    Text(
-                        cleanBookTitle(book.title),
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp,
-                        modifier = Modifier.padding(24.dp),
-                    )
-                }
-                if (book.coverUrl != null && !coverFailed) {
-                    val context = LocalContext.current
-                    var coverAttempt by remember(book.coverUrl) { mutableIntStateOf(0) }
-                    val coverModel = remember(book.coverUrl, coverAttempt) {
-                        if (coverAttempt == 0) {
-                            coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 1080)
-                                .newBuilder().crossfade(200).build()
-                        } else {
-                            coverRequest(context, book, book.coverUrl, coverAttempt)
-                        }
-                    }
-                    androidx.compose.runtime.key(coverAttempt) {
-                        AsyncImage(
-                            model = coverModel,
-                            contentDescription = book.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                            onError = {
-                                if (coverAttempt < 1) coverAttempt++
-                                else coverFailed = true
-                            },
+            // 封面顶距锚定原图比例（2026-12-26 真机封面顶约254dp、原图185dp≈屏高23.1%）：
+            // 原弹性权重随屏高比例漂移把封面往下推；现按屏高23.1%锚定，
+            // 减状态栏约24+顶距30+标题块约50，多余高度全放封面下方字幕区吸收
+            Spacer(
+                Modifier.height(
+                    (maxHeight * 0.231f - 104.dp).coerceAtLeast(12.dp),
+                ),
+            )
+            // 方形封面卡片：升大图同经典页，失败回退原图，再失败书名占位；
+            // 换书封面交叉淡化约400ms照录屏（同书切集封面不变不重播动画）
+            Crossfade(
+                targetState = book,
+                animationSpec = tween(durationMillis = 400),
+                label = "simpleCover",
+            ) { targetBook ->
+                var coverFailed by remember(targetBook.coverUrl) { mutableStateOf(targetBook.coverUrl == null) }
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(1f)
+                        // 柔和阴影+极淡封面色边缘光，低饱和背景上托起封面质感
+                        .shadow(
+                            24.dp, RoundedCornerShape(8.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                            spotColor = accent.copy(alpha = 0.18f),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(targetBook.coverColor)),
+                ) {
+                    if (coverFailed) {
+                        Text(
+                            cleanBookTitle(targetBook.title),
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp,
+                            modifier = Modifier.padding(24.dp),
                         )
                     }
+                    if (targetBook.coverUrl != null && !coverFailed) {
+                        val context = LocalContext.current
+                        var coverAttempt by remember(targetBook.coverUrl) { mutableIntStateOf(0) }
+                        val coverModel = remember(targetBook.coverUrl, coverAttempt) {
+                            if (coverAttempt == 0) {
+                                coverRequest(context, targetBook, upgradeCoverUrl(targetBook.coverUrl), 0, sizePx = 1080)
+                            } else {
+                                coverRequest(context, targetBook, targetBook.coverUrl, coverAttempt)
+                            }
+                        }
+                        androidx.compose.runtime.key(coverAttempt) {
+                            AsyncImage(
+                                model = coverModel,
+                                contentDescription = targetBook.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                                onError = {
+                                    if (coverAttempt < 1) coverAttempt++
+                                    else coverFailed = true
+                                },
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.weight(0.65f))
+            Spacer(Modifier.weight(1f))
             // 字幕两行：当前行亮、下一行灰；无字幕只留小间距不空一大块
             val subtitle = vm.currentSubtitle
             if (subtitle != null) {
-                Text(
-                    subtitle, color = fg, fontSize = 15.sp, lineHeight = 21.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                // 字幕换行交叉淡化+轻微上移，同标题动画
+                SimpleAnimatedText(subtitle, label = "simpleSubtitle") { line ->
+                    Text(
+                        line, color = fg, fontSize = 15.sp, lineHeight = 21.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 vm.nextSubtitle?.let { next ->
                     Spacer(Modifier.height(3.dp))
                     Text(
@@ -1051,35 +1227,37 @@ private fun SimplePlayerContent(
             } else {
                 Spacer(Modifier.height(4.dp))
             }
-            // 细进度轨 2dp 无拖动点照原图（触摸区 36dp 仍可拖），时间两端
+            // 进度条照 2026-12-26 参考图：6dp 粗圆角轨（已播强调色/未播深灰）
+            // + 16dp 大白圆拖动点，拖动时放大到 20dp；触摸区 36dp，时间两端灰字
             ProgressBar(
                 positionSec = vm.player.positionSec,
                 durationSec = durationSec,
                 onSeek = { vm.seek(it) },
-                trackHeight = 2.dp,
-                activeColor = fg,
-                trackColor = fg.copy(alpha = 0.28f),
-                thumbColor = fg,
+                trackHeight = 6.dp,
+                activeColor = accent,
+                trackColor = fg.copy(alpha = 0.22f),
+                thumbColor = Color.White,
                 thumbBorderColor = Color.Transparent,
-                thumbBaseSize = 0f,
-                showThumb = false,
+                thumbBaseSize = 16f,
+                thumbDragGrow = 4f,
+                showThumb = true,
                 touchHeight = 36.dp,
             )
             Row(Modifier.fillMaxWidth()) {
                 Text(
                     fmtTime(vm.player.positionSec),
-                    color = muted, fontSize = 11.sp,
+                    color = muted, fontSize = 12.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     fmtTime(durationSec),
-                    color = muted, fontSize = 11.sp,
+                    color = muted, fontSize = 12.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
             Spacer(Modifier.height(4.dp))
-            // 主控三键无圆底（照原图放大图量）：播放字形26dp、上下集字形19.2dp、三键中心距约74dp（间距20dp），触控区保留好点
+            // 主控三键无圆底（原图实测字形：播放25×24.6dp、上下集18.8dp、中心距约72dp）：图标32/23dp使字形对齐，间距18dp，触控区保留好点
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -1088,12 +1266,16 @@ private fun SimplePlayerContent(
                 SkipButton(
                     icon = SimpleSkipPrevIcon, contentDescription = "上一集",
                     enabled = vm.player.chapterIndex > 0, tint = fg,
-                    touchSize = 48.dp, iconSize = 20.dp,
+                    touchSize = 48.dp, iconSize = 23.dp,
                 ) { vm.jumpChapter(-1) }
-                Spacer(Modifier.width(20.dp))
+                Spacer(Modifier.width(18.dp))
                 Box(
                     Modifier.size(60.dp).clip(CircleShape)
-                        .clickable { vm.togglePlay() },
+                        // 按下圆形涟漪高亮照录屏（上下集 SkipButton 已有同款）
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(color = fg.copy(alpha = 0.16f)),
+                        ) { vm.togglePlay() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (vm.playerBuffering) {
@@ -1105,61 +1287,44 @@ private fun SimplePlayerContent(
                         if (vm.player.playing) SimplePauseIcon else SimplePlayIcon,
                         contentDescription = if (vm.player.playing) "暂停" else "播放",
                         tint = fg,
-                        modifier = Modifier.size(27.dp)
+                        modifier = Modifier.size(32.dp)
                             .offset(x = if (vm.player.playing) 0.dp else 1.dp),
                     )
                 }
-                Spacer(Modifier.width(20.dp))
+                Spacer(Modifier.width(18.dp))
                 SkipButton(
                     icon = SimpleSkipNextIcon, contentDescription = "下一集",
                     enabled = nextChapter != null, tint = fg,
-                    touchSize = 48.dp, iconSize = 20.dp,
+                    touchSize = 48.dp, iconSize = 23.dp,
                 ) { vm.jumpChapter(1) }
             }
             Spacer(Modifier.height(16.dp))
-            // 底部五功能（全真入口，弹层与经典页共用）
+            // 底部五纯图标无小字：定时/倍速/目录/跳过头尾/…（2026-12-26 用户把定时移出来，
+            // 音效/音质/书架收进…）；
+            // 中心48/114/180/246/312dp：照原图五图标66dp中心距（列宽40dp、页边距28dp，行内不再加边距）；
+            // 定时/跳过头尾开启态纯白+下方小点，跳过长按快速开关同经典页；…开启态含音效/音质/书架
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SimplePlayerTool(
-                    icon = SimpleTimerIcon,
-                    label = when {
-                        vm.player.sleepEpisodes > 0 -> "剩${vm.player.sleepEpisodes}集"
-                        vm.player.sleepMinutes > 0 -> fmtTime(vm.player.sleepRemainSec)
-                        else -> "定时"
-                    },
+                    icon = SimpleTimerIcon, label = "定时",
                     active = vm.player.sleepMinutes > 0 || vm.player.sleepEpisodes > 0,
-                    fg = fg, accent = accent,
+                    fg = fg,
                 ) { onPanel(Panel.Sleep) }
                 SimplePlayerTool(
-                    icon = SimpleSpeedIcon,
-                    label = if (vm.player.speed != 1f) {
-                        "倍速 ${speedBadgeText(vm.player.speed)}"
-                    } else {
-                        "倍速"
-                    },
-                    active = vm.player.speed != 1f,
-                    fg = fg, accent = accent,
+                    icon = SimpleSpeedIcon, label = "倍速",
+                    active = vm.player.speed != 1f, fg = fg,
+                    badge = if (vm.player.speed != 1f) "${speedBadgeText(vm.player.speed)}x" else null,
                 ) { onPanel(Panel.Speed) }
                 SimplePlayerTool(
-                    icon = SimpleListIcon,
-                    label = "目录",
-                    active = false,
-                    fg = fg, accent = accent,
+                    icon = SimpleListIcon, label = "目录",
+                    active = false, fg = fg,
                 ) { onPanel(Panel.Chapters) }
                 SimplePlayerTool(
-                    icon = SimpleBookmarkIcon,
-                    label = if (inShelf) "已加书架" else "加入书架",
-                    active = inShelf,
-                    fg = fg, accent = accent,
-                ) { vm.toggleShelf(book) }
-                SimplePlayerTool(
-                    icon = SimpleSkipIntroIcon,
-                    label = "跳过头尾",
-                    active = skipOn,
-                    fg = fg, accent = accent,
+                    icon = SimpleSkipIntroIcon, label = "跳过头尾",
+                    active = skipOn, fg = fg,
                     onLongClick = {
                         if (skipOn) {
                             vm.setAutoSkipIntro(false)
@@ -1176,17 +1341,42 @@ private fun SimplePlayerContent(
                     onPanel(Panel.Skip)
                 }
                 SimplePlayerTool(
-                    icon = SimpleFxIcon,
-                    label = "音效",
-                    active = vm.settings.audioFxPreset != "original",
-                    fg = fg, accent = accent,
-                ) { onPanel(Panel.AudioFx) }
+                    icon = SimpleMoreIcon, label = "更多",
+                    active = inShelf ||
+                        vm.settings.audioQuality !=
+                            io.github.aaa0820.audiobook.data.AudioQuality.Standard ||
+                        vm.settings.audioFxPreset != "original",
+                    fg = fg,
+                ) { onPanel(Panel.More) }
             }
+        }
         }
     }
 }
 
-/** 简洁页底部功能：图标 20dp + 小字 10sp，开启态强调色（经典页功能行同逻辑小一档） */
+/** 简洁页文字切换动画（2026-12-26 照录屏量约350ms）：新字淡入+轻微上移，旧字淡出上移 */
+@OptIn(ExperimentalAnimationApi::class)
+@Composable
+private fun SimpleAnimatedText(
+    text: String,
+    label: String,
+    content: @Composable (String) -> Unit,
+) {
+    AnimatedContent(
+        targetState = text,
+        transitionSpec = {
+            (fadeIn(tween(durationMillis = 350)) +
+                slideInVertically(tween(durationMillis = 350)) { it / 3 }) togetherWith
+                (fadeOut(tween(durationMillis = 250)) +
+                    slideOutVertically(tween(durationMillis = 250)) { -it / 3 })
+        },
+        label = label,
+    ) { target -> content(target) }
+}
+
+/** 简洁页底部纯图标（照原图无小字）：图标 24dp 触控 48dp，开启态纯白+下方小点
+ *  （不用金色/强调色，2026-12-26 用户「下面的金色去掉」），未开启白 82%；
+ *  倍速非 1 时小字标当前值占小点位，不挤其余图标 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SimplePlayerTool(
@@ -1194,24 +1384,37 @@ private fun SimplePlayerTool(
     label: String,
     active: Boolean,
     fg: Color,
-    accent: Color,
+    badge: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val tint = if (active) accent else fg.copy(alpha = 0.88f)
+    val tint = if (active) fg else fg.copy(alpha = 0.82f)
     Column(
-        Modifier.width(48.dp).clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.width(40.dp).clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                // 按下圆形涟漪照录屏：不裁剪的圆波纹半径24dp
+                indication = ripple(
+                    bounded = false, radius = 24.dp, color = fg.copy(alpha = 0.16f),
+                ),
+                onClick = onClick, onLongClick = onLongClick,
+            )
             .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
         Spacer(Modifier.height(3.dp))
-        Text(
-            label, color = tint, fontSize = 10.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
+        Box(Modifier.height(12.dp), contentAlignment = Alignment.Center) {
+            when {
+                badge != null -> Text(
+                    badge, color = fg, fontSize = 10.sp, maxLines = 1,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                active -> Box(
+                    Modifier.size(4.dp).clip(CircleShape).background(fg),
+                )
+            }
+        }
     }
 }
 
@@ -1233,15 +1436,16 @@ private fun ProgressBar(
     thumbColor: Color = Color.White,
     thumbBorderColor: Color = Palette.HomeGoldLight,
     thumbBaseSize: Float = 20f,
+    // 按住/拖动时拖动点放大量：经典页默认 +6dp，简洁页 +4dp（16→20dp）
+    thumbDragGrow: Float = 6f,
     touchHeight: androidx.compose.ui.unit.Dp = 48.dp,
-    // 简洁页照原图只细线无拖动点（拖动功能保留）；经典页默认有拖动点不变
     showThumb: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val thumbSize by animateFloatAsState(
-        targetValue = if (dragged || pressed) thumbBaseSize + 6f else thumbBaseSize,
+        targetValue = if (dragged || pressed) thumbBaseSize + thumbDragGrow else thumbBaseSize,
         animationSpec = tween(durationMillis = 120),
         label = "thumbSize",
     )
@@ -1404,18 +1608,19 @@ private fun SkipButton(
 
 /** 功能行/主控纯图标（照参考图无小字）：48dp 触控、图标 28dp；开启态不套圆底（真机反馈跳过图标套圆圈怪），只提亮 + 图标下小圆点。 */
 
-/** 功能行带小字入口（照参考图）：图标 28dp + 小字 13sp 中等字重，开启态橙色。 */
+/** 功能行带小字入口（照参考图）：图标 28dp + 小字 13sp；
+ *  选中态不用金色（2026-12-26 用户「下面的金色去掉」）：纯白+加粗+下方小点，
+ *  未选中白 65%，倍速数值/已加书架/跳过头尾/音效状态文字同样不金。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlayerLabeledTool(
     icon: ImageVector,
     label: String,
     active: Boolean,
-    activeColor: Color = Color.White,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val tint = if (active) activeColor else Color.White.copy(alpha = 0.92f)
+    val tint = if (active) Color.White else Color.White.copy(alpha = 0.65f)
     Column(
         Modifier.width(48.dp).clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -1425,10 +1630,17 @@ private fun PlayerLabeledTool(
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(28.dp))
         Spacer(Modifier.height(5.dp))
         Text(
-            label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            label, color = tint, fontSize = 13.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
+        Spacer(Modifier.height(3.dp))
+        Box(Modifier.height(4.dp), contentAlignment = Alignment.Center) {
+            if (active) {
+                Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White))
+            }
+        }
     }
 }
 
@@ -1581,4 +1793,46 @@ internal fun upgradeCoverUrl(url: String): String {
         .replace(Regex("([_/!\\-])\\d+x\\d+(?=[./?&#]|$)"), "$1" + "1080x1080")
         .replace(Regex("([?&](?:w|width)=)\\d+"), "$1" + "1080")
         .replace(Regex("([?&](?:h|height)=)\\d+"), "$1" + "1080")
+}
+
+/**
+ * 简洁页渐变背景（2026-12-26 用户录屏「稍微有点渐变」）：
+ * 封面 3 色低饱和多段斜向渐变（色标 0/0.34/0.66/1），播放中缓慢漂移——
+ * 14 秒一个来回（ping-pong），色标位置 ±0.06、渐变方向横移 ±10% 屏宽，
+ * 幅度小不抢眼；暂停停漂省电（phase 冻结，续播从原位继续）。
+ * 独立组件：逐帧只重组背景层，不拖整页。白字对比靠色标亮度封顶兜底。
+ */
+@Composable
+private fun SimpleGradientBackground(coverColors: List<Color>, playing: Boolean) {
+    var phase by remember { mutableStateOf(0f) }
+    var direction by remember { mutableStateOf(1f) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var last = withFrameMillis { it }
+        while (true) {
+            val now = withFrameMillis { it }
+            val dt = (now - last).coerceIn(0L, 100L)
+            last = now
+            var next = phase + direction * dt / 14000f
+            if (next >= 1f) { next = 1f; direction = -1f }
+            if (next <= 0f) { next = 0f; direction = 1f }
+            phase = next
+        }
+    }
+    val stops = coverColors.mapIndexed { i, c -> dynamicGradientColor(c, i) }
+    val shift = (phase - 0.5f) * 0.12f
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            drawRect(
+                Brush.linearGradient(
+                    0f to stops[0].copy(alpha = 0.88f),
+                    (0.34f + shift) to stops[1].copy(alpha = 0.86f),
+                    (0.66f - shift) to stops[2].copy(alpha = 0.88f),
+                    1f to stops[0].copy(alpha = 0.92f),
+                    start = Offset(size.width * (-0.10f + 0.20f * phase), 0f),
+                    end = Offset(size.width * (1.10f - 0.20f * phase), size.height),
+                ),
+            )
+        },
+    )
 }

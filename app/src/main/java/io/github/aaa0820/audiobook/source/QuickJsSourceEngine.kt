@@ -2,6 +2,7 @@ package io.github.aaa0820.audiobook.source
 
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.function
+import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.SourceData
@@ -88,14 +89,26 @@ class QuickJsSourceEngine : SourceEngine {
         )
     }
 
-    override suspend fun resolveAudio(source: InstalledSource, book: Book, chapter: Chapter): AudioSource {
-        if (source.format == "musicfree") return MusicFreeEngine.resolveAudio(source, book, chapter)
+    override suspend fun resolveAudio(
+        source: InstalledSource,
+        book: Book,
+        chapter: Chapter,
+        quality: AudioQuality,
+    ): AudioSource {
+        if (source.format == "musicfree") {
+            return MusicFreeEngine.resolveAudio(source, book, chapter, quality)
+        }
         if (!source.isJavascript) {
             return withSourceTimeout(source, "resolveAudio") {
-                withContext(jsDispatcher) { DeclarativeInterpreter.resolveAudio(source, book, chapter) }
+                withContext(jsDispatcher) {
+                    DeclarativeInterpreter.resolveAudio(source, book, chapter, quality)
+                }
             }
         }
-        val json = callJs(source, "resolveAudio", ctxFields(source, book = book, chapter = chapter))
+        val json = callJs(
+            source, "resolveAudio",
+            ctxFields(source, book = book, chapter = chapter, quality = quality),
+        )
         return SourceMapping.mapAudio(source.module.baseUrl, json)
     }
 
@@ -256,6 +269,7 @@ class QuickJsSourceEngine : SourceEngine {
         categoryId: String = "",
         book: Book? = null,
         chapter: Chapter? = null,
+        quality: AudioQuality = AudioQuality.Standard,
     ): JSONObject {
         val fields = JSONObject()
             .put("keyword", keyword)
@@ -277,6 +291,9 @@ class QuickJsSourceEngine : SourceEngine {
         val (loggedIn, nickname) = SourceData.accountFor(source.key)
         fields.put("host", JSONObject().put("name", "rumi").put("extensions", 1))
         fields.put("settings", JSONObject(SourceData.settingsFor(source)))
+        // 音质选档：standard/high/lossless，源据此选址并可回传 quality 标实际档；
+        // 不覆盖源自有 settings.quality 设置项，旧源忽略此字段照旧播
+        fields.put("quality", quality.name.lowercase())
         fields.put(
             "account",
             JSONObject().put("loggedIn", loggedIn).put("nickname", nickname ?: ""),
