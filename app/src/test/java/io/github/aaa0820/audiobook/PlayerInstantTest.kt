@@ -56,8 +56,9 @@ class PlayerInstantTest {
         // 标题净化不撤：第一行纯书名、第二行剥书名前缀的章节名
         assertTrue(player.contains("cleanBookTitle(book.title)"))
         assertTrue(player.contains("stripChapterBookPrefix("))
-        // 书名+章节名两行居中（2026-12-25 用户「把字体放到中间」），只此两处
-        assertEquals(2, player.split("textAlign = TextAlign.Center").size - 1)
+        // 书名+章节名两行居中（2026-12-25 用户「把字体放到中间」）；
+        // 另 2 处为文稿页空态标题+说明居中（2026-12-26 文稿），合计 4 处
+        assertEquals(4, player.split("textAlign = TextAlign.Center").size - 1)
         // 往下 14dp、字大、强调金色（同日「往下点，字大点，强调色」）：
         // 书名 28sp 浅金、章节 17sp 同色系稍浅
         assertTrue(player.contains("Spacer(Modifier.height(14.dp))"))

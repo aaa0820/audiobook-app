@@ -462,7 +462,14 @@ object SourceMapping {
     fun parseSubtitles(raw: String): List<SubtitleLine> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed == "null") return emptyList()
-        val value = parseJsonValue(trimmed)
+        // 纯文本整篇不走 JSONTokener：它会把无引号文本截到第一段（文稿 Plain 档丢段）
+        val value = if (trimmed.startsWith("[") || trimmed.startsWith("{") ||
+            trimmed.startsWith("\"")
+        ) {
+            parseJsonValue(trimmed)
+        } else {
+            null
+        }
         val lines = when (value) {
             is JSONArray -> subtitleLinesFromArray(value)
             is JSONObject -> {
