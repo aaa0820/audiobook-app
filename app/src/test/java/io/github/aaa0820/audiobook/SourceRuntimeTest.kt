@@ -14,7 +14,7 @@ import org.junit.Test
 
 /**
  * 源运行时纯逻辑自测：HTML 选择器、声明式 json/html 映射（官方 fanqie/bilibili/
- * nianyin/tingshuwang 形态样本）、模板变量、crypto 向量、duration、字幕解析。
+ * nianyin/tingshuwang 形态样本）、模板变量、crypto 向量、duration。
  * QuickJS eval 与真网络不在单测范围（CI/真机验）。
  */
 class SourceRuntimeTest {
@@ -464,7 +464,7 @@ class SourceRuntimeTest {
         )
     }
 
-    /* ---------------- duration / 字幕 ---------------- */
+    /* ---------------- duration ---------------- */
 
     @Test
     fun durationParsing() {
@@ -478,48 +478,6 @@ class SourceRuntimeTest {
         assertEquals(0, SourceMapping.parseDurationSec(""))
         assertEquals(0, SourceMapping.parseDurationSec(null))
         assertEquals(0, SourceMapping.parseDurationSec("未知"))
-    }
-
-    @Test
-    fun subtitleParsingForms() {
-        val fromArray = SourceMapping.parseSubtitles(
-            """[{"start":1.5,"end":3.0,"text":"第一行"},
-                {"startSec":"00:04.000","endSec":"00:06.500","content":"第二行"}]""",
-        )
-        assertEquals(2, fromArray.size)
-        assertEquals(1.5, fromArray[0].startSec, 0.001)
-        assertEquals("第二行", fromArray[1].text)
-        assertEquals(6.5, fromArray[1].endSec, 0.001)
-
-        val fromItems = SourceMapping.parseSubtitles(
-            """{"items":[{"start":0,"end":2,"text":"你好"}]}""",
-        )
-        assertEquals(1, fromItems.size)
-
-        val fromSrt = SourceMapping.parseSubtitles(
-            """
-            1
-            00:00:01,000 --> 00:00:03,500
-            第一句
-
-            2
-            00:00:04,000 --> 00:00:06,000
-            第二句
-            """.trimIndent(),
-        )
-        assertEquals(2, fromSrt.size)
-        assertEquals(3.5, fromSrt[0].endSec, 0.001)
-        assertEquals("第二句", fromSrt[1].text)
-
-        val fromLrc = SourceMapping.parseSubtitles(
-            "[00:01.00]第一行\n[00:05.50]第二行",
-        )
-        assertEquals(2, fromLrc.size)
-        assertEquals(5.5, fromLrc[0].endSec, 0.001)
-        assertEquals("第二行", fromLrc[1].text)
-
-        assertTrue(SourceMapping.parseSubtitles("null").isEmpty())
-        assertTrue(SourceMapping.parseSubtitles("").isEmpty())
     }
 
     /* ---------------- crypto 向量 ---------------- */
@@ -564,7 +522,7 @@ class SourceRuntimeTest {
         val engine = QuickJsSourceEngine()
         val fields = JSONObject().put("keyword", "价格\$100").put("page", 1)
         val script = "function discover(ctx) { return [{ title: '甲' }]; }"
-        for (entry in listOf("discover", "search", "details", "resolveAudio", "subtitles")) {
+        for (entry in listOf("discover", "search", "details", "resolveAudio")) {
             val code = engine.buildJsCode(fields, script, entry)
             assertTrue(code.contains("__hostCall"))
             assertTrue(code.contains("价格\$100"))

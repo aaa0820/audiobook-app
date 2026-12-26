@@ -75,7 +75,6 @@ class BackupTest {
                 audioQuality = AudioQuality.High,
                 coverBorrow = false,
                 coverSuperRes = false,
-                transcriptFontSp = 20,
             ),
             account = AccountState(
                 nickname = "听书人",

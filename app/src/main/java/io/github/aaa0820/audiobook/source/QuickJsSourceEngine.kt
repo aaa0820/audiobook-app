@@ -112,19 +112,6 @@ class QuickJsSourceEngine : SourceEngine {
         return SourceMapping.mapAudio(source.module.baseUrl, json)
     }
 
-    override suspend fun subtitles(source: InstalledSource, book: Book, chapter: Chapter): List<SubtitleLine> {
-        if (source.format == "musicfree") return MusicFreeEngine.subtitles(source, book, chapter)
-        if (!source.isJavascript) return emptyList()
-        val json = callJs(
-            source,
-            "subtitles",
-            ctxFields(source, book = book, chapter = chapter),
-            missingEntryAsEmpty = true,
-        )
-        if (json.isEmpty()) return emptyList()
-        return SourceMapping.parseSubtitles(json)
-    }
-
     /* ---------------- JS 执行 ---------------- */
 
     private suspend fun <T> withSourceTimeout(
@@ -144,14 +131,12 @@ class QuickJsSourceEngine : SourceEngine {
         if (entry == "details") 180_000L else 90_000L
 
     /**
-     * 执行一次 JS 入口，返回入口结果的 JSON 字符串。
-     * missingEntryAsEmpty=true 时脚本没有该入口返回空串（subtitles 用），否则抛中文错。
+     * 执行一次 JS 入口，返回入口结果的 JSON 字符串；脚本没有该入口抛中文错。
      */
     private suspend fun callJs(
         source: InstalledSource,
         entry: String,
         fields: JSONObject,
-        missingEntryAsEmpty: Boolean = false,
     ): String {
         // 读脚本+拼代码+evaluate 一次派发完成：分两次派发中间会被别的
         // 任务插队，详情目录又要多等一轮队列。必须切到 jsDispatcher 再
@@ -191,7 +176,6 @@ class QuickJsSourceEngine : SourceEngine {
             }
         }
         if (result == MISSING_ENTRY) {
-            if (missingEntryAsEmpty) return ""
             throw IllegalStateException(
                 "源「${source.name}」不支持${SourceErrorText.entryLabel(entry)}",
             )
@@ -219,7 +203,7 @@ class QuickJsSourceEngine : SourceEngine {
         // 字面替换：书名/简介含 $ 时 replaceFirst 会按正则组抛错。
         // 注意拼接的 + 不能写在行尾注释里（v1.0.24 真机 bug：+ 被注释掉，
         // evaluate 只跑了 prelude、返回 console 对象，报 JsObject 转 String 失败，
-        // 全部 JS 源入口 discover/search/details/resolveAudio/subtitles 一起坏）。
+        // 全部 JS 源入口 discover/search/details/resolveAudio 一起坏）。
         return PRELUDE.replace(FIELDS_PLACEHOLDER, fields.toString()) +
             "\n;\n" + script + "\n;\n" + invocation(entry)
     }

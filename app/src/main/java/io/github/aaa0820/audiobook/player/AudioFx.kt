@@ -313,12 +313,6 @@ class AudioFxEngine(private val sampleRate: Int, private val channels: Int) {
         dynGain = 1f
     }
 
-    /** 处理一帧（channels 个采样，原地改写） */
-    fun processFrame(frame: FloatArray) {
-        advanceParams(1)
-        processWithCurrent(frame)
-    }
-
     /** 处理 frames 帧交织采样（原地）；参数按块平滑，块内系数不变 */
     fun processBlock(interleaved: FloatArray, frames: Int) {
         advanceParams(frames)

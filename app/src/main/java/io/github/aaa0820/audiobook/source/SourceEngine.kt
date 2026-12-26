@@ -7,15 +7,15 @@ import io.github.aaa0820.audiobook.data.Chapter
 /**
  * 源运行时接口（第二阶段 A 路落地，实现见 QuickJsSourceEngine，JS 与声明式模块都走它）。
  *
- * JS 模块是同步模型：入口是全局函数 discover/search/details/resolveAudio(ctx)
- * （可选 subtitles(ctx)），不支持 Promise/async。宿主在专用单线程里跑 QuickJS，
+ * JS 模块是同步模型：入口是全局函数 discover/search/details/resolveAudio(ctx)，
+ * 不支持 Promise/async。宿主在专用单线程里跑 QuickJS，
  * ctx.http.* 用 OkHttp 同步请求阻塞等待，脚本超时按模块 scriptTimeoutMs
  * （默认 3000、上限 10000，解析时已钳 500..10000）。
  *
  * ctx 垫片清单（2026-12-24 审计官方 11 源包+本地 6 包共 15 份脚本定版，
  * 详表与地面联调工具见 tools/README.md、tools/yqp-harness.js）：
  *  - ctx.keyword / page / categoryId / bookUrl / chapterUrl / urlAsIs
- *  - ctx.book{title,author,narrator,cover,description}：details/resolveAudio/subtitles
+ *  - ctx.book{title,author,narrator,cover,description}：details/resolveAudio
  *    时回填书目，官方喜马拉雅不判空，宿主保证存在（至少空字段对象）
  *  - ctx.request({url,method,query,headers,jsonBody,body,form})、
  *    ctx.http.get/post/request(url,{headers,query,...}) 同步返回
@@ -77,9 +77,6 @@ interface SourceEngine {
         chapter: Chapter,
         quality: AudioQuality = AudioQuality.Standard,
     ): AudioSource
-
-    /** 字幕/文稿行；源没实现 subtitles 入口（或声明式模块）时返回空列表，不报错 */
-    suspend fun subtitles(source: InstalledSource, book: Book, chapter: Chapter): List<SubtitleLine>
 }
 
 data class BookDetail(
@@ -98,8 +95,3 @@ data class AudioSource(
     val actualQuality: String = "源默认",
 )
 
-data class SubtitleLine(
-    val startSec: Double,
-    val endSec: Double,
-    val text: String,
-)

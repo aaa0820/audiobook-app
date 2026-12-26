@@ -109,6 +109,8 @@ class PlayerController(private val context: Context) {
     }
 
     fun connect() {
+        if (controller != null) return
+        if (controllerFuture?.isDone == true) controllerFuture = null // 连接失败可重试
         if (controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(context, token).buildAsync().also { future ->
@@ -140,16 +142,17 @@ class PlayerController(private val context: Context) {
         startPositionSec: Long,
         cacheKey: String? = null,
         headers: Map<String, String> = emptyMap(),
-    ) {
+    ): Boolean {
         // 先注册请求头再设 MediaItem：上游拦截器按 URL 注入防盗链头
         PrefetchCache.registerHeaders(audioUrl, headers)
-        val c = controller ?: return
+        val c = controller ?: run { connect(); return false }
         c.setMediaItem(
             PlaybackService.mediaItem(mediaId, audioUrl, title, bookTitle, coverUrl, cacheKey),
             startPositionSec * 1000,
         )
         c.prepare()
         c.play()
+        return true
     }
 
     fun pause() = controller?.pause()

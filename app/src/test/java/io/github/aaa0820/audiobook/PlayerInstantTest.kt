@@ -56,9 +56,11 @@ class PlayerInstantTest {
         // 标题净化不撤：第一行纯书名、第二行剥书名前缀的章节名
         assertTrue(player.contains("cleanBookTitle(book.title)"))
         assertTrue(player.contains("stripChapterBookPrefix("))
-        // 书名+章节名两行居中（2026-12-25 用户「把字体放到中间」）；
-        // 另 2 处为文稿页空态标题+说明居中（2026-12-26 文稿），合计 4 处
-        assertEquals(4, player.split("textAlign = TextAlign.Center").size - 1)
+        // 书名+章节名两行居中（2026-12-25 用户「把字体放到中间」）
+        assertEquals(2, player.split("textAlign = TextAlign.Center").size - 1)
+        // 文稿+字幕已去掉（2026-12-26 用户）：无入口/全屏层/字幕行
+        assertTrue(!player.contains("showTranscript"))
+        assertTrue(!player.contains("currentSubtitle"))
         // 往下 14dp、字大、强调金色（同日「往下点，字大点，强调色」）：
         // 书名 28sp 浅金、章节 17sp 同色系稍浅
         assertTrue(player.contains("Spacer(Modifier.height(14.dp))"))
@@ -80,7 +82,7 @@ class PlayerInstantTest {
         // 设置-外观有切换入口
         assertTrue(profile.contains("SegmentedRow(\"播放页样式\")"))
         assertTrue(profile.contains("PlayerStyle.Simple -> \"简洁\""))
-        // 简洁页照原图对齐：边距28、封面304dp圆角8、粗轨6dp大白拖动点、字幕两行、背景大面积模糊渐变
+        // 简洁页照原图对齐：边距28、封面304dp圆角8、粗轨6dp大白拖动点、背景大面积模糊渐变
         assertTrue(player.contains("SimplePlayerContent("))
         assertTrue(player.contains("padding(horizontal = 28.dp)"))
         // 2026-12-26 真机封面顶约254dp远低原图185dp：弹性权重随屏高漂移，
@@ -97,7 +99,6 @@ class PlayerInstantTest {
         assertTrue(player.contains("dt / 14000f"))
         assertTrue(player.contains(".aspectRatio(1f)"))
         assertTrue(player.contains("trackHeight = 6.dp"))
-        assertTrue(player.contains("vm.nextSubtitle"))
         assertTrue(player.contains(".blur(48.dp)"))
         // 简洁页底部五图标定时/倍速/目录/跳过头尾/…（2026-12-26 用户把定时移出来），
         // 无弹幕/评论/订阅假入口；经典页入口不动
@@ -137,7 +138,7 @@ class PlayerInstantTest {
         assertTrue(player.contains("Modifier.size(32.dp)"))
         assertTrue(player.contains("touchSize = 48.dp, iconSize = 23.dp"))
         assertEquals(2, player.split("Spacer(Modifier.width(18.dp))").size - 1)
-        // 底部五纯图标无小字：定时/倍速/目录/跳过头尾/…，定时/跳过开启态白+小点，
+        // 底部五纯图标无小字：定时/倍速/目录/跳过头尾/…，定时/跳过开启态只靠图标变白、无小点，
         // 跳过长按快速开关；音效图标只在更多弹层行里出现
         assertTrue(player.contains("SimpleTimerIcon, label = \"定时\""))
         assertTrue(player.contains("active = vm.player.sleepMinutes > 0 || vm.player.sleepEpisodes > 0,"))
@@ -147,26 +148,26 @@ class PlayerInstantTest {
         assertTrue(player.contains("SimpleMoreIcon"))
         assertTrue(player.contains("active = skipOn, fg = fg,"))
         // 底部功能行不用金色（2026-12-26 用户「下面的金色去掉」）：
-        // 经典选中纯白+加粗+小点，简洁徽标/小点白色，无金色 activeColor
+        // 经典选中纯白+加粗，简洁徽标白色，两页均无开启态小点，无金色 activeColor
         assertTrue(!player.contains("activeColor = Palette.HomeGoldLight"))
         assertTrue(player.contains("if (active) Color.White else Color.White.copy(alpha = 0.65f)"))
         assertTrue(player.contains("badge, color = fg, fontSize = 10.sp"))
         assertTrue(!player.contains("Modifier.fillMaxWidth().padding(horizontal = 33.dp)"))
         assertTrue(player.contains("Modifier.width(40.dp)"))
         assertTrue(player.contains("strokeLineWidth = 1.8f"))
-        assertTrue(player.contains("Modifier.size(4.dp).clip(CircleShape).background(fg)"))
+        assertTrue(!player.contains("Modifier.size(4.dp).clip(CircleShape).background(fg)"))
+        assertTrue(!player.contains("Modifier.size(4.dp).clip(CircleShape).background(Color.White)"))
         // 克制动态取色（2026-12-26 用户点醒听书几百章不变、要耐看）：
-        // 背景深neutral低饱和晕染，强调色只用进度，控键图标字幕白色
+        // 背景深neutral低饱和晕染，强调色只用进度，控键图标白色
         assertTrue(player.contains("val animatedBg = dynamicBackgroundColor(baseColor)"))
         assertTrue(player.contains("val fg = Color.White"))
         assertTrue(player.contains("val accent = dynamicAccentColor(baseColor, animatedBg)"))
         assertTrue(player.contains("activeColor = accent"))
-        assertTrue(player.contains("line, color = fg,"))
         assertTrue(player.contains("val tint = if (active) fg"))
         assertTrue(player.contains("spotColor = accent.copy(alpha = 0.18f)"))
         assertTrue(!player.contains("lighten(baseColor, 0.84f)"))
         // 切集动画照录屏量（2026-12-26 逐帧：切歌约400-500ms）：
-        // 封面交叉淡化400ms、背景模糊+取色450ms、书名/章节/字幕淡入上移350ms、控键圆形涟漪
+        // 封面交叉淡化400ms、背景模糊+取色450ms、书名/章节淡入上移350ms、控键圆形涟漪
         assertTrue(player.contains("label = \"simpleCover\""))
         assertTrue(player.contains("animationSpec = tween(durationMillis = 400)"))
         assertTrue(player.contains("label = \"simpleBgCover\""))
@@ -175,7 +176,6 @@ class PlayerInstantTest {
         assertTrue(src("ui/CoverColor.kt").contains("tween(durationMillis = 450)"))
         assertTrue(player.contains("SimpleAnimatedText(cleanBookTitle(book.title)"))
         assertTrue(player.contains("label = \"simpleChapterTitle\""))
-        assertTrue(player.contains("label = \"simpleSubtitle\""))
         assertTrue(player.contains("slideInVertically(tween(durationMillis = 350))"))
         assertTrue(player.contains("bounded = false, radius = 24.dp"))
     }
@@ -221,12 +221,10 @@ class PlaybackSpeedTest {
     @Test fun backgroundJobsYieldToPlayResolve() {
         val vm = src("ui/AppViewModel.kt")
         val prefetch = src("player/Prefetch.kt")
-        // 点集先取消排队中的预取/字幕/跳片头分析
+        // 点集先取消排队中的预取/跳片头分析
         assertTrue(vm.contains("prefetchManager.cancelSchedule()"))
-        assertTrue(vm.contains("subtitleJob?.cancel()"))
         assertTrue(vm.contains("skipJob?.cancel()"))
-        // 字幕/分析/预取都延迟启动，先让起播走
-        assertTrue(vm.contains("SUBTITLE_DELAY_MS = 4_000L"))
+        // 分析/预取都延迟启动，先让起播走
         assertTrue(vm.contains("SKIP_ANALYSIS_DELAY_MS = 6_000L"))
         assertTrue(prefetch.contains("PREFETCH_START_DELAY_MS = 3_000L"))
         // 预下载只并行 1 集，不抢当前集带宽
@@ -242,7 +240,7 @@ class PlaybackSpeedTest {
      */
     @Test fun coverEnhanceYieldsToPlaybackStart() {
         val vm = src("ui/AppViewModel.kt")
-        // 延迟排在预取/字幕/跳片头之后，单源搜索超时从 20s 收紧
+        // 延迟排在预取/跳片头之后，单源搜索超时从 20s 收紧
         assertTrue(vm.contains("COVER_ENHANCE_DELAY_MS = 10_000L"))
         assertTrue(vm.contains("COVER_BORROW_SEARCH_TIMEOUT_MS = 10_000L"))
         assertTrue(vm.contains("withTimeoutOrNull(COVER_BORROW_SEARCH_TIMEOUT_MS)"))
@@ -284,9 +282,9 @@ class PlaybackSpeedTest {
         assertTrue(schedule.contains("catch (e: kotlinx.coroutines.CancellationException)"))
         assertTrue(!schedule.contains("runCatching { provider"))
         // startChapter 顺序：内存地址缓存 -> 全缓冲磁盘查 -> High 取址
-        // -> play() -> 落盘/字幕/分析/预取/封面（全在 play 之后）
+        // -> play() -> 落盘/分析/预取/封面（全在 play 之后）
         val start = vm.substringAfter("private suspend fun startChapter")
-            .substringBefore("private var subtitleJob")
+            .substringBefore("private fun closeMiniPlayer")
         val peek = start.indexOf("prefetchManager.peekResolved(")
         val cached = start.indexOf("prefetchManager.cachedAudio(")
         val fresh = start.indexOf("prefetchManager.freshAudio(")
@@ -295,12 +293,10 @@ class PlaybackSpeedTest {
         assertTrue(cached < fresh)
         assertTrue(fresh < play)
         assertTrue(play < start.indexOf("flushProgress(markPlayed = true)"))
-        assertTrue(play < start.indexOf("loadSubtitles(book, chapter)"))
         assertTrue(play < start.indexOf("ensureSkipAnalysis()"))
         assertTrue(play < start.indexOf("schedulePrefetch()"))
         assertTrue(play < start.indexOf("ensureCoverEnhanced(book)"))
-        // 字幕/跳片头分析延迟+Low（预取延迟在 Prefetch 内，上面已断言）
-        assertTrue(vm.contains("delay(SUBTITLE_DELAY_MS)"))
+        // 跳片头分析延迟+Low（预取延迟在 Prefetch 内，上面已断言）
         assertTrue(vm.contains("delay(SKIP_ANALYSIS_DELAY_MS)"))
         assertTrue(vm.contains("withContext(JsPriority.Low) { chapterAudioProvider(book.id, idx) }"))
     }

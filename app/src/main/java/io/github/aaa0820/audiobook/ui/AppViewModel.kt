@@ -49,14 +49,6 @@ import io.github.aaa0820.audiobook.data.FollowState
 import io.github.aaa0820.audiobook.data.PlaybackGuard
 import io.github.aaa0820.audiobook.data.MusicFreeSubscription
 import io.github.aaa0820.audiobook.data.SettingsStore
-import io.github.aaa0820.audiobook.data.TranscriptBorrowRules
-import io.github.aaa0820.audiobook.data.TranscriptDiskCache
-import io.github.aaa0820.audiobook.data.TranscriptDowngradeReason
-import io.github.aaa0820.audiobook.data.TranscriptEntry
-import io.github.aaa0820.audiobook.data.TranscriptKind
-import io.github.aaa0820.audiobook.data.TranscriptLogic
-import io.github.aaa0820.audiobook.data.calibrateBorrowedTranscript
-import io.github.aaa0820.audiobook.data.matchBorrowChapter
 import io.github.aaa0820.audiobook.data.SourceData
 import io.github.aaa0820.audiobook.data.ShelfEntity
 import io.github.aaa0820.audiobook.data.SkipCacheEntity
@@ -133,9 +125,6 @@ enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, S
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
 
-/** 字幕延迟取：不堵单线程 JS 队列，先让起播与预取下一集地址走 */
-const val SUBTITLE_DELAY_MS = 4_000L
-
 /** 跳片头分析延迟：分析要取相邻集地址+下音频，最抢队列与带宽 */
 const val SKIP_ANALYSIS_DELAY_MS = 6_000L
 
@@ -143,7 +132,7 @@ const val SKIP_ANALYSIS_DELAY_MS = 6_000L
 const val DETAIL_REFRESH_DELAY_MS = 3_000L
 
 /**
- * 封面增强延迟：借封面/超分纯装饰，排在起播、预取（3s）、字幕（4s）、
+ * 封面增强延迟：借封面/超分纯装饰，排在起播、预取（3s）、
  * 跳片头分析（6s）之后。原先 LaunchedEffect 进播放页立即借搜，搜索虽是
  * JsPriority.Low，但已在单线程 JS 队列里执行的那一个打不断，点集取址
  * （High）只能排在它后面干等；缓存命中不延迟、立即应用。
@@ -159,6 +148,21 @@ const val HOME_CATEGORY_CACHE_MS = 10 * 60 * 1000L
 /** 首页首批揭示行数（3 列×6 行=18 本）：滚动到哪揭示到哪，没看的不提前渲染/拉页 */
 const val HOME_REVEAL_ROWS = 6
 
+/**
+ * 解析媒体 key「bookId:chapterIndex[@quality]」（bookId 自身可含冒号，
+ * 取最后一个冒号）。UI 重建后靠它认领服务里还在播的媒体，
+ * 解析不出返回 null 不乱认。
+ */
+internal fun parseMediaKey(mediaId: String?): Pair<String, Int>? {
+    if (mediaId.isNullOrEmpty()) return null
+    val base = mediaId.substringBefore('@')
+    val sep = base.lastIndexOf(':')
+    if (sep <= 0) return null
+    val index = base.substring(sep + 1).toIntOrNull() ?: return null
+    if (index < 0) return null
+    return base.substring(0, sep) to index
+}
+
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
 
@@ -169,7 +173,21 @@ val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
  * 无源时各页空状态引导导入，不再有 mock 数据。
  */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    var screen by mutableStateOf(Screen.Home)
+    private val screenState = mutableStateOf(Screen.Home)
+    private val backStack = ArrayDeque<Screen>()
+    private var suppressBackPush = false
+    /** 真导航栈：详情↔播放互跳不再死循环，返回逐级退回 */
+    var screen: Screen
+        get() = screenState.value
+        set(value) {
+            val old = screenState.value
+            if (old == value) return
+            if (!suppressBackPush && old != Screen.Home) {
+                if (backStack.lastOrNull() != old) backStack.addLast(old)
+                while (backStack.size > 12) backStack.removeFirst()
+            }
+            screenState.value = value
+        }
     /** 当前底栏入口，搜索/详情/播放器等子页不改变它，选中态不跳 */
     var tab by mutableStateOf(Screen.Home)
     /** 详情/播放器来处，返回时回原页面（见 BackLogic） */
@@ -185,7 +203,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(target: Screen) {
         tab = target
+        backStack.clear()
+        suppressBackPush = true
         screen = target
+        suppressBackPush = false
     }
 
     /** 迷你播放器进播放器：记来处，返回回当时页面 */
@@ -199,9 +220,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 返回 true=已处理；false=在首页，调用方做双击退出。
      */
     fun goBack(): Boolean {
-        val target = BackLogic.target(screen, tab, detailOrigin, playerOrigin)
-            ?: return false
+        var target = backStack.removeLastOrNull()
+        while (target != null && target == screen) target = backStack.removeLastOrNull()
+        if (target == null) {
+            target = BackLogic.target(screen, tab, detailOrigin, playerOrigin)
+                ?: return false
+        }
+        suppressBackPush = true
         screen = target
+        suppressBackPush = false
         if (target == Screen.Home || target == Screen.Shelf || target == Screen.Profile) {
             tab = target
         }
@@ -235,7 +262,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun listenedSecOf(bookKey: String): Int =
         history.filter { it.bookKey == bookKey }.sumOf { it.listenedSec }
 
-    fun isInShelf(bookId: String): Boolean = shelf.any { it.key == bookId }
+    fun isInShelf(bookId: String): Boolean = shelf.any { it.key == bookId || it.key == playerBook?.coverKey && bookId == playerBook?.id }
 
     init {
         viewModelScope.launch {
@@ -287,11 +314,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         account = transform(account.rolledToToday())
         val snapshot = account
         viewModelScope.launch { accountStore.save(snapshot) }
-    }
-
-    fun saveProfile(nickname: String, avatarColor: Long) {
-        val name = nickname.trim().ifEmpty { account.nickname }
-        updateAccount { it.copy(nickname = name, avatarColor = avatarColor) }
     }
 
     /** 改昵称（编辑资料页保存）：去空白限长，空名不保存；首字头像随新名更新 */
@@ -420,7 +442,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     settingsLoaded = true
                     player = player.copy(speed = loaded.defaultSpeed)
                 }
-                refreshCacheUsage()
+                if (screen == Screen.PlaybackSettings) refreshCacheUsage()
             }
         }
     }
@@ -447,10 +469,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         source != null && PointsSaver.applies(settings.pointsSaver, source.paid)
 
     /** 真实调用付费插件时计数 +1 并落盘（跨天自动清零） */
+    private var pointsCallsDate: String = LocalDate.now().toString()
     private fun countPaidCall(source: InstalledSource) {
         if (!source.paid) return
         val today = LocalDate.now().toString()
         // 日期已变（跨天未重启）：整表清零再计
+        if (pointsCallsDate != today) { pointsCallsDate = today; pointsCallsToday.clear() }
         val next = pointsCallsToday.toMutableMap()
         next[source.key] = (next[source.key] ?: 0) + 1
         pointsCallsToday.clear()
@@ -513,6 +537,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val next = followStates.toMutableMap()
+                var anyChecked = false
                 for (item in targets) {
                     val source = sourceByKey(item.sourceKey) ?: continue
                     if (!source.enabled) continue
@@ -525,11 +550,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         fetchDetail(item.toBook(), forceNetwork = true, priority = JsPriority.Low).second.size
                     }
                         .getOrNull() ?: continue
-                    if (total > 0) next[item.key] = FollowCodec.refreshed(known, total)
+                    if (total > 0) { next[item.key] = FollowCodec.refreshed(known, total); anyChecked = true }
                 }
                 followStates.clear(); followStates.putAll(next)
-                followCheckedDate = today
-                settingsStore.saveFollowState(FollowCodec.encode(today, next))
+                // 全被跳过/失败不算今日已查，启用源或联网恢复后可重试
+                if (anyChecked) {
+                    followCheckedDate = today
+                    settingsStore.saveFollowState(FollowCodec.encode(today, next))
+                }
             } finally {
                 followChecking = false
             }
@@ -565,7 +593,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
             controller.pause(); flushProgress()
-            showSkipNotice(childLockText()) {}
+            showSkipNotice(childLockText())
             return
         }
         if (settings.nightPauseEnabled) {
@@ -584,7 +612,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     "夜间暂停：已到 " + PlaybackGuard.fmtClock(
                         settings.nightPauseHour, settings.nightPauseMinute,
                     ),
-                ) {}
+                )
             }
         }
     }
@@ -729,13 +757,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var checkingUpdate by mutableStateOf(false)
         private set
+    var updateApkUrl by mutableStateOf<String?>(null)
+        private set
 
     fun checkForUpdate() {
         if (checkingUpdate) return
         checkingUpdate = true
         updateMessage = "正在检查…"
         viewModelScope.launch {
-            updateMessage = when (val r = UpdateCheck.check(appVersion)) {
+            val result = UpdateCheck.check(appVersion)
+            updateApkUrl = (result as? UpdateCheck.Result.Available)?.apkUrl
+            updateMessage = when (val r = result) {
                 is UpdateCheck.Result.NotConfigured ->
                     "更新源未配置（仓库建好后接 Release 检查）"
                 is UpdateCheck.Result.Latest -> "已是最新版本 ${r.currentVersion}"
@@ -911,7 +943,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 enabled = entity.enabled,
                 format = entity.format,
                 capabilities = yqpCapabilities(
-                    match.isJavascript, match.module.categories.isNotEmpty(),
+                    hasCategories = match.module.categories.isNotEmpty(),
                 ),
                 description = entity.description ?: match.manifest.description,
                 srcUrl = entity.srcUrl,
@@ -987,12 +1019,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             scriptPath = if (entity.format == "musicfree") null else entity.scriptPath,
             format = entity.format,
             capabilities = entity.capabilities.split(',')
-                .filter { it.isNotEmpty() }
+                .filter { it.isNotEmpty() && it != "字幕" && it != "歌词" }
                 .ifEmpty {
                     if (entity.format == "musicfree") {
                         emptyList()
                     } else {
-                        yqpCapabilities(entity.runtime == "javascript", false)
+                        yqpCapabilities(hasCategories = false)
                     }
                 },
             description = entity.description,
@@ -1009,11 +1041,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 不读不存密钥；.yqp 为 zip，脚本明文可直接扫字节串）。
      * 旧装插件 autoPaid 未落库时靠此补判定，文件读不到按免费。
      */
-    private fun detectPaidInPackage(packagePath: String): Boolean =
-        runCatching {
-            val bytes = File(packagePath).readBytes()
-            PointsSaver.detectPaidPlugin(String(bytes, Charsets.ISO_8859_1))
+    private val paidDetectCache = mutableMapOf<String, Boolean>()
+    private fun detectPaidInPackage(packagePath: String): Boolean {
+        val file = File(packagePath)
+        val stamp = "$packagePath|${file.lastModified()}|${file.length()}"
+        paidDetectCache[stamp]?.let { return it }
+        val result = runCatching {
+            PointsSaver.detectPaidPlugin(String(file.readBytes(), Charsets.ISO_8859_1))
         }.getOrDefault(false)
+        paidDetectCache[stamp] = result
+        return result
+    }
 
     /**
      * MusicFree 源恢复：不重跑 probe（贵），capabilities/description/srcUrl
@@ -1022,7 +1060,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 放行由运行时处理）。脚本本体在 packagePath（filesDir/musicfree/ 下的 .js 文件）。
      */
     private fun restoreMusicFreeSource(entity: SourceEntity): InstalledSource {
-        val capabilities = entity.capabilities.split(',').filter { it.isNotEmpty() }
+        val capabilities = entity.capabilities.split(',')
+            .filter { it.isNotEmpty() && it != "歌词" }
         val userVariables = decodeUserVariables(entity.moduleJson)
         val autoPaid = entity.autoPaid || detectPaidInPackage(entity.packagePath)
         return InstalledSource(
@@ -1118,7 +1157,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 moduleJson = s.module.rawJson,
                                 format = "yqp",
                                 capabilities = yqpCapabilities(
-                                    s.isJavascript, s.module.categories.isNotEmpty(),
+                                    hasCategories = s.module.categories.isNotEmpty(),
                                 ).joinToString(","),
                                 description = s.manifest.description,
                                 srcUrl = s.manifest.updateManifestUrl,
@@ -1173,6 +1212,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setCurrentSource(key: String) {
+        val i = sources.indexOfFirst { it.key == key }
+        if (i >= 0 && !sources[i].enabled) setSourceEnabled(key, true)
         currentSourceKey = key
         viewModelScope.launch(Dispatchers.IO) { db.sourceDao().setCurrent(key) }
         maybeReloadHome()
@@ -1993,7 +2034,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             settingsStore.homeCacheRaw.collect { raw ->
                 if (homeCacheLoaded) return@collect
                 homeCacheLoaded = true
-                homeCache = HomeCacheCodec.decode(raw)
+                homeCache = withContext(Dispatchers.IO) { HomeCacheCodec.decode(raw) }
                 // 源先恢复、缓存后到：首页还空着/加载中就先把缓存顶上
                 if (homeBooks.isEmpty()) {
                     applyHomeCache()
@@ -2047,7 +2088,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sections = emptyMap(),
         )
         homeCache = data
-        viewModelScope.launch { settingsStore.saveHomeCache(HomeCacheCodec.encode(data)) }
+        viewModelScope.launch(Dispatchers.IO) { settingsStore.saveHomeCache(HomeCacheCodec.encode(data)) }
     }
 
     val homeCategories: List<DiscoverCategory>
@@ -2195,13 +2236,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 当前分类排序小字（x-rumi sort 声明；未声明不显示） */
-    val homeSortLabel: String?
-        get() {
-            val category = homeCategory ?: return null
-            return currentSource?.module?.extensions?.sortLabel(category.id)
-        }
-
     // ---- 搜索（当前源 search 分页）----
     val searchResults = mutableStateListOf<Book>()
     var searchLoading by mutableStateOf(false)
@@ -2253,6 +2287,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settingsStore.saveSearchHistory(searchHistory.toList()) }
         searchPage = 0
         searchEndReached = false
+        searchResults.clear() // 新词不拿旧结果冒充
         if (searchAllSources) searchAll(kw) else loadSearchPage(reset = true)
     }
 
@@ -2414,6 +2449,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 章节缓存（bookId -> 正序章节），播放/预缓冲/跳片头按此解析 */
     private val chaptersCache = mutableMapOf<String, List<Chapter>>()
+    private val chaptersCacheAt = mutableMapOf<String, Long>()
     /** 书目缓存（bookId -> Book），各列表出现过的书都登记 */
     private val bookCache = mutableMapOf<String, Book>()
 
@@ -2454,7 +2490,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun ensureCoverEnhanced(book: Book) {
         if (book.coverUrl.isNullOrBlank()) return
-        if (!settings.coverBorrow && !settings.coverSuperRes) return
+        if (!settings.coverBorrow && !settings.coverSuperRes) {
+            if (enhancedCover?.bookId == book.coverKey) enhancedCover = null
+            return
+        }
+        // 已应用的增强与当前开关不符（关了借封面却显示借图）立即撤下
+        enhancedCover?.let { e ->
+            if (e.bookId == book.coverKey &&
+                ((e.kind == CoverEnhanceKind.Borrowed && !settings.coverBorrow) ||
+                    (e.kind == CoverEnhanceKind.SuperRes && !settings.coverSuperRes))
+            ) enhancedCover = null
+        }
         if (enhancedCover?.bookId == book.coverKey) return
         synchronized(coverEnhanceJobs) {
             if (coverEnhanceJobs[book.coverKey]?.isActive == true) return
@@ -2494,12 +2540,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun runCoverEnhance(book: Book) {
         val now = System.currentTimeMillis()
         val cached = coverEnhanceCache.load(book.coverKey)
-        if (cached != null && cached.isFresh(now)) {
-            // 缓存命中立即应用，不延迟（不走 JS 队列、不抢带宽）
+        if (cached != null && cached.isFresh(now) &&
+            !(cached.kind == CoverEnhanceKind.Borrowed && !settings.coverBorrow) &&
+            !(cached.kind == CoverEnhanceKind.SuperRes && !settings.coverSuperRes)
+        ) {
+            // 缓存命中立即应用，不延迟（不走 JS 队列、不抢带宽）；开关关了不绕过
             applyEnhancedCover(cached)
             return
         }
-        // 未命中让路起播：等取址装载完再延迟数秒，预取/字幕/跳片头
+        // 未命中让路起播：等取址装载完再延迟数秒，预取/跳片头
         // 分析先走；延迟期间点新集会被 cancelCoverEnhanceForPlayback
         // 取消，起播后 startChapter 重新触发。取址慢时 playerLoading
         // 一直真，借搜不会在起播中途插进来抢 JS 队列。
@@ -2727,6 +2776,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             detailPartialLoading = false
             detailError = null
             preResolveDetailChapter(detailBook ?: book, cachedChapters)
+            // 缓存超6小时后台刷新目录（付费源省积分不自动拉，详情页有手动刷新）
+            val age = System.currentTimeMillis() - (chaptersCacheAt[book.id] ?: 0L)
+            val src = sourceByKey(book.sourceKey)
+            if (age > 6 * 3600_000L && src != null && !pointsSaverApplies(src)) {
+                detailRefreshJob?.cancel()
+                detailRefreshJob = viewModelScope.launch {
+                    runCatching { fetchDetail(book, forceNetwork = true, priority = JsPriority.Low) }
+                        .getOrNull()?.let { (full, chapters, _) ->
+                            if (detailBook?.id == book.id && chapters.isNotEmpty()) {
+                                detailBook = full; detailChapters = chapters
+                            }
+                        }
+                }
+            }
             return
         }
         loadDetail(book)
@@ -2788,7 +2851,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     completion.complete(Triple(disk.book, disk.chapters, disk.chapterOrderDesc))
                     detailError = null
                     bookCache[disk.book.id] = disk.book
-                    chaptersCache[disk.book.id] = disk.chapters
+                    chaptersCache[disk.book.id] = disk.chapters; chaptersCacheAt[disk.book.id] = disk.savedAtMs
                     preResolveDetailChapter(disk.book, disk.chapters)
                     if (!disk.isFresh(System.currentTimeMillis()) &&
                         !pointsSaverApplies(sourceByKey(book.sourceKey))
@@ -2837,7 +2900,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 补全前已点播：播放列表从部分前缀换成完整目录，当前集 index 不变
                 if (playerBook?.id == book.id && playerChapters.size < chapters.size) {
                     playerChapters = chapters
-                    chaptersCache[book.id] = chapters
+                    chaptersCache[book.id] = chapters; chaptersCacheAt[book.id] = System.currentTimeMillis()
                     schedulePrefetch()
                 }
                 preResolveDetailChapter(fullBook, chapters)
@@ -2938,7 +3001,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             normalize(detail)
         }
         bookCache[fullBook.id] = fullBook
-        chaptersCache[fullBook.id] = chapters
+        chaptersCache[fullBook.id] = chapters; chaptersCacheAt[fullBook.id] = System.currentTimeMillis()
         // 落盘供下次秒开（后台写，不拖慢本次展示）
         viewModelScope.launch(Dispatchers.IO) {
             detailDiskCache.save(
@@ -2952,18 +3015,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleShelf(book: Book) {
         bookCache[book.id] = book
         viewModelScope.launch {
-            val existing = withContext(Dispatchers.IO) { db.shelfDao().get(book.id) }
+            val existing = withContext(Dispatchers.IO) { db.shelfDao().get(book.coverKey) }
             if (existing != null) {
-                withContext(Dispatchers.IO) { db.shelfDao().delete(book.id) }
+                withContext(Dispatchers.IO) { db.shelfDao().delete(book.coverKey) }
             } else {
                 val isCurrent = playerBook?.id == book.id
                 val chapter = if (isCurrent) currentChapter else null
-                val entity = book.toShelfEntity(
-                    chapterIndex = if (isCurrent) player.chapterIndex else 0,
-                    chapterTitle = chapter?.title ?: "",
-                    durationSec = chapter?.durationSec ?: 0,
-                    positionSec = if (isCurrent) player.positionSec.toInt() else 0,
-                    progress = if (isCurrent) bookProgress() else 0f,
+                // 非当前书加入书架带历史断点，不清零续播
+                val hist = if (isCurrent) null else history
+                    .filter { it.bookKey == book.coverKey || it.bookKey == book.id }
+                    .maxByOrNull { it.updatedAt }
+                val entity = book.copy(id = book.coverKey).toShelfEntity(
+                    chapterIndex = if (isCurrent) player.chapterIndex else hist?.chapterIndex ?: 0,
+                    chapterTitle = chapter?.title ?: hist?.chapterTitle ?: "",
+                    durationSec = chapter?.durationSec ?: hist?.durationSec ?: 0,
+                    positionSec = if (isCurrent) player.positionSec.toInt() else hist?.positionSec ?: 0,
+                    progress = if (isCurrent) bookProgress() else hist?.progress ?: 0f,
                     updatedAt = System.currentTimeMillis(),
                 )
                 withContext(Dispatchers.IO) { db.shelfDao().upsert(entity) }
@@ -3019,25 +3086,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val switchTriedSources = mutableSetOf<String>()
     private var switchOriginal: SwitchSnapshot? = null
 
-    /** 当前集字幕行（源实现 subtitles 才有；无字幕为空，播放器不占位） */
-    val subtitleLines = mutableStateListOf<io.github.aaa0820.audiobook.source.SubtitleLine>()
-    val currentSubtitle: String?
-        get() {
-            if (subtitleLines.isEmpty()) return null
-            val pos = player.positionSec.toDouble()
-            // 只显示当前时间窗内的行：无真字幕/时间轴对不上就不显示，
-            // 不拿过期行硬撑（真机怪文「生物文件上传成功」挂整集）
-            return subtitleLines.lastOrNull { pos >= it.startSec && pos < it.endSec }?.text
-        }
-
-    /** 下一行字幕（简洁播放页字幕区第二行灰字；无当前行时不单独显示下一行） */
-    val nextSubtitle: String?
-        get() {
-            if (currentSubtitle == null) return null
-            val pos = player.positionSec.toDouble()
-            return subtitleLines.firstOrNull { it.startSec > pos }?.text
-        }
-
     val currentBook: Book? get() = playerBook
     val currentChapters: List<Chapter> get() = playerChapters
     val currentChapter: Chapter? get() = playerChapters.getOrNull(player.chapterIndex)
@@ -3058,6 +3106,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 待落盘的实际收听秒数（每秒 tick 累加，flush 时写历史） */
     private var pendingListenedSec = 0
     private var ticksSinceFlush = 0
+    private var ensureChaptersJob: Job? = null
+
+    /**
+     * 播放列表为空时补拉目录（重启恢复断点/UI 重建认领服务媒体后
+     * playerChapters 没跟着回来，目录弹层空白、下一集置灰）。
+     * 先吃内存/详情缓存；要走网络时付费源默认不自动拉（省积分），
+     * 用户打开目录弹层传 allowPaidFetch=true 才拉。
+     */
+    fun ensurePlayerChapters(allowPaidFetch: Boolean = false) {
+        val book = playerBook ?: return
+        if (playerChapters.isNotEmpty()) return
+        val cached = chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
+            ?: detailChapters.takeIf { detailBook?.id == book.id && it.isNotEmpty() }
+        if (cached != null) {
+            playerChapters = cached
+            return
+        }
+        if (ensureChaptersJob?.isActive == true) return
+        if (!allowPaidFetch && pointsSaverApplies(sourceByKey(book.sourceKey))) return
+        ensureChaptersJob = viewModelScope.launch {
+            val chapters = runCatching { fetchDetail(book).second }.getOrNull()
+            if (!chapters.isNullOrEmpty() && playerBook?.id == book.id &&
+                playerChapters.size < chapters.size
+            ) {
+                playerChapters = chapters
+                if (playerChapterTitle.isEmpty()) {
+                    playerChapterTitle =
+                        chapters.getOrNull(player.chapterIndex)?.title ?: ""
+                }
+            }
+        }
+    }
+
+    /**
+     * 认领服务里已装载的媒体：UI 进程重建/重启恢复时服务可能还在播，
+     * 但 mediaKeyLoaded 是空的，tick 同步被它挡住——明明在出声，
+     * 播放键却显示暂停态、进度不动。按 mediaId 解析书+集，
+     * 对得上当前书（或能从书架/历史找回书）就接管状态同步并补目录。
+     */
+    private fun reconcileServicePlayback() {
+        if (mediaKeyLoaded != null || playerLoading) return
+        val mediaId = controller.currentMediaId ?: return
+        val (bookId, chapterIndex) = parseMediaKey(mediaId) ?: return
+        val book = playerBook?.takeIf { it.id == bookId }
+            ?: bookCache[bookId]
+            ?: shelf.firstOrNull { it.key == bookId }?.toBook()
+            ?: history.firstOrNull { it.bookKey == bookId }?.toBook()
+            ?: return
+        playerBook = book
+        mediaKeyLoaded = mediaId
+        val durMs = controller.durationMs
+        player = player.copy(
+            bookId = book.id,
+            chapterIndex = chapterIndex,
+            positionSec = controller.positionMs / 1000f,
+            durationSec = if (durMs > 0) durMs / 1000f else player.durationSec,
+            playing = controller.playWhenReady &&
+                controller.playbackState != Player.STATE_ENDED,
+        )
+        ensurePlayerChapters()
+    }
 
     init {
         controller.onPlayerEvent = { _, _, _, state, error ->
@@ -3085,10 +3194,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     player = player.copy(playing = false)
                     flushProgress()
                 }
+                controller.playWhenReady && !player.playing && !playerLoading &&
+                    mediaKeyLoaded != null &&
+                    state != Player.STATE_ENDED -> {
+                    // 通知栏/耳机等外部恢复播放同步回 UI（图标翻暂停态）
+                    player = player.copy(playing = true)
+                }
             }
         }
         // 通知栏/锁屏/耳机上下集：服务自定义命令回调到这里解析同集直链
         PlaybackService.chapterJumpHandler = { delta -> jumpChapter(delta) }
+        // 连上服务先认领已装载媒体（UI 重建时服务可能还在播）
+        viewModelScope.launch {
+            controller.connected.collect { if (it) reconcileServicePlayback() }
+        }
         viewModelScope.launch { tickLoop() }
     }
 
@@ -3107,6 +3226,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             durationSec = latest.durationSec.toFloat(),
             playing = false,
         )
+        // 服务里若还在播同一集，立即认领同步播放态；目录后台补拉，
+        // 打开目录/点下一集不再空白置灰
+        reconcileServicePlayback()
+        ensurePlayerChapters()
     }
 
     /**
@@ -3201,6 +3324,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 positionSec.coerceAtLeast(0)
             }
             clearBufferingSpinner()
+            // 快路径也要补目录：认领服务媒体后章节可能还没回来
+            if (!chapters.isNullOrEmpty() && playerChapters.size < chapters.size) {
+                playerChapters = chapters
+            } else if (playerChapters.isEmpty()) {
+                ensurePlayerChapters()
+            }
             player = player.copy(
                 bookId = book.id, chapterIndex = chapterIndex,
                 positionSec = startSec.toFloat(), playing = true, volume = 1f,
@@ -3211,11 +3340,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             schedulePrefetch()
             return
         }
-        // 点集取址优先：取消排队中的预取/字幕/跳片头分析/详情加载/
+        // 点集取址优先：取消排队中的预取/跳片头分析/详情加载/
         // 封面借搜/详情预取址，源 JS 单线程串行，后台任务不取消会
         // 堵在取址前面排队（正在执行的那一个打不断，排队中的清掉）
         prefetchManager.cancelSchedule()
-        subtitleJob?.cancel()
         skipJob?.cancel()
         cancelCoverEnhanceForPlayback()
         preResolveJob?.cancel()
@@ -3246,8 +3374,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?: fetchDetail(book).second
             }
             startChapter(
-                book, resolved, chapterIndex, positionSec,
+                book, resolved, chapterIndex,
+                if (positionSec == 0) effectiveIntroSec() else positionSec,
                 applyRewind = positionSec > 0,
+                introNotice = positionSec == 0,
             )
         }
     }
@@ -3295,7 +3425,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerChapters = chapters
         // 部分前缀不进完整缓存；补全完成时 loadDetail 会换完整目录并缓存
         if (!(detailPartialLoading && detailBook?.id == book.id)) {
-            chaptersCache[book.id] = chapters
+            chaptersCache[book.id] = chapters; chaptersCacheAt[book.id] = System.currentTimeMillis()
         }
         bookCache[book.id] = book
         playerChapterTitle = chapter.title
@@ -3335,7 +3465,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
             ?: throw IllegalStateException("拿不到这一集的播放地址，源可能已失效或需要登录")
-        controller.play(
+        val started = controller.play(
             mediaId = mediaKey(book.id, idx),
             audioUrl = audio.url,
             title = chapter.title,
@@ -3345,6 +3475,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cacheKey = PrefetchCache.cacheKey(book.id, idx, settings.audioQuality),
             headers = audio.headers,
         )
+        if (!started) throw IllegalStateException("播放服务未连接，请稍后重试")
         currentActualQuality = audio.actualQuality
         controller.setSpeed(player.speed)
         controller.setVolume(1f)
@@ -3352,11 +3483,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player = player.copy(playing = true)
         playerLoading = false
         advancing = false
-        // 以下全在 controller.play() 之后：落盘异步 IO，字幕延迟 4s、
+        // 以下全在 controller.play() 之后：落盘异步 IO，
         // 跳片头分析延迟 6s、预取延迟 3s、封面增强延迟 10s，
         // 且 JS 调用全是 Low，不抢起播与下一集取址
         flushProgress(markPlayed = true)
-        loadSubtitles(book, chapter)
         ensureSkipAnalysis()
         schedulePrefetch()
         ensureCoverEnhanced(book)
@@ -3367,348 +3497,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var subtitleJob: Job? = null
-
-    private fun loadSubtitles(book: Book, chapter: Chapter) {
-        subtitleLines.clear()
-        subtitleJob?.cancel()
-        val source = sourceByKey(book.sourceKey) ?: currentSource ?: return
-        // 省积分：付费插件字幕不自动取（每集一次调用），播放器不占位
-        if (pointsSaverApplies(source)) return
-        subtitleJob = viewModelScope.launch {
-            // 晚 4 秒再取：字幕走同一单线程 JS 队列，立即取会堵住
-            // 预取下一集地址；先让起播与预取走，字幕晚几秒无感
-            delay(SUBTITLE_DELAY_MS)
-            countPaidCall(source)
-            val lines = runCatching { withContext(JsPriority.Low) { engine.subtitles(source, book, chapter) } }
-                .getOrDefault(emptyList())
-            // 期间切了集，丢弃过期字幕
-            if (playerBook?.id == book.id && currentChapter?.index == chapter.index) {
-                subtitleLines.clear()
-                // 无真字幕不显示：少于 3 行、时间全挤在同一秒（插件没给时间轴
-                // 解析全落 0 秒）都当没有，不把怪文当字幕挂出来
-                val credible = lines.size >= 3 &&
-                    lines.map { it.startSec }.distinct().size >= 3 &&
-                    lines.maxOf { it.startSec } > 0.0
-                if (credible) subtitleLines.addAll(lines)
-            }
-        }
-    }
-
-    // ---- 文稿 + 共用文稿层（2026-12-26 用户「加文稿」「让所有的源共用一个接口」）----
-    // 付费源不自动拉（loadSubtitles 省积分口径不变），用户进文稿页才拉
-    // 并计一次付费调用；本源无文稿时向其他已装免费源借同书同章文稿
-    // （只借免费、逐个顺序、低优先级，绝不耗积分）；结果落盘缓存
-    // （有文稿 30 天、借不到负缓存 7 天防反复全源搜）。不加设置开关：
-    // 进文稿页才触发、只搜免费源，成本低（借封面是进播放页自动跑才有开关）。
-    private val transcriptCache by lazy {
-        TranscriptDiskCache(File(getApplication<Application>().filesDir, "transcript-cache"))
-    }
-    /** 文稿页状态：key=bookId:chapterIndex 防切集串稿 */
-    var transcriptKey by mutableStateOf<String?>(null)
-        private set
-    var transcriptLoading by mutableStateOf(false)
-        private set
-    /** 正在向其他源借文稿（loading 文案与本源拉取区分） */
-    var transcriptBorrowing by mutableStateOf(false)
-        private set
-    /** 借出来源名；null=本源文稿（UI 顶部小字标注「文稿来自 X」） */
-    var transcriptFromSource by mutableStateOf<String?>(null)
-        private set
-    /** 借稿 Timed 降级纯文本原因；null=未降级 */
-    var transcriptDowngradeReason by mutableStateOf<TranscriptDowngradeReason?>(null)
-        private set
-    val transcriptLines = mutableStateListOf<io.github.aaa0820.audiobook.source.SubtitleLine>()
-    val transcriptKind: TranscriptKind
-        get() = TranscriptLogic.kindOf(transcriptLines)
-    private var transcriptJob: Job? = null
-
-    private fun transcriptKeyOf(book: Book, chapter: Chapter) = "${book.id}:${chapter.index}"
-
-    /** 进文稿页调用：已加载字幕复用 → 落盘缓存 → 本源拉取 → 无文稿借其他源 */
-    fun openTranscript() {
-        val book = playerBook ?: return
-        val chapter = currentChapter ?: return
-        val key = transcriptKeyOf(book, chapter)
-        // 同章已加载/加载中不重跑（关掉文稿页再进不重启借稿全源搜）
-        if (transcriptKey == key) return
-        transcriptJob?.cancel()
-        transcriptKey = key
-        transcriptLines.clear()
-        transcriptFromSource = null
-        transcriptDowngradeReason = null
-        transcriptBorrowing = false
-        // 播放页字幕已自动加载（免费源）：直接复用，不重复调用源
-        if (subtitleLines.isNotEmpty() &&
-            TranscriptLogic.kindOf(subtitleLines) == TranscriptKind.Timed
-        ) {
-            transcriptLines.addAll(TranscriptLogic.timedLines(subtitleLines))
-            transcriptLoading = false
-            return
-        }
-        transcriptLoading = true
-        transcriptJob = viewModelScope.launch {
-            try {
-                loadTranscript(book, chapter, key)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                // 文稿拉取/借稿异常不闪退：如实 Empty 且不落负缓存，
-                // 清 key 让下次进文稿页可重试
-                if (transcriptKey == key) {
-                    transcriptLoading = false
-                    transcriptBorrowing = false
-                    transcriptKey = null
-                }
-            }
-        }
-    }
-
-    private suspend fun loadTranscript(book: Book, chapter: Chapter, key: String) {
-        val cached = withContext(Dispatchers.IO) { transcriptCache.load(key) }
-        if (cached != null && cached.isFresh(System.currentTimeMillis())) {
-            applyTranscriptEntry(book, chapter, key, cached)
-            return
-        }
-        // 旧版负缓存：本源已确认无文稿但还没向其他源借过，
-        // 直接借、不重拉本源（付费源不重复扣分）
-        val ownKnownEmpty = cached != null &&
-            cached.kind == TranscriptKind.Empty && !cached.borrowChecked &&
-            System.currentTimeMillis() - cached.savedAtMs in
-            0 until TranscriptEntry.NEGATIVE_TTL_MS
-        if (!ownKnownEmpty) {
-            val source = sourceByKey(book.sourceKey) ?: currentSource
-            if (source != null) {
-                // 用户主动进文稿页才拉：付费源计一次（省积分只拦自动拉取）
-                countPaidCall(source)
-                val lines = try {
-                    withContext(JsPriority.Low) { engine.subtitles(source, book, chapter) }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    emptyList()
-                }
-                if (TranscriptLogic.kindOf(lines) != TranscriptKind.Empty) {
-                    val entry = TranscriptEntry(key, lines, System.currentTimeMillis())
-                    withContext(Dispatchers.IO) { transcriptCache.save(entry) }
-                    applyTranscriptEntry(book, chapter, key, entry)
-                    return
-                }
-            }
-            // 本源无文稿（或本源已被删）：落到共用文稿层向其他源借
-        }
-        if (transcriptKey == key) transcriptBorrowing = true
-        val borrowed = borrowTranscript(book, chapter, key)
-        // 借到落盘复用；借不到负缓存 7 天，防每进文稿页全源搜一遍
-        val entry = borrowed ?: TranscriptEntry(
-            key = key,
-            lines = emptyList(),
-            savedAtMs = System.currentTimeMillis(),
-            borrowChecked = true,
-        )
-        withContext(Dispatchers.IO) { transcriptCache.save(entry) }
-        applyTranscriptEntry(book, chapter, key, entry)
-    }
-
-    private fun applyTranscriptEntry(
-        book: Book,
-        chapter: Chapter,
-        key: String,
-        entry: TranscriptEntry,
-    ) {
-        if (transcriptKey != key) return
-        transcriptLines.clear()
-        transcriptLines.addAll(entry.lines)
-        transcriptFromSource = entry.fromSourceName.ifEmpty { null }
-        transcriptDowngradeReason = TranscriptDowngradeReason.entries
-            .firstOrNull { it.name == entry.downgradeReason }
-            ?.takeIf { it != TranscriptDowngradeReason.None }
-        transcriptBorrowing = false
-        transcriptLoading = false
-        // 可信时间轴顺带喂播放页字幕行（本源付费字幕此前被省积分拦下；
-        // 借稿已过时长校准才保留 Timed，喂字幕行同口径）
-        if (playerBook?.id == book.id && currentChapter?.index == chapter.index &&
-            TranscriptLogic.kindOf(entry.lines) == TranscriptKind.Timed
-        ) {
-            subtitleLines.clear()
-            subtitleLines.addAll(TranscriptLogic.timedLines(entry.lines))
-        }
-    }
-
-    /**
-     * 借文稿：只搜启用+免费+非本源+JS 源（无条件免费，省积分关了
-     * 也不借付费，绝不耗积分；声明式源无 subtitles 入口不占名额；
-     * MusicFree 免费插件可参与），逐个顺序搜最多 6 源、JS 低优先级、
-     * 单源全流程超时，借到合格（Timed 或 Plain 非空）即停。
-     */
-    private suspend fun borrowTranscript(
-        book: Book,
-        chapter: Chapter,
-        key: String,
-    ): TranscriptEntry? {
-        val freeSources = sources.filter {
-            it.enabled && !it.paid && it.key != book.sourceKey && it.isJavascript
-        }
-        if (freeSources.isEmpty()) return null
-        val ordered = freeSources
-            .sortedBy { TranscriptBorrowRules.sourcePriority(it.name, it.capabilities) }
-            .take(TranscriptBorrowRules.MAX_SOURCES_TO_TRY)
-        val originalCount = playerChapters.size.takeIf { it > 0 } ?: book.chapterCount
-        for (source in ordered) {
-            currentCoroutineContext().ensureActive()
-            val entry = try {
-                kotlinx.coroutines.withTimeoutOrNull(
-                    TranscriptBorrowRules.SOURCE_TIMEOUT_MS,
-                ) {
-                    borrowTranscriptFromSource(source, book, chapter, key, originalCount)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                null
-            }
-            if (entry != null) return entry
-        }
-        return null
-    }
-
-    /** 单源借稿：搜书名 → 精确候选 → 详情目录 → 同章定位 → 借章文稿 → 校准 */
-    private suspend fun borrowTranscriptFromSource(
-        source: InstalledSource,
-        book: Book,
-        chapter: Chapter,
-        key: String,
-        originalCount: Int,
-    ): TranscriptEntry? {
-        var results = emptyList<Book>()
-        try {
-            results = withContext(JsPriority.Low) {
-                kotlinx.coroutines.withTimeoutOrNull(
-                    TranscriptBorrowRules.SEARCH_TIMEOUT_MS,
-                ) {
-                    engine.search(source, cleanBookTitle(book.title), 1)
-                }
-            }.orEmpty()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            results = emptyList()
-        }
-        val candidates = results.mapNotNull { candidate ->
-            when {
-                candidate.sourceKey == source.key -> candidate
-                // 引擎正常都填 sourceKey；缺失时按本源补齐，串源的直接丢
-                candidate.sourceKey.isEmpty() && candidate.bookUrl.isNotEmpty() ->
-                    candidate.copy(
-                        id = "${source.key}|${candidate.bookUrl}",
-                        sourceKey = source.key,
-                        sourceName = source.name,
-                    )
-                else -> null
-            }
-        }.filter { TranscriptBorrowRules.candidateScore(book, it) >= 0 }
-            .sortedByDescending { TranscriptBorrowRules.candidateScore(book, it) }
-            .distinctBy { it.id }
-            .take(TranscriptBorrowRules.MAX_CANDIDATES_PER_SOURCE)
-        for (candidate in candidates) {
-            currentCoroutineContext().ensureActive()
-            val detail = resolveBorrowDetail(candidate, book, chapter, originalCount)
-                ?: continue
-            val fullBook = detail.first
-            val borrowedChapter = detail.second.getOrNull(detail.third) ?: continue
-            val lines = try {
-                withContext(JsPriority.Low) {
-                    engine.subtitles(source, fullBook, borrowedChapter)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                emptyList()
-            }
-            if (TranscriptLogic.kindOf(lines) == TranscriptKind.Empty) continue
-            if (transcriptKey != key) return null
-            // 演播信息搜索/详情任一处对得上即可（源常只在一处填）
-            val narratorSame = TranscriptBorrowRules.narratorMatches(book, fullBook) ||
-                TranscriptBorrowRules.narratorMatches(book, candidate)
-            val calibration = calibrateBorrowedTranscript(
-                lines = lines,
-                localDurationSec = effectiveDurationSec().toDouble(),
-                borrowedChapterDurationSec = borrowedChapter.durationSec.toDouble(),
-                narratorMatches = narratorSame,
-            )
-            return TranscriptEntry(
-                key = key,
-                lines = calibration.lines,
-                savedAtMs = System.currentTimeMillis(),
-                fromSourceName = source.name,
-                downgradeReason = if (calibration.downgraded) {
-                    calibration.downgradeReason.name
-                } else {
-                    ""
-                },
-                borrowChecked = true,
-            )
-        }
-        return null
-    }
-
-    /**
-     * 借稿候选详情+同章定位：内存目录缓存 → 落盘目录缓存 → fetchDetail
-     * （低优先级；免费源 countPaidCall 无碍）。落盘目录过期且定位不到
-     * 同章时拉新一次（可能缺最新章）；新鲜缓存定位不到不重复拉。
-     * 返回 (详情书目, 正序章节, 同章下标)，定位不到返回 null。
-     */
-    private suspend fun resolveBorrowDetail(
-        candidate: Book,
-        book: Book,
-        chapter: Chapter,
-        originalCount: Int,
-    ): Triple<Book, List<Chapter>, Int>? {
-        fun locate(fullBook: Book, chapters: List<Chapter>): Triple<Book, List<Chapter>, Int>? {
-            // 详情书名与搜索名可能不一致（源详情改名/串续作）：再验精确相等
-            if (!TranscriptBorrowRules.isBorrowCandidate(book, fullBook)) return null
-            val match = matchBorrowChapter(
-                chapters = chapters,
-                originalBookTitle = book.title,
-                candidateBookTitle = fullBook.title,
-                originalChapterTitle = chapter.title,
-                originalIndex = chapter.index,
-                originalCount = originalCount,
-            )
-            return if (match.index >= 0) Triple(fullBook, chapters, match.index) else null
-        }
-        val memoryChapters = chaptersCache[candidate.id]?.takeIf { it.isNotEmpty() }
-        if (memoryChapters != null) {
-            return locate(bookCache[candidate.id] ?: candidate, memoryChapters)
-        }
-        val disk = withContext(Dispatchers.IO) { detailDiskCache.load(candidate.id) }
-        if (disk != null && disk.chapters.isNotEmpty()) {
-            locate(disk.book, disk.chapters)?.let { return it }
-            if (disk.isFresh(System.currentTimeMillis())) return null
-        }
-        val detail = try {
-            fetchDetail(
-                candidate,
-                forceNetwork = disk != null,
-                priority = JsPriority.Low,
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            return null
-        }
-        return locate(detail.first, detail.second)
-    }
-
-    /** 文稿字号调节（A-/A+，14..24sp 持久化+备份） */
-    fun setTranscriptFontSp(sp: Int) {
-        updateSettings { it.copy(transcriptFontSp = TranscriptLogic.clampFontSp(sp)) }
-    }
-
     /** 胶囊 ×：停止播放并关闭迷你播放器（进度已落盘，历史里可续播） */
     fun closeMiniPlayer() {
         flushProgress()
         playJob?.cancel()
+        switchJob?.cancel(); switchingSource = false
         controller.stop()
         mediaKeyLoaded = null
         player = player.copy(playing = false)
@@ -3840,8 +3633,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() {
         val book = playerBook ?: return
         if (playerLoading) {
-            // 加载中点按立即响应：取消这次取址/装载（原先直接吞掉点按，像没反应）
+            // 加载中点按立即响应：取消取址/装载与换源，不许后台复活出声
             playJob?.cancel()
+            switchJob?.cancel(); switchingSource = false
             playerLoading = false
             clearBufferingSpinner()
             player = player.copy(playing = false)
@@ -3926,7 +3720,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = player.chapterIndex + delta
         if (next !in playerChapters.indices) return
         prefetchManager.cancelSchedule()
-        subtitleJob?.cancel()
         skipJob?.cancel()
         cancelCoverEnhanceForPlayback()
         preResolveJob?.cancel()
@@ -4005,6 +3798,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             advancing = false
             player = player.copy(playing = false, sleepEpisodes = 0)
+            controller.pause()
             flushProgress()
         }
     }
@@ -4043,7 +3837,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ticksSinceFlush = 0
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
-            db.shelfDao().get(book.id)?.let { existing ->
+            db.shelfDao().get(book.coverKey)?.let { existing ->
                 db.shelfDao().upsert(
                     existing.copy(
                         chapterCount = chapterCount,
@@ -4057,13 +3851,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val day = LocalDate.now().toEpochDay()
-            val key = "${book.id}|$day"
+            val key = "${book.coverKey}|$day"
             val old = db.historyDao().get(key)
             if (old != null || listenedDelta > 0 || markPlayed) {
                 db.historyDao().upsert(
                     HistoryEntity(
                         key = key,
-                        bookKey = book.id,
+                        bookKey = book.coverKey,
                         dayEpoch = day,
                         sourceKey = book.sourceKey,
                         bookUrl = book.bookUrl,
@@ -4095,6 +3889,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun tickLoop() {
         while (true) {
             delay(1000)
+            // 服务还在播但 UI 没认领（重建/恢复顺序竞态）：每秒兜底认领一次
+            if (mediaKeyLoaded == null) reconcileServicePlayback()
             if (playerBook == null) continue
             val key = mediaKeyLoaded
             if (key != null && !playerLoading && controller.currentMediaId == key) {
@@ -4172,6 +3968,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var skipBookId: String? = null
     /** 跳过后的轻提示（可撤销），null 不显示 */
     var skipNotice by mutableStateOf<String?>(null)
+        private set
+    var skipNoticeUndoable by mutableStateOf(false)
         private set
     private var skipNoticeUndo: (() -> Unit)? = null
     private val skipAnalyzer = SkipAnalyzer(MediaCodecPcmExtractor())
@@ -4285,20 +4083,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun showSkipNotice(text: String, undo: () -> Unit) {
+    private fun showSkipNotice(text: String, undo: (() -> Unit)? = null) {
         skipNotice = text
         skipNoticeUndo = undo
+        skipNoticeUndoable = undo != null
     }
 
     fun undoSkip() {
         skipNoticeUndo?.invoke()
         skipNotice = null
         skipNoticeUndo = null
+        skipNoticeUndoable = false
     }
 
     fun dismissSkipNotice() {
         skipNotice = null
         skipNoticeUndo = null
+        skipNoticeUndoable = false
     }
 
     // ---- 预缓冲后面几集 + 手动下载（同一 DownloadManager/缓存）----

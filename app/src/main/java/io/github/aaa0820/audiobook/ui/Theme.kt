@@ -212,10 +212,6 @@ private fun darkScheme() = darkColorScheme(
 object UiTokens {
     val PagePadding = 16.dp
     val BottomContentPadding = 232.dp
-    val RadiusSmall = 10.dp
-    val RadiusMedium = 16.dp
-    val RadiusLarge = 20.dp
-    val RadiusPill = 999.dp
 }
 
 private val shapes = Shapes(

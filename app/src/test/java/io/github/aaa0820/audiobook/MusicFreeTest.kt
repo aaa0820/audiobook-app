@@ -12,74 +12,12 @@ import org.junit.Test
 import java.io.File
 
 /**
- * MusicFree 运行时纯逻辑自测：rawLrc 解析、item->Book/Chapter 映射、
+ * MusicFree 运行时纯逻辑自测：item->Book/Chapter 映射、
  * 能力标签归一、axios config 转换、probe 元信息解析、选择器分组。
  * QuickJS 真跑（Promise 泵/axios 垫片/插件脚本）本机无 SDK 不能验，
  * JS 垫片逻辑已用 Node + mock 宿主自测，QuickJS 行为待 CI/真机验。
  */
 class MusicFreeTest {
-
-    /* ---------------- rawLrc / getLyric ---------------- */
-
-    @Test
-    fun rawLrcParsing() {
-        val lines = MusicFreeEngine.parseRawLrc(
-            """
-            [ti:歌名]
-            [ar:歌手]
-            [00:01.00]第一行
-            [00:05.50]第二行
-            [01:02.345]第三行
-            """.trimIndent(),
-        )
-        assertEquals(3, lines.size)
-        assertEquals(1.0, lines[0].startSec, 0.001)
-        assertEquals(5.5, lines[0].endSec, 0.001)
-        assertEquals("第一行", lines[0].text)
-        assertEquals(5.5, lines[1].startSec, 0.001)
-        assertEquals(15.5, lines[1].endSec, 0.001)
-        assertEquals(62.345, lines[2].startSec, 0.001)
-        assertEquals(65.345, lines[2].endSec, 0.001)
-    }
-
-    @Test
-    fun rawLrcMultiTimestampAndOffset() {
-        val lines = MusicFreeEngine.parseRawLrc(
-            "[offset:500]\n[00:10.00][00:20.00]重复行\n[00:15.00]中间行",
-        )
-        assertEquals(3, lines.size)
-        assertEquals(10.5, lines[0].startSec, 0.001)
-        assertEquals(15.5, lines[1].startSec, 0.001)
-        assertEquals(20.5, lines[2].startSec, 0.001)
-        assertEquals("重复行", lines[2].text)
-        assertTrue(MusicFreeEngine.parseRawLrc("").isEmpty())
-        assertTrue(MusicFreeEngine.parseRawLrc("[ti:只有元信息]").isEmpty())
-    }
-
-    @Test
-    fun lyricResultLinesPriority() {
-        val fromLines = MusicFreeEngine.parseLyricResult(
-            JSONObject(
-                """{"rawLrc":"[00:01.00]旧行","lines":[
-                     {"time":2.0,"lyric":"第一行","translation":"line one"},
-                     {"time":6.0,"text":"第二行"},
-                     {"time":9.0,"lyric":"  "}
-                   ]}""",
-            ),
-        )
-        assertEquals(2, fromLines.size)
-        assertEquals(2.0, fromLines[0].startSec, 0.001)
-        assertEquals(6.0, fromLines[0].endSec, 0.001)
-        assertEquals("第二行", fromLines[1].text)
-
-        val fromRaw = MusicFreeEngine.parseLyricResult(
-            JSONObject("""{"rawLrc":"[00:03.00]只有原文"}"""),
-        )
-        assertEquals(1, fromRaw.size)
-        assertEquals(3.0, fromRaw[0].startSec, 0.001)
-
-        assertTrue(MusicFreeEngine.parseLyricResult(JSONObject("{}")).isEmpty())
-    }
 
     /* ---------------- item -> Book / Chapter ---------------- */
 
@@ -173,10 +111,10 @@ class MusicFreeTest {
     @Test
     fun capabilitiesNormalization() {
         assertEquals(
-            listOf("搜索", "播放", "歌词", "推荐", "专辑", "歌单", "榜单"),
+            listOf("搜索", "播放", "推荐", "专辑", "歌单", "榜单"),
             MusicFreeEngine.capabilitiesFromMethods(
                 listOf(
-                    "search", "getMediaSource", "getLyric",
+                    "search", "getMediaSource",
                     "getRecommendPlaylistTags", "getRecommendPlaylistsByTag",
                     "getAlbumInfo", "getMusicSheetInfo", "getTopLists",
                 ),
@@ -202,7 +140,7 @@ class MusicFreeTest {
                       {"key":"host","name":"服务器","hint":"https://…"},
                       {"key":"","name":"无 key 跳过"}
                     ],
-                    "methods":["search","getMediaSource","getAlbumInfo","getLyric"]}""",
+                    "methods":["search","getMediaSource","getAlbumInfo"]}""",
             ),
         )
         assertEquals("测试插件", meta.platform)
@@ -210,7 +148,7 @@ class MusicFreeTest {
         assertEquals("作者甲", meta.author)
         assertEquals(listOf("album", "music"), meta.supportedSearchType)
         assertEquals("album", meta.defaultSearchType)
-        assertEquals(listOf("搜索", "播放", "歌词", "专辑"), meta.capabilities)
+        assertEquals(listOf("搜索", "播放", "专辑"), meta.capabilities)
         assertEquals(2, meta.userVariables.size)
         assertEquals("token", meta.userVariables[0].key)
         assertEquals("令牌", meta.userVariables[0].title)

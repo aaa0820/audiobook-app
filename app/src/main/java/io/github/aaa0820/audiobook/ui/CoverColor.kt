@@ -12,7 +12,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import io.github.aaa0820.audiobook.data.Book
@@ -67,7 +66,7 @@ fun rememberCoverColors(book: Book): List<Color> {
                     .size(128) // 取色不需大图：解码像素 256²→128²，-75%
                     .apply { coverHeaders(book).forEach { (k, v) -> setHeader(k, v) } }
                     .build()
-                val result = ImageLoader(context).execute(request) as? SuccessResult
+                val result = coil.Coil.imageLoader(context).execute(request) as? SuccessResult
                 val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
                 bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                     ?.let { extractColors(it) }
@@ -247,7 +246,7 @@ internal fun dynamicBackgroundColor(base: Color): Color {
 /**
  * 动态强调色：只给小元素（进度已播段/选中小点/倍速角标），用量克制。
  * 饱和度压到原色 55%、钳 0.18–0.38（不再提饱和），明度钳 0.68–0.84，
- * 再提亮到与背景对比度 ≥3.2；播放键/图标/字幕保持白色不染色。
+ * 再提亮到与背景对比度 ≥3.2；播放键/图标保持白色不染色。
  * 灰封面不硬造色相，保持中性灰白。
  */
 internal fun dynamicAccentColor(base: Color, background: Color): Color {
@@ -282,9 +281,6 @@ internal fun dynamicDirectoryColor(base: Color): Color {
 
 /** 目录当前集卡片：同色系略亮一档（照图圆角高亮卡） */
 internal fun dynamicDirectoryCardColor(directory: Color): Color = lighten(directory, 0.16f)
-
-/** 字幕色：强调色向白混 82%，只剩极淡色温，长听不抢眼（简洁页实际用纯白） */
-internal fun dynamicSubtitleColor(accent: Color): Color = lighten(accent, 0.82f)
 
 /** WCAG 对比度（相对亮度比） */
 internal fun contrastRatio(a: Color, b: Color): Float {

@@ -67,7 +67,7 @@ import javax.crypto.spec.SecretKeySpec
  *    记忆命中 10 次后失效重探原顺序，避免某集只有低档把后续集锁死低档。
  *
  * 数据透传：Book.bookUrl / Chapter.url 存原始 item JSON 字符串、urlAsIs=true，
- * details/resolveAudio/subtitles 时解析 JSON 传回插件（插件取址要 id 之外的
+ * details/resolveAudio 时解析 JSON 传回插件（插件取址要 id 之外的
  * trackId/book_id 等字段）；bookUrl 里加 "_mfType" 标记 album/playlist/music。
  * 书架/历史落盘 bookUrl 即 JSON，天然透传。
  *
@@ -330,28 +330,6 @@ object MusicFreeEngine {
         )
     }
 
-    suspend fun subtitles(source: InstalledSource, book: Book, chapter: Chapter): List<SubtitleLine> {
-        val item = parseItemJson(chapter.url, source)
-        val result = runPlugin(
-            source = source,
-            sourceName = source.name,
-            script = loadScriptAsync(source),
-            userVariables = SourceData.settingsFor(source),
-            args = JSONObject()
-                .put("op", "subtitles")
-                .put("item", item),
-            entry = "subtitles",
-            budgetMs = DEFAULT_BUDGET_MS,
-        )
-        val lyric = result.opt("result")
-        return when (lyric) {
-            null, JSONObject.NULL -> emptyList()
-            is JSONObject -> parseLyricResult(lyric)
-            is String -> parseRawLrc(lyric)
-            else -> emptyList()
-        }
-    }
-
     /* ---------------- 脚本加载 ---------------- */
 
     /** 读插件文件（最大 1MB）不在调用线程做：详情/搜索入口常在主线程调用 */
@@ -423,7 +401,6 @@ object MusicFreeEngine {
                     .put("axios", true)
                     .put("cheerio", true)
                     .put("cryptoJs", true)
-                    .put("getLyric", true)
                     .put("getAlbumInfo", true)
                     .put("getPlaylistInfo", true)
                     .put("getRecommendPlaylists", true)
@@ -1059,7 +1036,6 @@ object MusicFreeEngine {
         return buildList {
             if ("search" in set) add("搜索")
             if ("getMediaSource" in set) add("播放")
-            if ("getLyric" in set) add("歌词")
             if ("getRecommendPlaylistTags" in set ||
                 "getRecommendPlaylistsByTag" in set
             ) {
@@ -1194,7 +1170,7 @@ object MusicFreeEngine {
         )
     }
 
-    /** 原始 track item -> Chapter，url 存 item JSON 原样透传给 getMediaSource/getLyric */
+    /** 原始 track item -> Chapter，url 存 item JSON 原样透传给 getMediaSource */
     internal fun mapChapter(item: JSONObject, index: Int): Chapter {
         val durationRaw = item.opt("duration") ?: item.opt("durationSec")
             ?: item.opt("length")
@@ -1217,109 +1193,6 @@ object MusicFreeEngine {
             paidState = paidStateOf(item),
         )
     }
-
-    /** getLyric 结果 -> 字幕行：lines 结构化优先，否则 rawLrc 解析 */
-    internal fun parseLyricResult(result: JSONObject): List<SubtitleLine> {
-        val lines = result.optJSONArray("lines")
-        if (lines != null && lines.length() > 0) {
-            val parsed = mutableListOf<SubtitleLine>()
-            for (i in 0 until lines.length()) {
-                val line = lines.optJSONObject(i) ?: continue
-                val text = SourceMapping.cleanText(
-                    SourceMapping.firstString(line, "lyric", "text", "line", "content"),
-                )
-                if (text.isBlank()) continue
-                val timeRaw = line.opt("time") ?: line.opt("start") ?: line.opt("startSec")
-                // 无时间 = 纯文本段落（文稿 Plain 档，-1 哨兵），不落 0 秒
-                val start = when (timeRaw) {
-                    is Number -> {
-                        val value = timeRaw.toDouble()
-                        if (value > 100_000) value / 1000 else value
-                    }
-                    is String -> SourceMapping.parseTimeSec(timeRaw)
-                    else -> -1.0
-                }
-                parsed += SubtitleLine(start, if (start >= 0) start + 3.0 else -1.0, text)
-            }
-            if (parsed.isNotEmpty()) {
-                return if (parsed.any { it.startSec >= 0 }) {
-                    closeSubtitleEnds(parsed.filter { it.startSec >= 0 })
-                } else {
-                    parsed
-                }
-            }
-        }
-        val rawLrc = SourceMapping.firstString(result, "rawLrc", "lrc", "lyric")
-        if (rawLrc.isNotEmpty()) {
-            val timed = parseRawLrc(rawLrc)
-            if (timed.isNotEmpty()) return timed
-            // getLyric 只给纯文本（无 LRC 时间戳）：按段返回文稿 Plain 档
-            return io.github.aaa0820.audiobook.data.TranscriptLogic
-                .splitParagraphs(rawLrc)
-                .map { SubtitleLine(-1.0, -1.0, SourceMapping.cleanText(it)) }
-                .filter { it.text.isNotBlank() }
-        }
-        return emptyList()
-    }
-
-    /** rawLrc 解析：[mm:ss.xx] 行（含一行多时间戳、[offset:] 偏移、元信息行跳过） */
-    internal fun parseRawLrc(raw: String): List<SubtitleLine> {
-        var offsetSec = 0.0
-        val out = mutableListOf<SubtitleLine>()
-        for (rawLine in raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            OFFSET_TAG.find(line)?.let { match ->
-                offsetSec = (match.groupValues[1].toDoubleOrNull() ?: 0.0) / 1000.0
-                return@let
-            }
-            val timestamps = mutableListOf<Double>()
-            var rest = line
-            while (true) {
-                val match = LRC_TIMESTAMP.find(rest) ?: break
-                if (match.range.first != 0) break
-                val minutes = match.groupValues[1].toIntOrNull() ?: break
-                val seconds = match.groupValues[2].toIntOrNull() ?: break
-                val fraction = match.groupValues[3]
-                val fractionSec = if (fraction.isEmpty()) {
-                    0.0
-                } else {
-                    fraction.padEnd(3, '0').take(3).toInt() / 1000.0
-                }
-                timestamps += minutes * 60.0 + seconds + fractionSec
-                rest = rest.substring(match.range.last + 1)
-            }
-            if (timestamps.isEmpty()) continue
-            val text = SourceMapping.cleanText(rest)
-            if (text.isBlank()) continue
-            for (start in timestamps) {
-                out += SubtitleLine(
-                    startSec = (start + offsetSec).coerceAtLeast(0.0),
-                    endSec = (start + offsetSec).coerceAtLeast(0.0) + 3.0,
-                    text = text,
-                )
-            }
-        }
-        return closeSubtitleEnds(out)
-    }
-
-    private fun closeSubtitleEnds(lines: List<SubtitleLine>): List<SubtitleLine> {
-        val sorted = lines.filter { it.text.isNotBlank() }.sortedBy { it.startSec }
-        return sorted.mapIndexed { index, line ->
-            val next = sorted.getOrNull(index + 1)
-            if (next != null) {
-                line.copy(
-                    endSec = minOf(next.startSec, line.startSec + 10.0)
-                        .coerceAtLeast(line.startSec + 0.5),
-                )
-            } else {
-                line
-            }
-        }
-    }
-
-    private val OFFSET_TAG = Regex("""^\[offset:\s*([+-]?\d+)\]""", RegexOption.IGNORE_CASE)
-    private val LRC_TIMESTAMP = Regex("""^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]""")
 
     /* ---------------- axios config -> SourceHttp options（纯函数） ---------------- */
 
@@ -3533,15 +3406,9 @@ async function __mfResolveAudio() {
   if (lastError) throw lastError;
   throw new Error("插件没有返回播放地址");
 }
-async function __mfSubtitles() {
-  var fn = __mfMethod("getLyric");
-  if (!fn) return { result: null };
-  var result = await fn.call(__mfPlugin, __mfArgs.item);
-  return { result: result || null };
-}
 function __mfProbe() {
   var methodNames = [
-    "search", "getMediaSource", "getMusicInfo", "getLyric", "getAlbumInfo",
+    "search", "getMediaSource", "getMusicInfo", "getAlbumInfo",
     "getArtistWorks", "getTopLists", "getTopListDetail", "getPlaylistInfo",
     "getMusicSheetInfo", "importMusicItem", "importPlaylist", "importMusicSheet",
     "getRecommendPlaylistTags", "getRecommendPlaylistsByTag", "getMusicComments"
@@ -3572,7 +3439,6 @@ async function __mfMain() {
     case "discover": return __mfDiscover();
     case "details": return __mfDetails();
     case "resolveAudio": return __mfResolveAudio();
-    case "subtitles": return __mfSubtitles();
     default: throw new Error("未知入口：" + __mfArgs.op);
   }
 }

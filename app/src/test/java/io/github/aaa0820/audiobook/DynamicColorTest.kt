@@ -11,7 +11,6 @@ import io.github.aaa0820.audiobook.ui.dynamicBackgroundColor
 import io.github.aaa0820.audiobook.ui.dynamicDirectoryCardColor
 import io.github.aaa0820.audiobook.ui.dynamicDirectoryColor
 import io.github.aaa0820.audiobook.ui.dynamicGradientColor
-import io.github.aaa0820.audiobook.ui.dynamicSubtitleColor
 import io.github.aaa0820.audiobook.ui.pickCoverColors
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,7 +37,6 @@ class DynamicColorTest {
             assertTrue("强调色饱和度克制", saturation(accent) <= 0.39f)
             assertTrue("背景够深保白字", bg.luminance() <= 0.07f)
             assertTrue("白字对比度≥4.5", contrastRatio(Color.White, bg) >= 4.5f)
-            assertTrue("字幕色近白", dynamicSubtitleColor(accent).luminance() > 0.75f)
         }
     }
 

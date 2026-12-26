@@ -106,7 +106,6 @@ object Backup {
             put("autoPlayOnBluetooth", s.autoPlayOnBluetooth)
             put("cacheLimitMb", s.cacheLimitMb)
             put("themeMode", s.themeMode.name)
-            put("miniCollapsed", s.miniCollapsed)
             put("pointsSaver", s.pointsSaver)
             put("followUpdateCount", s.followUpdateCount)
             put("simultaneousPlay", s.simultaneousPlay)
@@ -130,7 +129,6 @@ object Backup {
             put("audioQuality", s.audioQuality.name)
             put("coverBorrow", s.coverBorrow)
             put("coverSuperRes", s.coverSuperRes)
-            put("transcriptFontSp", s.transcriptFontSp)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -176,7 +174,6 @@ object Backup {
             cacheLimitMb = s.optInt("cacheLimitMb", d.cacheLimitMb),
             themeMode = ThemeMode.entries.firstOrNull { it.name == s.optString("themeMode") }
                 ?: d.themeMode,
-            miniCollapsed = s.optBoolean("miniCollapsed", d.miniCollapsed),
             pointsSaver = s.optBoolean("pointsSaver", d.pointsSaver),
             followUpdateCount = s.optInt("followUpdateCount", d.followUpdateCount),
             simultaneousPlay = s.optBoolean("simultaneousPlay", d.simultaneousPlay),
@@ -206,8 +203,6 @@ object Backup {
             // 旧备份无封面增强字段回退默认开（与新装一致）
             coverBorrow = s.optBoolean("coverBorrow", d.coverBorrow),
             coverSuperRes = s.optBoolean("coverSuperRes", d.coverSuperRes),
-            // 旧备份无文稿字号回退默认 17
-            transcriptFontSp = TranscriptLogic.clampFontSp(s.optInt("transcriptFontSp", d.transcriptFontSp)),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

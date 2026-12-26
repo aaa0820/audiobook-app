@@ -50,6 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +101,8 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                         value = keyword,
                         onValueChange = { keyword = it },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { vm.search(keyword) }),
                         textStyle = TextStyle(fontSize = 14.sp, color = Palette.Text),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -359,10 +364,14 @@ private fun AggSearchPane(
             }
         }
     val groups = vm.aggGroups
-    val hitSources = groups.count { visibleBooks(it).isNotEmpty() }
-    val totalBooks = groups.sumOf { visibleBooks(it).size }
+    val visibleByKey = remember(groups.toList(), exactOnly, kw) {
+        groups.associate { it.sourceKey to visibleBooks(it) }
+    }
+    fun visible(group: AggSearchGroup) = visibleByKey[group.sourceKey].orEmpty()
+    val hitSources = groups.count { visible(it).isNotEmpty() }
+    val totalBooks = groups.sumOf { visible(it).size }
     val shownGroups = groups.filter { selectedKey == null || it.sourceKey == selectedKey }
-    val rows = shownGroups.flatMap { group -> visibleBooks(group).map { group to it } }
+    val rows = shownGroups.flatMap { group -> visible(group).map { group to it } }
     // 左右双栏各自独立滚动状态、互不抢手势（2026-12-24 顺带查：
     // 左栏书源列表可上下滑、右栏结果可滑，滑动一栏不带动另一栏）
     val sourceListState = rememberLazyListState()
@@ -388,7 +397,7 @@ private fun AggSearchPane(
                 )
             }
             items(groups, key = { it.sourceKey }, contentType = { "aggSource" }) { group ->
-                val count = visibleBooks(group).size
+                val count = visible(group).size
                 AggSourceRow(
                     label = group.sourceName,
                     status = when {
@@ -933,6 +942,14 @@ fun DetailContent(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                         )
+                        Text(
+                            "刷新", color = Palette.Text2, fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(Palette.Surface2)
+                                .clickable { onRetry() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Row(
                             Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(
@@ -1016,7 +1033,6 @@ fun DetailContent(
                     resume = hasResume && resumeChapterIndex == ch.index &&
                         !(isCurrent && currentChapterIndex == ch.index),
                     downloaded = isDownloaded(ch.index),
-                    accentColor = accentColor,
                     downloadState = downloadState(ch.index),
                     prefetchState = prefetchState(ch.index),
                     onPlay = { onPlay(ch.index, 0, chapters) },
@@ -1141,7 +1157,6 @@ private fun ChapterRow(
     current: Boolean,
     resume: Boolean = false,
     downloaded: Boolean,
-    accentColor: Color,
     downloadState: PrefetchState?,
     prefetchState: PrefetchState?,
     onPlay: () -> Unit,

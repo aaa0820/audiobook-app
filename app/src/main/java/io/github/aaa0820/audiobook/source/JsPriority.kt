@@ -7,10 +7,10 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * 源 JS 执行优先级（2026-12-25 用户「进入详情页加载目录很慢」）：
- * 源 JS 是单线程串行队列，首页分区 discover、聚合搜索、预取、字幕
+ * 源 JS 是单线程串行队列，首页分区 discover、聚合搜索、预取
  * 全排在同一队里，用户点开详情时 details 排在队尾干等。
  * 给队列加优先级：用户正在等的（详情目录、点集取址）插队到队首，
- * 后台的（预取/字幕/跳片头分析/目录后台刷新）垫底。
+ * 后台的（预取/跳片头分析/目录后台刷新）垫底。
  * 正在执行的那一个打不断（同步 evaluate），但排队中的不再堵路。
  *
  * 用法：withContext(JsPriority.High) { engine.details(...) }，
@@ -26,7 +26,7 @@ class JsPriority private constructor(val level: Int) : CoroutineContext.Element 
         /** 普通前台：首页 discover、搜索 */
         val Normal = JsPriority(1)
 
-        /** 后台：预取、字幕、跳片头分析、目录后台刷新 */
+        /** 后台：预取、跳片头分析、目录后台刷新 */
         val Low = JsPriority(2)
     }
 }

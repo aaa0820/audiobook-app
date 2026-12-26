@@ -434,7 +434,6 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                 Column {
                 PluginRow(
                     vm = vm,
-                    index = index,
                     source = source,
                     isCurrent = vm.currentSource?.key == source.key,
                     expanded = expandedKey == source.key,
@@ -655,7 +654,6 @@ private fun BatchAction(
 @Composable
 private fun PluginRow(
     vm: AppViewModel,
-    index: Int,
     source: InstalledSource,
     isCurrent: Boolean,
     expanded: Boolean,
@@ -906,7 +904,7 @@ private fun PluginRow(
                 Text(
                     "省积分模式（设置里开关，默认开）只管付费插件：" +
                         "不进全部源搜索、首页不自动加载、关预缓冲、" +
-                        "字幕不自动取、自动换源不换付费。",
+                        "自动换源不换付费。",
                     color = Palette.Muted, fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(4.dp))

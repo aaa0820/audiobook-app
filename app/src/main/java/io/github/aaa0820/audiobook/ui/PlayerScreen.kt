@@ -63,14 +63,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.Close
-import androidx.activity.compose.BackHandler
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import io.github.aaa0820.audiobook.data.TranscriptDowngradeReason
-import io.github.aaa0820.audiobook.data.TranscriptKind
-import io.github.aaa0820.audiobook.data.TranscriptLogic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
@@ -278,7 +270,7 @@ private val SimpleMoreIcon = simpleIcon("SimpleMore", stroke = true) {
 /**
  * 播放器页（用户 2026-12-24 两张喜马拉雅沉浸参考图量着做）：
  * 上半封面大图约屏高 45%（1080 大图），下沿渐变融入封面取色深底；
- * 下半依次书名大字、章节名、字幕行（有才显示）、
+ * 下半依次书名大字、章节名、
  * 功能行五入口带小字、进度条整行、
  * 主控目录/上一集/大圆播放/下一集/定时。无弹幕/评论/在听/畅听条/商业卡。
  * 播完默认顺序连播，无连播模式入口。
@@ -310,8 +302,11 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     LaunchedEffect(book.coverKey) { vm.ensureCoverEnhanced(book) }
     val enhancedCover = vm.enhancedCover?.takeIf { it.bookId == book.coverKey }
     var panel by remember { mutableStateOf(Panel.None) }
-    // 文稿全屏层（主入口：经典功能行/简洁…里；字幕行点击也进，不加重复入口）
-    var showTranscript by remember { mutableStateOf(false) }
+    // 打开目录时章节还没回来（恢复断点/认领服务媒体）：用户主动打开，
+    // 付费源也允许补拉一次，不再只剩标题一片空白
+    LaunchedEffect(panel) {
+        if (panel == Panel.Chapters) vm.ensurePlayerChapters(allowPaidFetch = true)
+    }
     val sheetState = rememberModalBottomSheetState()
     // 封面动态取色同源派生（用户 2026-12-24 定）：背景压深 0.55；
     // 全部弹层（章节/倍速/定时）底压深 0.38 与背景分层，
@@ -335,7 +330,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             SimplePlayerContent(
                 vm = vm, book = book, chapter = chapter, nextChapter = nextChapter,
                 baseColor = baseColor, coverColors = coverColors, onPanel = { panel = it },
-                onTranscript = { showTranscript = true },
             )
         } else Column(Modifier.fillMaxSize()) {
             // 上半：封面全宽贴边约屏高 50%（照参考图量），下沿渐变融入取色深底。
@@ -442,7 +436,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
             }
-            // 下半：书名 / 章节名 / 字幕 / 功能行 / 进度 / 主控
+            // 下半：书名 / 章节名 / 功能行 / 进度 / 主控
             Column(
                 Modifier.fillMaxWidth().weight(1f)
                     .padding(horizontal = 20.dp)
@@ -484,17 +478,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                vm.currentSubtitle?.let { subtitle ->
-                    Spacer(Modifier.height(18.dp))
-                    Text(
-                        subtitle,
-                        color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp,
-                        lineHeight = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable { showTranscript = true },
-                    )
-                }
                 Spacer(Modifier.weight(1f))
-                // 功能行五入口带小字（照参考图）：定时 / 跳过头尾(开启橙色) / 倍速 / 目录 / 加入书架
+                // 功能行七入口带小字：定时 / 跳过头尾 / 倍速 / 目录 / 加入书架 / 音效 / 音质
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -541,11 +526,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         label = "目录",
                         active = false,
                     ) { panel = Panel.Chapters }
-                    PlayerLabeledTool(
-                        icon = Icons.Rounded.Article,
-                        label = "文稿",
-                        active = false,
-                    ) { showTranscript = true }
                     val inShelf = vm.isInShelf(book.id)
                     PlayerLabeledTool(
                         icon = if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -557,6 +537,11 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         label = "音效",
                         active = vm.settings.audioFxPreset != "original",
                     ) { panel = Panel.AudioFx }
+                    PlayerLabeledTool(
+                        icon = Icons.Rounded.GraphicEq,
+                        label = "音质",
+                        active = vm.settings.audioQuality.name != "Standard",
+                    ) { panel = Panel.Quality }
                 }
                 Spacer(Modifier.height(16.dp))
                 // 进度条（照参考图整行，±15 移到底部主控两端）
@@ -614,14 +599,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        // 文稿全屏层：盖住播放页，返回/关闭回播放页，播放不中断
-        if (showTranscript) {
-            TranscriptOverlay(
-                vm = vm, book = book, chapter = chapter,
-                bgColor = bgColor, accent = sheetAccent,
-                onClose = { showTranscript = false },
-            )
-        }
         // 跳过轻提示：可撤销，5 秒自动消失
         val notice = vm.skipNotice
         if (notice != null) {
@@ -638,6 +615,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(notice, color = Color.White, fontSize = 12.sp)
+                if (vm.skipNoticeUndoable) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "撤销",
@@ -648,6 +626,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         .clickable { vm.undoSkip() }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
+                }
             }
         }
     }
@@ -700,6 +679,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         // 打开目录定位正在播放集（2026-12-25 真机：播第12集弹层却从第1集开始）：
                         // 按当前集在列表中的位置算初始滚动，首帧即居中，不先闪顶部再跳。
                         // key 带当前集+总集数：章节后加载到/切集后重开都重新定位。
+                        if (vm.currentChapters.isEmpty()) {
+                            Text(
+                                "目录加载中…",
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        }
                         val currentPos = vm.currentChapters.indexOfFirst {
                             it.index == vm.player.chapterIndex
                         }
@@ -973,25 +960,6 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         Spacer(Modifier.height(8.dp))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .clickable { panel = Panel.None; showTranscript = true }
-                                .padding(vertical = 14.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Article,
-                                contentDescription = null, tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Text("文稿", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                "整章逐句",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
-                            )
-                        }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .clickable { panel = Panel.AudioFx }
                                 .padding(vertical = 14.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1060,13 +1028,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
 /**
  * 简洁播放页（用户 2026-12-26 选定第三张参考图，921×2048≈360×800dp 量比例）：
  * 边距 28dp、封面 304dp 方形圆角 8dp（2026-12-26 照原图对齐：书名顶距约 59dp、
- * 封面顶距约 185dp、字幕约 565dp、进度约 639dp、主控中心约 697dp，360×800dp 口径）；
+ * 封面顶距约 185dp、进度约 639dp、主控中心约 697dp，360×800dp 口径）；
  * 顶部左书名 21sp 常规粗细 + 章节 13sp 压灰，右上收起（参考图右上图标位，
  * 不做投屏假入口）；中间方形封面卡片（宽=屏宽-56dp、轻阴影）；
- * 封面下字幕当前行 15sp + 下一行 13sp 灰（无字幕不占位，弹性间距吸收）；
  * 粗进度轨 6dp 圆角 + 16dp 白色圆形拖动点（拖动放大到 20dp）+ 时间两端灰字；主控上一集/播放/下一集无圆底大图标；
  * 底部五纯图标无小字（定时/倍速/目录/跳过头尾/…，音效/音质/书架在更多弹层，
- * 无弹幕/评论/订阅）。固定深色基调+克制动态取色：背景深neutral低饱和晕染，强调色只用进度/选中小点，控键图标字幕白色（同一封面看几百章要耐看）。
+ * 无弹幕/评论/订阅）。固定深色基调+克制动态取色：背景深neutral低饱和晕染，强调色只用进度，控键图标白色（同一封面看几百章要耐看）。
  * 播放状态与弹层全复用经典页同一套，不复制状态。
  */
 @Composable
@@ -1078,12 +1045,11 @@ private fun SimplePlayerContent(
     baseColor: Color,
     coverColors: List<Color>,
     onPanel: (Panel) -> Unit,
-    onTranscript: () -> Unit = {},
 ) {
     // 简洁页克制动态取色（2026-12-26 用户点醒：听音乐每首歌都变，听书几百章
     // 都不变，要耐看）：背景深 neutral 为主、封面色低饱和晕染（饱和度≤0.18、
-    // 明度0.16–0.30），强调色只用进度已播/选中小点/倍速角标（饱和度≤0.38），
-    // 播放键/图标/字幕保持白色；baseColor 已在取色层 450ms 动画，换书平滑过渡。
+    // 明度0.16–0.30），强调色只用进度已播/倍速角标（饱和度≤0.38），
+    // 播放键/图标保持白色；baseColor 已在取色层 450ms 动画，换书平滑过渡。
     val animatedBg = dynamicBackgroundColor(baseColor)
     val fg = Color.White
     val muted = Color.White.copy(alpha = 0.48f)
@@ -1170,7 +1136,7 @@ private fun SimplePlayerContent(
             // 换源候选行已删（同经典页）：后台直接换，封面锚点不被候选行顶下去
             // 封面顶距锚定原图比例（2026-12-26 真机封面顶约254dp、原图185dp≈屏高23.1%）：
             // 原弹性权重随屏高比例漂移把封面往下推；现按屏高23.1%锚定，
-            // 减状态栏约24+顶距30+标题块约50，多余高度全放封面下方字幕区吸收
+            // 减状态栏约24+顶距30+标题块约50，多余高度全放封面下方弹性间距吸收
             Spacer(
                 Modifier.height(
                     (screenHeight * 0.231f - 104.dp).coerceAtLeast(12.dp),
@@ -1245,28 +1211,7 @@ private fun SimplePlayerContent(
                 }
             }
             Spacer(Modifier.weight(1f))
-            // 字幕两行：当前行亮、下一行灰；无字幕只留小间距不空一大块
-            val subtitle = vm.currentSubtitle
-            if (subtitle != null) {
-                // 字幕换行交叉淡化+轻微上移，同标题动画
-                SimpleAnimatedText(subtitle, label = "simpleSubtitle") { line ->
-                    Text(
-                        line, color = fg, fontSize = 15.sp, lineHeight = 21.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable { onTranscript() },
-                    )
-                }
-                vm.nextSubtitle?.let { next ->
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        next, color = muted, fontSize = 13.sp, lineHeight = 18.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-            } else {
-                Spacer(Modifier.height(4.dp))
-            }
+            Spacer(Modifier.height(4.dp))
             // 进度条照 2026-12-26 参考图：6dp 粗圆角轨（已播强调色/未播深灰）
             // + 16dp 大白圆拖动点，拖动时放大到 20dp；触摸区 36dp，时间两端灰字
             ProgressBar(
@@ -1342,7 +1287,7 @@ private fun SimplePlayerContent(
             // 底部五纯图标无小字：定时/倍速/目录/跳过头尾/…（2026-12-26 用户把定时移出来，
             // 音效/音质/书架收进…）；
             // 中心48/114/180/246/312dp：照原图五图标66dp中心距（列宽40dp、页边距28dp，行内不再加边距）；
-            // 定时/跳过头尾开启态纯白+下方小点，跳过长按快速开关同经典页；…开启态含音效/音质/书架
+            // 定时/跳过头尾开启态只靠图标变白（2026-12-26 用户「把下面两个点去了」），跳过长按快速开关同经典页；…开启态含音效/音质/书架
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1414,9 +1359,9 @@ private fun SimpleAnimatedText(
     ) { target -> content(target) }
 }
 
-/** 简洁页底部纯图标（照原图无小字）：图标 24dp 触控 48dp，开启态纯白+下方小点
- *  （不用金色/强调色，2026-12-26 用户「下面的金色去掉」），未开启白 82%；
- *  倍速非 1 时小字标当前值占小点位，不挤其余图标 */
+/** 简洁页底部纯图标（照原图无小字）：图标 24dp 触控 48dp，开启态只靠图标变白
+ *  （不用金色/强调色/下方小点，2026-12-26 用户先后「下面的金色去掉」「把下面两个点去了」），未开启白 82%；
+ *  倍速非 1 时小字标当前值，不挤其余图标 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SimplePlayerTool(
@@ -1449,9 +1394,6 @@ private fun SimplePlayerTool(
                 badge != null -> Text(
                     badge, color = fg, fontSize = 10.sp, maxLines = 1,
                     style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                active -> Box(
-                    Modifier.size(4.dp).clip(CircleShape).background(fg),
                 )
             }
         }
@@ -1649,7 +1591,7 @@ private fun SkipButton(
 /** 功能行/主控纯图标（照参考图无小字）：48dp 触控、图标 28dp；开启态不套圆底（真机反馈跳过图标套圆圈怪），只提亮 + 图标下小圆点。 */
 
 /** 功能行带小字入口（照参考图）：图标 28dp + 小字 13sp；
- *  选中态不用金色（2026-12-26 用户「下面的金色去掉」）：纯白+加粗+下方小点，
+ *  选中态不用金色/小点（2026-12-26 用户「下面的金色去掉」「把下面两个点去了」）：纯白+加粗，
  *  未选中白 65%，倍速数值/已加书架/跳过头尾/音效状态文字同样不金。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1662,7 +1604,7 @@ private fun PlayerLabeledTool(
 ) {
     val tint = if (active) Color.White else Color.White.copy(alpha = 0.65f)
     Column(
-        // 经典功能行 7 入口（含文稿）：44dp×7=308dp 塞进 320dp 内容宽不挤标签
+        // 经典功能行 7 入口：44dp×7=308dp 塞进 320dp 内容宽
         Modifier.width(44.dp).clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 4.dp),
@@ -1677,11 +1619,8 @@ private fun PlayerLabeledTool(
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
         Spacer(Modifier.height(3.dp))
-        Box(Modifier.height(4.dp), contentAlignment = Alignment.Center) {
-            if (active) {
-                Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-            }
-        }
+        // 占位高度保留，选中态不再画下方小点，图标位置不跳
+        Box(Modifier.height(4.dp))
     }
 }
 
@@ -1960,10 +1899,11 @@ private fun SimpleGradientBackground(coverColors: List<Color>, playing: Boolean)
             phase = next
         }
     }
-    val stops = coverColors.mapIndexed { i, c -> dynamicGradientColor(c, i) }
-    val shift = (phase - 0.5f) * 0.12f
+    val stops = remember(coverColors) { coverColors.mapIndexed { i, c -> dynamicGradientColor(c, i) } }
     Box(
         Modifier.fillMaxSize().drawBehind {
+            // phase 只在绘制阶段读：逐帧只重绘背景，不重组
+            val shift = (phase - 0.5f) * 0.12f
             drawRect(
                 Brush.linearGradient(
                     0f to stops[0].copy(alpha = 0.88f),
@@ -1978,288 +1918,3 @@ private fun SimpleGradientBackground(coverColors: List<Color>, playing: Boolean)
     )
 }
 
-/**
- * 文稿全屏层（2026-12-26 用户「加文稿」+共用文稿层）：整章逐句/逐段滚动。
- * Timed 档当前句高亮跟随自动滚动、点句跳转；Plain 档按段显示无高亮跳转；
- * 本源无文稿时向其他已装免费源借同书同章（顶部标注借出来源，时长
- * 校准不过降纯文本并说明），借不到如实显示都没找到。
- * 长按复制，字号 A-/A+ 持久化。用户手动拖动后暂停跟随，
- * 点「回到当前句」恢复。底部保留播放/暂停+时间。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TranscriptOverlay(
-    vm: AppViewModel,
-    book: Book,
-    chapter: Chapter?,
-    bgColor: Color,
-    accent: Color,
-    onClose: () -> Unit,
-) {
-    BackHandler { onClose() }
-    // 进页/切集拉文稿（付费源进页才拉计一次，缓存命中不拉，见 VM）
-    LaunchedEffect(book.id, vm.player.chapterIndex) { vm.openTranscript() }
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) { delay(1500); copied = false }
-    }
-    val fontSp = vm.settings.transcriptFontSp
-    val kind = vm.transcriptKind
-    val timed = remember(vm.transcriptLines.toList()) {
-        TranscriptLogic.timedLines(vm.transcriptLines)
-    }
-    val currentIdx = if (kind == TranscriptKind.Timed) {
-        TranscriptLogic.currentIndex(timed, vm.player.positionSec.toDouble())
-    } else {
-        -1
-    }
-    val listState = rememberLazyListState()
-    var follow by remember(book.id, vm.player.chapterIndex) { mutableStateOf(true) }
-    val dragged by listState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(dragged) { if (dragged) follow = false }
-    // 跟随滚动：当前句滚到视口约 1/3 处（负 offset 露出上方两句上下文）
-    LaunchedEffect(currentIdx, follow) {
-        if (follow && currentIdx >= 0) {
-            listState.animateScrollToItem(currentIdx, scrollOffset = -160)
-        }
-    }
-    Column(
-        Modifier.fillMaxSize().background(bgColor)
-            .windowInsetsPadding(WindowInsets.displayCutout)
-            .padding(horizontal = 22.dp)
-            .padding(top = 14.dp, bottom = 16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) {
-                Icon(
-                    Icons.Rounded.Close, contentDescription = "关闭文稿",
-                    tint = Color.White, modifier = Modifier.size(26.dp),
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "文稿", color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    stripChapterBookPrefix(
-                        book.title,
-                        chapter?.title ?: vm.playerChapterTitle
-                            .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
-                    ),
-                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (copied) {
-                Text(
-                    "已复制", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-            }
-            Text(
-                "A−", color = Color.White, fontSize = 15.sp,
-                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .clickable { vm.setTranscriptFontSp(fontSp - 1) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "A+", color = Color.White, fontSize = 17.sp,
-                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .clickable { vm.setTranscriptFontSp(fontSp + 1) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-        // 借稿来源小字：借自其他源才显示；降级纯文本时说明原因不假装能点跳
-        val fromSource = vm.transcriptFromSource
-        if (fromSource != null && !vm.transcriptLoading) {
-            Text(
-                when (vm.transcriptDowngradeReason) {
-                    TranscriptDowngradeReason.DurationMismatch ->
-                        "借自$fromSource，版本时长不一致按纯文本显示"
-                    TranscriptDowngradeReason.UnknownDuration ->
-                        "借自$fromSource，演播版本不同且无时长可校准，按纯文本显示"
-                    else -> "文稿来自 $fromSource"
-                },
-                color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 48.dp, top = 2.dp),
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                vm.transcriptLoading -> Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        if (vm.transcriptBorrowing) {
-                            "正在向其他源借文稿…"
-                        } else {
-                            "正在拉文稿…"
-                        },
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 14.sp,
-                    )
-                }
-                kind == TranscriptKind.Empty -> Column(
-                    Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Article, contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.4f),
-                        modifier = Modifier.size(44.dp),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        "本源和其他源都没找到本章文稿",
-                        color = Color.White, fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "已向其他已装的免费源借过同书同章文稿，都没有。" +
-                            "付费源不自动借（防扣积分），换一本或等源更新可能有。",
-                        color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
-                        textAlign = TextAlign.Center, lineHeight = 20.sp,
-                    )
-                }
-                kind == TranscriptKind.Plain -> {
-                    val paragraphs = TranscriptLogic.plainParagraphs(vm.transcriptLines)
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        item {
-                            Text(
-                                "纯文本稿（无时间轴，不能点句跳转）",
-                                color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp,
-                                modifier = Modifier.padding(bottom = 12.dp),
-                            )
-                        }
-                        items(paragraphs) { paragraph ->
-                            Text(
-                                paragraph,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = fontSp.sp,
-                                lineHeight = (fontSp * 1.65f).sp,
-                                modifier = Modifier.fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            clipboard.setText(AnnotatedString(paragraph))
-                                            copied = true
-                                        },
-                                    )
-                                    .padding(vertical = 7.dp),
-                            )
-                        }
-                    }
-                }
-                else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    items(timed.size) { index ->
-                        val line = timed[index]
-                        val isCurrent = index == currentIdx
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isCurrent) {
-                                        Color.White.copy(alpha = 0.13f)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        follow = true
-                                        vm.seek(line.startSec.toFloat())
-                                    },
-                                    onLongClick = {
-                                        clipboard.setText(AnnotatedString(line.text))
-                                        copied = true
-                                    },
-                                )
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                        ) {
-                            Text(
-                                fmtTime(line.startSec.toInt()),
-                                color = if (isCurrent) {
-                                    Color.White.copy(alpha = 0.85f)
-                                } else {
-                                    Color.White.copy(alpha = 0.38f)
-                                },
-                                fontSize = 12.sp,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                modifier = Modifier.width(52.dp).padding(top = 3.dp),
-                            )
-                            Text(
-                                line.text,
-                                color = if (isCurrent) {
-                                    Color.White
-                                } else {
-                                    Color.White.copy(alpha = 0.62f)
-                                },
-                                fontSize = fontSp.sp,
-                                lineHeight = (fontSp * 1.55f).sp,
-                                fontWeight = if (isCurrent) {
-                                    FontWeight.SemiBold
-                                } else {
-                                    FontWeight.Normal
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-            }
-            if (kind == TranscriptKind.Timed && !follow && currentIdx >= 0) {
-                Text(
-                    "回到当前句",
-                    color = Color.White, fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = 10.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accent)
-                        .clickable { follow = true }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        // 底部播放控制：看文稿不中断听，暂停/续播+进度时间
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { vm.togglePlay() }) {
-                Icon(
-                    if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (vm.player.playing) "暂停" else "播放",
-                    tint = Color.White, modifier = Modifier.size(34.dp),
-                )
-            }
-            Text(
-                "${fmtTime(vm.player.positionSec)} / ${fmtTime(vm.player.durationSec)}",
-                color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
-            Spacer(Modifier.weight(1f))
-            if (kind == TranscriptKind.Timed) {
-                Text(
-                    "点句跳转 · 长按复制",
-                    color = Color.White.copy(alpha = 0.4f), fontSize = 12.sp,
-                )
-            }
-        }
-    }
-}

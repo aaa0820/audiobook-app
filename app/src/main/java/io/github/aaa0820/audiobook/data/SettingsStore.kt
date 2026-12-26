@@ -56,8 +56,6 @@ data class PlaybackSettings(
     /** 预缓冲缓存上限 MB：200 / 500 / 1024 / 2048，LRU 清理最旧的，默认 500 */
     val cacheLimitMb: Int = 500,
     val themeMode: ThemeMode = ThemeMode.System,
-    /** 已废弃：迷你播放器默认就是悬浮胶囊（2026-12-24），字段保留兼容旧备份 */
-    val miniCollapsed: Boolean = true,
     /** 省积分模式（默认开）：只影响付费 vsaa 插件，免费源不变，见 PointsSaver */
     val pointsSaver: Boolean = true,
     /** 追更数量：每天自动刷新书架前 N 本连载并显示更新集数，0=关，默认 2 */
@@ -98,8 +96,6 @@ data class PlaybackSettings(
     val coverBorrow: Boolean = true,
     /** 封面超分：借不到时本地 Real-ESRGAN 处理一次缓存，默认开 */
     val coverSuperRes: Boolean = true,
-    /** 文稿字号 sp（14..24，文稿页 A-/A+ 调节），默认 17 */
-    val transcriptFontSp: Int = 17,
 )
 
 class SettingsStore(private val context: Context) {
@@ -118,7 +114,6 @@ class SettingsStore(private val context: Context) {
         val autoPlayBluetooth = booleanPreferencesKey("auto_play_on_bluetooth")
         val cacheLimitMb = intPreferencesKey("cache_limit_mb")
         val themeMode = stringPreferencesKey("theme_mode")
-        val miniCollapsed = booleanPreferencesKey("mini_collapsed")
         val searchHistory = stringPreferencesKey("search_history")
         val pointsSaver = booleanPreferencesKey("points_saver")
         val pointsCalls = stringPreferencesKey("points_calls_today")
@@ -146,7 +141,6 @@ class SettingsStore(private val context: Context) {
         val audioQuality = stringPreferencesKey("audio_quality")
         val coverBorrow = booleanPreferencesKey("cover_borrow")
         val coverSuperRes = booleanPreferencesKey("cover_super_res")
-        val transcriptFontSp = intPreferencesKey("transcript_font_sp")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -168,7 +162,6 @@ class SettingsStore(private val context: Context) {
             themeMode = this[Keys.themeMode]
                 ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
                 ?: d.themeMode,
-            miniCollapsed = this[Keys.miniCollapsed] ?: d.miniCollapsed,
             pointsSaver = this[Keys.pointsSaver] ?: d.pointsSaver,
             followUpdateCount = this[Keys.followUpdateCount] ?: d.followUpdateCount,
             simultaneousPlay = this[Keys.simultaneousPlay] ?: d.simultaneousPlay,
@@ -197,7 +190,6 @@ class SettingsStore(private val context: Context) {
                 ?: d.audioQuality,
             coverBorrow = this[Keys.coverBorrow] ?: d.coverBorrow,
             coverSuperRes = this[Keys.coverSuperRes] ?: d.coverSuperRes,
-            transcriptFontSp = TranscriptLogic.clampFontSp(this[Keys.transcriptFontSp] ?: d.transcriptFontSp),
         )
     }
 
@@ -218,7 +210,6 @@ class SettingsStore(private val context: Context) {
         this[Keys.autoPlayBluetooth] = next.autoPlayOnBluetooth
         this[Keys.cacheLimitMb] = next.cacheLimitMb
         this[Keys.themeMode] = next.themeMode.name
-        this[Keys.miniCollapsed] = next.miniCollapsed
         this[Keys.pointsSaver] = next.pointsSaver
         this[Keys.followUpdateCount] = next.followUpdateCount
         this[Keys.simultaneousPlay] = next.simultaneousPlay
@@ -242,7 +233,6 @@ class SettingsStore(private val context: Context) {
         this[Keys.audioQuality] = next.audioQuality.name
         this[Keys.coverBorrow] = next.coverBorrow
         this[Keys.coverSuperRes] = next.coverSuperRes
-        this[Keys.transcriptFontSp] = TranscriptLogic.clampFontSp(next.transcriptFontSp)
     }
 
     suspend fun save(next: PlaybackSettings) {

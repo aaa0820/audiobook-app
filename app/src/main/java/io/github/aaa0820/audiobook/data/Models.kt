@@ -58,14 +58,6 @@ data class Chapter(
     val paidState: String = "",
 )
 
-data class ShelfItem(
-    val bookId: String,
-    val chapterIndex: Int,
-    val positionSec: Int,
-    val progress: Float,
-    val lastPlayed: String,
-)
-
 /** 收听记录一条：最近听过的一本书及其断点 */
 data class HistoryItem(
     val bookId: String,
@@ -207,10 +199,13 @@ private val PERSON_SUFFIX = Regex(
 )
 
 /** 章节名删括号内容：「七宗罪1（请订阅…）」→「七宗罪1」，全/半角圆括号与【】[]都删；删空则原样保留 */
+private val CHAPTER_BRACKET_REGEX = Regex("""[（(【\[][^（）()【】\[\]]*[）)】\]]""")
+private val WHITESPACE_REGEX = Regex("""\s+""")
+
 fun cleanChapterTitle(raw: String): String {
     val cleaned = raw
-        .replace(Regex("""[（(【\[][^（）()【】\[\]]*[）)】\]]"""), " ")
-        .replace(Regex("""\s+"""), " ")
+        .replace(CHAPTER_BRACKET_REGEX, " ")
+        .replace(WHITESPACE_REGEX, " ")
         .trim(' ', '-', '—', '·', ':', '：', ',', '，', *TITLE_SEPARATORS)
     return cleaned.ifEmpty { raw.trim() }
 }

@@ -105,7 +105,7 @@ data class SourceEntity(
     /** yqp（元气 .yqp）/ musicfree（MusicFree 插件 .js） */
     @ColumnInfo(defaultValue = "'yqp'")
     val format: String = "yqp",
-    /** 能力标签，逗号分隔（搜索,播放,歌词,…），插件管理页展示 */
+    /** 能力标签，逗号分隔（搜索,播放,…），插件管理页展示 */
     @ColumnInfo(defaultValue = "''")
     val capabilities: String = "",
     val description: String? = null,

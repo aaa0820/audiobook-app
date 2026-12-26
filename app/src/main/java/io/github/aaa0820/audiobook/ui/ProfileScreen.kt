@@ -16,30 +16,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,17 +33,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import io.github.aaa0820.audiobook.data.AudioQuality
-import io.github.aaa0820.audiobook.data.Levels
 import io.github.aaa0820.audiobook.data.PlayerStyle
 import io.github.aaa0820.audiobook.data.ThemeMode
-import io.github.aaa0820.audiobook.data.fmtListen
 import io.github.aaa0820.audiobook.player.AudioFxPresets
 
 /**
@@ -304,7 +286,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SwitchRow(
                 "省积分模式",
                 "默认开，只影响付费插件：不进全部源搜索、首页不自动加载、" +
-                    "关预缓冲、字幕不自动取、自动换源不换付费；" +
+                    "关预缓冲、自动换源不换付费；" +
                     "搜索/章节/播放地址走缓存。免费源不受影响",
                 vm.settings.pointsSaver,
             ) { vm.updateSettings { s -> s.copy(pointsSaver = it) } }
@@ -368,11 +350,28 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             }
 
             SettingGroup("关于")
+            val updateContext = LocalContext.current
             ActionRow(
                 "检查更新",
                 vm.updateMessage ?: "当前版本 ${vm.appVersion}",
-                if (vm.checkingUpdate) "检查中" else "检查",
-            ) { vm.checkForUpdate() }
+                when {
+                    vm.checkingUpdate -> "检查中"
+                    vm.updateApkUrl != null -> "下载新版"
+                    else -> "检查"
+                },
+            ) {
+                val url = vm.updateApkUrl
+                if (url != null) {
+                    runCatching {
+                        updateContext.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(url),
+                            ),
+                        )
+                    }
+                } else vm.checkForUpdate()
+            }
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

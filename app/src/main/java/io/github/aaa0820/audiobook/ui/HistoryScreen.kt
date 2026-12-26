@@ -17,7 +17,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,10 +37,9 @@ import io.github.aaa0820.audiobook.data.toBook
  * 与藏书分开）：点一条从断点继续播放，行尾 × 删该条历史。
  * 「我的」不再有历史入口，不重复。
  */
-@Composable
-fun HistorySection(vm: AppViewModel) {
+fun LazyListScope.historyItems(vm: AppViewModel) {
     val history = vm.historyBooks
-    Column {
+    item(key = "history-head") {
         Text(
             "${history.size} 条 · 点一条从断点继续播放",
             color = Palette.Muted, fontSize = 14.sp,
@@ -52,7 +52,9 @@ fun HistorySection(vm: AppViewModel) {
                 modifier = Modifier.padding(vertical = 24.dp),
             )
         }
-        history.forEachIndexed { index, item ->
+    }
+    // 真懒加载：历史再多只组合可见行
+    itemsIndexed(history, key = { _, item -> item.bookKey }, contentType = { _, _ -> "history" }) { index, item ->
             val book = item.toBook()
             Row(
                 Modifier.fillMaxWidth()
@@ -102,6 +104,5 @@ fun HistorySection(vm: AppViewModel) {
             if (index < history.lastIndex) {
                 HorizontalDivider(color = Palette.Outline, modifier = Modifier.padding(start = 92.dp))
             }
-        }
     }
 }

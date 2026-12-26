@@ -117,14 +117,13 @@ fun sniffPluginFile(fileName: String?, head: ByteArray): PluginFileKind {
     }
 }
 
-/** .yqp 源的能力标签（真实能力）：JS 模块多字幕，声明式没有 */
-fun yqpCapabilities(isJavascript: Boolean, hasCategories: Boolean): List<String> =
+/** .yqp 源的能力标签（真实能力） */
+fun yqpCapabilities(hasCategories: Boolean): List<String> =
     buildList {
         if (hasCategories) add("发现")
         add("搜索")
         add("详情")
         add("播放")
-        if (isJavascript) add("字幕")
     }
 
 /** 链接只取域名展示（订阅链接可能带密钥，完整链接不进界面/日志） */

@@ -138,12 +138,12 @@ class MusicFreeImportTest {
     @Test
     fun yqpCapabilityLabels() {
         assertEquals(
-            listOf("发现", "搜索", "详情", "播放", "字幕"),
-            yqpCapabilities(isJavascript = true, hasCategories = true),
+            listOf("发现", "搜索", "详情", "播放"),
+            yqpCapabilities(hasCategories = true),
         )
         assertEquals(
             listOf("搜索", "详情", "播放"),
-            yqpCapabilities(isJavascript = false, hasCategories = false),
+            yqpCapabilities(hasCategories = false),
         )
     }
 

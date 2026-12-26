@@ -23,9 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
@@ -98,7 +95,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
             Spacer(Modifier.height(8.dp))
         }
         if (vm.shelfTab == 1) {
-            item { HistorySection(vm) }
+            historyItems(vm)
         }
         if (vm.shelfTab == 0 && vm.shelf.isEmpty()) {
             item {
@@ -120,36 +117,21 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         if (vm.shelfTab == 0 && vm.shelf.isNotEmpty()) {
             item { SectionHead("我的书架", "${vm.shelf.size} 本") }
-            item {
-                // 网格嵌在 LazyColumn 里：固定高度按行数算
-                val rows = (vm.shelf.size + 2) / 3
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.height((rows * 214).dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    userScrollEnabled = false,
-                ) {
-                    items(vm.shelf, key = { it.key }, contentType = { "shelfBook" }) { item ->
+            // 真懒加载：一行3本为一个item，100本首帧只组合可见行（旧假网格全量组合）
+            items(vm.shelf.chunked(3), key = { row -> row.first().key }, contentType = { "shelfRow" }) { rowItems ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    rowItems.forEach { item ->
                         val book = item.toBook()
-                        Column(Modifier.clickable { vm.openDetail(book) }) {
+                        Column(Modifier.weight(1f).clickable { vm.openDetail(book) }) {
                             Cover(book, 104.dp, 136.dp, titleSize = 15, modifier = Modifier.fillMaxWidth().aspectRatio(104f / 136f))
                             Spacer(Modifier.height(7.dp))
                             Text(cleanBookTitle(book.title), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "第 ${item.chapterIndex + 1} 集 · ${(item.progress * 100).toInt()}%",
-                                color = Palette.Muted, fontSize = 11.sp,
-                            )
+                            Text("第 ${item.chapterIndex + 1} 集 · ${(item.progress * 100).toInt()}%", color = Palette.Muted, fontSize = 11.sp)
                             val newCount = vm.followNewCount(item.key)
-                            if (newCount > 0) {
-                                Text(
-                                    "更新 $newCount 集",
-                                    color = Palette.Primary, fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                            if (newCount > 0) Text("更新 $newCount 集", color = Palette.Primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

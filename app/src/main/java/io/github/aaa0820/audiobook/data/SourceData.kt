@@ -253,16 +253,6 @@ object SourceData {
         persist("audioCookieDomains", audioCookieDomains.joinToString(","))
     }
 
-    @Synchronized
-    fun hasCookiesFor(domains: List<String>): Boolean =
-        domains.any { domain ->
-            val clean = domain.removePrefix(".")
-            cookiesByDomain.any { (stored, list) ->
-                list.isNotEmpty() && (stored == clean || stored.endsWith(".$clean") ||
-                    clean.endsWith(".$stored"))
-            }
-        }
-
     /** 退出登录：清该源声明域名下的 Cookie 与账号状态 */
     @Synchronized
     fun clearCookiesFor(domains: List<String>) {

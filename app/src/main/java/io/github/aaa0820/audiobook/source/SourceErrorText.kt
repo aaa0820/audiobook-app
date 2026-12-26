@@ -13,7 +13,7 @@ import javax.net.ssl.SSLException
 /**
  * 源报错文案：只给用户看中文，不透传英文技术信息。
  *
- * 入口名（discover/search/details/resolveAudio/subtitles）映射中文；
+ * 入口名（discover/search/details/resolveAudio）映射中文；
  * IOException 按类型/关键词映射中文原因；源脚本抛的中文提示（如收费集）
  * 原样保留，英文脚本错误换成中文兜底。原始异常仍挂 cause 供日志排查。
  */
@@ -24,7 +24,6 @@ internal object SourceErrorText {
         "search" -> "搜索"
         "details" -> "详情"
         "resolveAudio" -> "播放"
-        "subtitles" -> "字幕"
         else -> "加载"
     }
 

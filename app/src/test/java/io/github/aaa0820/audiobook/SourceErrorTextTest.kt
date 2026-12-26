@@ -20,7 +20,6 @@ class SourceErrorTextTest {
         assertEquals("搜索", SourceErrorText.entryLabel("search"))
         assertEquals("详情", SourceErrorText.entryLabel("details"))
         assertEquals("播放", SourceErrorText.entryLabel("resolveAudio"))
-        assertEquals("字幕", SourceErrorText.entryLabel("subtitles"))
     }
 
     @Test

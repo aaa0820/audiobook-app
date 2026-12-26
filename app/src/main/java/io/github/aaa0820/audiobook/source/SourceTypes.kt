@@ -135,7 +135,7 @@ data class InstalledSource(
     val module: YqpModule,
     /** yqp（元气 .yqp）/ musicfree（MusicFree 插件 .js） */
     val format: String = "yqp",
-    /** 能力标签（搜索/播放/歌词/推荐/专辑/歌单/榜单/发现/详情），插件管理页展示 */
+    /** 能力标签（搜索/播放/推荐/专辑/歌单/榜单/发现/详情），插件管理页展示 */
     val capabilities: List<String> = emptyList(),
     val description: String? = null,
     /** 插件更新地址（MusicFree srcUrl 或导入链接），更新插件时重拉 */
