@@ -456,7 +456,8 @@ object SourceMapping {
      *  - 数组 [{start,end,text}]（startSec/endSec/begin/from、endSec/to、content/line 别名，
      *    时间可为数字秒或 "mm:ss.mmm" 字符串；条目也可为 [start,end,text] 数组）
      *  - {items|subtitles|lines|data:[...]}
-     *  - 纯文本：SRT/VTT 时间轴、LRC [mm:ss.xx]行、"mm:ss 文本" 行
+     *  - 纯文本：SRT/VTT 时间轴、LRC [mm:ss.xx]行、"mm:ss 文本" 行；
+     *    无时间戳整篇按段返回 startSec=-1（文稿 Plain 档）
      */
     fun parseSubtitles(raw: String): List<SubtitleLine> {
         val trimmed = raw.trim()
@@ -487,9 +488,18 @@ object SourceMapping {
         for (i in 0 until arr.length()) {
             when (val item = arr.opt(i)) {
                 is JSONObject -> {
-                    val start = subtitleTime(item, "start", "startSec", "begin", "from", "time")
+                    // 无时间字段 = 纯文本段落（文稿 Plain 档，startSec=-1 哨兵），
+                    // 不再落 0 秒冒充时间轴（旧行为会被可信检查整批丢弃）
+                    val hasTime = listOf("start", "startSec", "begin", "from", "time")
+                        .any { item.has(it) }
+                    val start = if (hasTime) {
+                        subtitleTime(item, "start", "startSec", "begin", "from", "time")
+                    } else {
+                        -1.0
+                    }
                     var end = subtitleTime(item, "end", "endSec", "to", "stop")
-                    if (end <= start) end = start + 3.0
+                    if (start >= 0 && end <= start) end = start + 3.0
+                    if (start < 0) end = -1.0
                     out += SubtitleLine(
                         startSec = start,
                         endSec = end,
@@ -530,6 +540,9 @@ object SourceMapping {
     private fun parseSubtitleText(text: String): List<SubtitleLine> {
         val rawLines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
         val out = mutableListOf<SubtitleLine>()
+        // 无时间戳纯文本行先收集：整篇没有时间轴时按段返回（文稿 Plain 档），
+        // 有时间轴时忽略（SRT 序号/杂行不混进字幕）
+        val plain = mutableListOf<String>()
         var i = 0
         while (i < rawLines.size) {
             val line = rawLines[i].trim()
@@ -554,11 +567,19 @@ object SourceMapping {
                 out += SubtitleLine(start, start + 3.0, cleanText(lrc.groupValues[2]))
                 continue
             }
-            val plain = PLAIN_TIME_LINE.find(line)
-            if (plain != null) {
-                val start = parseTimeSec(plain.groupValues[1])
-                out += SubtitleLine(start, start + 3.0, cleanText(plain.groupValues[2]))
+            val plainTime = PLAIN_TIME_LINE.find(line)
+            if (plainTime != null) {
+                val start = parseTimeSec(plainTime.groupValues[1])
+                out += SubtitleLine(start, start + 3.0, cleanText(plainTime.groupValues[2]))
+            } else {
+                plain += line
             }
+        }
+        if (out.isEmpty() && plain.isNotEmpty()) {
+            return io.github.aaa0820.audiobook.data.TranscriptLogic
+                .splitParagraphs(plain.joinToString("\n"))
+                .map { SubtitleLine(-1.0, -1.0, cleanText(it)) }
+                .filter { it.text.isNotBlank() }
         }
         // LRC/纯文本没有结束时间：用下一行开始时间收口（上限 +10 秒）
         val sorted = out.sortedBy { it.startSec }

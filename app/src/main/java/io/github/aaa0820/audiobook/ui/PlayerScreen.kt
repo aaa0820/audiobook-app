@@ -63,6 +63,14 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.Close
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import io.github.aaa0820.audiobook.data.TranscriptDowngradeReason
+import io.github.aaa0820.audiobook.data.TranscriptKind
+import io.github.aaa0820.audiobook.data.TranscriptLogic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,6 +102,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -297,7 +306,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     }
     val chapter = vm.currentChapter
     val nextChapter = vm.currentChapters.getOrNull(vm.player.chapterIndex + 1)
+    // 封面增强（借封面/超分）：进播放页后台跑，先显原图，好了覆盖层换上
+    LaunchedEffect(book.coverKey) { vm.ensureCoverEnhanced(book) }
+    val enhancedCover = vm.enhancedCover?.takeIf { it.bookId == book.coverKey }
     var panel by remember { mutableStateOf(Panel.None) }
+    // 文稿全屏层（主入口：经典功能行/简洁…里；字幕行点击也进，不加重复入口）
+    var showTranscript by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState()
     // 封面动态取色同源派生（用户 2026-12-24 定）：背景压深 0.55；
     // 全部弹层（章节/倍速/定时）底压深 0.38 与背景分层，
@@ -321,6 +335,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             SimplePlayerContent(
                 vm = vm, book = book, chapter = chapter, nextChapter = nextChapter,
                 baseColor = baseColor, coverColors = coverColors, onPanel = { panel = it },
+                onTranscript = { showTranscript = true },
             )
         } else Column(Modifier.fillMaxSize()) {
             // 上半：封面全宽贴边约屏高 50%（照参考图量），下沿渐变融入取色深底。
@@ -356,6 +371,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             },
                             contentDescription = book.title,
                             contentScale = ContentScale.Crop,
+                            // 默认 Low 双线性拉小图发糊；Medium 采样更锐（零缓存影响）
+                            filterQuality = FilterQuality.Medium,
                             modifier = Modifier.fillMaxSize(),
                             onError = { baseFailed = true },
                         )
@@ -363,10 +380,11 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     // 上层大图：第 1 次升大图；失败回退原图绕缓存（升尺寸后部分图床 404）
                     val coverModel = remember(book.coverUrl, coverAttempt) {
                         if (coverAttempt == 0) {
-                            coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 1080)
+                            coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 1080, sharpen = true)
                                 .newBuilder().crossfade(200).build()
                         } else {
-                            coverRequest(context, book, book.coverUrl, coverAttempt)
+                            // 回退原图多为小图，同样锐化（大图在 Transformation 内自动跳过）
+                            coverRequest(context, book, book.coverUrl, coverAttempt, sharpen = true)
                         }
                     }
                     androidx.compose.runtime.key(coverAttempt) {
@@ -374,6 +392,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             model = coverModel,
                             contentDescription = book.title,
                             contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
                             modifier = Modifier.fillMaxSize(),
                             onError = {
                                 if (coverAttempt < 2) coverAttempt++
@@ -381,6 +400,19 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             },
                         )
                     }
+                }
+                // 增强封面覆盖层（借到的大图/超分图）：好了淡入盖上，失败不显
+                if (enhancedCover != null) {
+                    val context = LocalContext.current
+                    AsyncImage(
+                        model = remember(enhancedCover) {
+                            enhancedCoverRequest(context, vm, book, enhancedCover)
+                        },
+                        contentDescription = book.title,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Medium,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
                 // 顶部轻压保状态栏可读；下沿渐变融入深底（参考图封面与底色无硬边）
                 Box(
@@ -423,29 +455,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                     Spacer(Modifier.height(6.dp))
                 }
-                // 换源候选（原「更多」里，按钮删后放失败提示下）：有候选才显示，可点选同集续播
-                if (vm.switchingSource || vm.switchCandidates.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("换源", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                        if (vm.switchingSource) {
-                            Text("正在找其他源…", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
-                        }
-                        vm.switchCandidates.forEach { candidate ->
-                            Box(
-                                Modifier.clip(RoundedCornerShape(999.dp))
-                                    .background(Color.White.copy(alpha = 0.14f))
-                                    .clickable { vm.manualSwitchSource(candidate) }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                            ) {
-                                Text(candidate.sourceName, color = Palette.HomeGoldLight, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
+                // 换源候选行已删（2026-12-26 用户「这些不显示，后台直接换」）：
+                // 播放失败后台自动换源，成功只有短暂轻提示，不占布局
                 // 只保留书名和章节名（用户 2026-12-24）：第一行书名大字，
                 // 第二行章节名，标签/作者/演播行全删；收藏标删（功能行已有加入书架）。
                 // 两行居中（用户 2026-12-25「把字体放到中间」）；再往下移 14dp、
@@ -479,6 +490,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         subtitle,
                         color = Color.White.copy(alpha = 0.92f), fontSize = 16.sp,
                         lineHeight = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { showTranscript = true },
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -529,6 +541,11 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         label = "目录",
                         active = false,
                     ) { panel = Panel.Chapters }
+                    PlayerLabeledTool(
+                        icon = Icons.Rounded.Article,
+                        label = "文稿",
+                        active = false,
+                    ) { showTranscript = true }
                     val inShelf = vm.isInShelf(book.id)
                     PlayerLabeledTool(
                         icon = if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -596,6 +613,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
             }
+        }
+        // 文稿全屏层：盖住播放页，返回/关闭回播放页，播放不中断
+        if (showTranscript) {
+            TranscriptOverlay(
+                vm = vm, book = book, chapter = chapter,
+                bgColor = bgColor, accent = sheetAccent,
+                onClose = { showTranscript = false },
+            )
         }
         // 跳过轻提示：可撤销，5 秒自动消失
         val notice = vm.skipNotice
@@ -948,6 +973,25 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         Spacer(Modifier.height(8.dp))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { panel = Panel.None; showTranscript = true }
+                                .padding(vertical = 14.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Article,
+                                contentDescription = null, tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text("文稿", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "整章逐句",
+                                color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                            )
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .clickable { panel = Panel.AudioFx }
                                 .padding(vertical = 14.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1034,6 +1078,7 @@ private fun SimplePlayerContent(
     baseColor: Color,
     coverColors: List<Color>,
     onPanel: (Panel) -> Unit,
+    onTranscript: () -> Unit = {},
 ) {
     // 简洁页克制动态取色（2026-12-26 用户点醒：听音乐每首歌都变，听书几百章
     // 都不变，要耐看）：背景深 neutral 为主、封面色低饱和晕染（饱和度≤0.18、
@@ -1122,29 +1167,7 @@ private fun SimplePlayerContent(
                     color = muted, fontSize = 12.sp, maxLines = 1,
                 )
             }
-            // 换源候选与经典页同入口：有候选才显示
-            if (vm.switchingSource || vm.switchCandidates.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("换源", color = muted, fontSize = 12.sp)
-                    if (vm.switchingSource) {
-                        Text("正在找其他源…", color = muted, fontSize = 12.sp)
-                    }
-                    vm.switchCandidates.forEach { candidate ->
-                        Box(
-                            Modifier.clip(RoundedCornerShape(999.dp))
-                                .background(fg.copy(alpha = 0.12f))
-                                .clickable { vm.manualSwitchSource(candidate) }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                        ) {
-                            Text(candidate.sourceName, color = fg, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
+            // 换源候选行已删（同经典页）：后台直接换，封面锚点不被候选行顶下去
             // 封面顶距锚定原图比例（2026-12-26 真机封面顶约254dp、原图185dp≈屏高23.1%）：
             // 原弹性权重随屏高比例漂移把封面往下推；现按屏高23.1%锚定，
             // 减状态栏约24+顶距30+标题块约50，多余高度全放封面下方字幕区吸收
@@ -1186,9 +1209,9 @@ private fun SimplePlayerContent(
                         var coverAttempt by remember(targetBook.coverUrl) { mutableIntStateOf(0) }
                         val coverModel = remember(targetBook.coverUrl, coverAttempt) {
                             if (coverAttempt == 0) {
-                                coverRequest(context, targetBook, upgradeCoverUrl(targetBook.coverUrl), 0, sizePx = 1080)
+                                coverRequest(context, targetBook, upgradeCoverUrl(targetBook.coverUrl), 0, sizePx = 1080, sharpen = true)
                             } else {
-                                coverRequest(context, targetBook, targetBook.coverUrl, coverAttempt)
+                                coverRequest(context, targetBook, targetBook.coverUrl, coverAttempt, sharpen = true)
                             }
                         }
                         androidx.compose.runtime.key(coverAttempt) {
@@ -1196,6 +1219,7 @@ private fun SimplePlayerContent(
                                 model = coverModel,
                                 contentDescription = targetBook.title,
                                 contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.Medium,
                                 modifier = Modifier.fillMaxSize(),
                                 onError = {
                                     if (coverAttempt < 1) coverAttempt++
@@ -1203,6 +1227,20 @@ private fun SimplePlayerContent(
                                 },
                             )
                         }
+                    }
+                    // 增强封面覆盖层（借到的大图/超分图），同经典页
+                    val enhanced = vm.enhancedCover?.takeIf { it.bookId == targetBook.coverKey }
+                    if (enhanced != null) {
+                        val context = LocalContext.current
+                        AsyncImage(
+                            model = remember(enhanced) {
+                                enhancedCoverRequest(context, vm, targetBook, enhanced)
+                            },
+                            contentDescription = targetBook.title,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
                 }
             }
@@ -1215,6 +1253,7 @@ private fun SimplePlayerContent(
                     Text(
                         line, color = fg, fontSize = 15.sp, lineHeight = 21.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { onTranscript() },
                     )
                 }
                 vm.nextSubtitle?.let { next ->
@@ -1623,7 +1662,8 @@ private fun PlayerLabeledTool(
 ) {
     val tint = if (active) Color.White else Color.White.copy(alpha = 0.65f)
     Column(
-        Modifier.width(48.dp).clip(RoundedCornerShape(12.dp))
+        // 经典功能行 7 入口（含文稿）：44dp×7=308dp 塞进 320dp 内容宽不挤标签
+        Modifier.width(44.dp).clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1772,6 +1812,29 @@ internal fun chapterSheetInitialPosition(currentPos: Int): Pair<Int, Int> {
 private fun trimSpeed(s: Float): String =
     if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()
 
+/**
+ * 增强封面请求：借来的图请求头 Referer 跟随借出源（传候选书页），
+ * 超分图吃本地 WebP 文件。淡入 300ms 盖住原图，不闪。
+ */
+private fun enhancedCoverRequest(
+    context: android.content.Context,
+    vm: AppViewModel,
+    book: Book,
+    entry: io.github.aaa0820.audiobook.data.CoverEnhanceEntry,
+): ImageRequest = when (entry.kind) {
+    io.github.aaa0820.audiobook.data.CoverEnhanceKind.Borrowed ->
+        coverRequest(
+            context,
+            book.copy(coverUrl = entry.url, bookUrl = entry.refererBookUrl),
+            entry.url, 0, sizePx = 1080,
+        ).newBuilder().crossfade(300).build()
+    else -> ImageRequest.Builder(context)
+        .data(vm.enhancedCoverFile(entry))
+        .size(1080, 1080)
+        .crossfade(300)
+        .build()
+}
+
 /** 倍速徽标文案：一位小数（1.0/1.2 照参考图），1.25 这类保留原值不四舍五入 */
 private fun speedBadgeText(s: Float): String =
     if (kotlin.math.abs(s * 10 - kotlin.math.round(s * 10)) < 0.001f) {
@@ -1781,19 +1844,96 @@ private fun speedBadgeText(s: Float): String =
     }
 
 /**
- * 封面升大图：喜马拉雅 xmcdn 图床带尺寸参数（columns/rows 或 _290x290），
- * 统一升到 1080，避免 290px 小图铺满全屏发糊；其他图床原样。
+ * 封面升大图（2026-12-26 实测各源图床后补全规则）：
+ * 播放页封面宽 ~912px、详情 104×148dp 需 ~444px，290px 小图拉满发糊。
+ * 升大图失败时调用方已有回退原图机制（播放页 coverAttempt、Cover attempt），
+ * 故这里可激进改 URL。无尺寸 token 的普通 URL 原样返回（听友/275/听书网
+ * 400px/有听网 ~300px 无大图可拿，原图即上限，靠播放页小图锐化补）。
  */
 internal fun upgradeCoverUrl(url: String): String {
-    // 不限图床：尺寸 token 一律升 1080（xmcdn columns/rows、_290x290、?w=&h= 等）。
+    val host = coverUrlHost(url)
+
+    // 喜马 xmcdn：! 后缀整体换 1080 JPEG（实测 290→1080×1080、124KB；
+    // magick=png 版 1.21MB 故固定 jpg）。覆盖 columns=290、详情 coverLarge
+    // 的 !name=large 形态（旧规则不认、详情覆盖列表封面降级 290 小图）；
+    // 无后缀（发现页 1779 原图）追加同后缀，1080 足够且省流量。
+    if (host == "xmcdn.com" || host.endsWith(".xmcdn.com")) {
+        val base = url.substringBefore('!').substringBefore('?')
+        return "$base!op_type=3&columns=1080&rows=1080&magick=jpg"
+    }
+
+    var result = url
+    var sizeHit = false
+
+    // 书音FM 酷我：img2.kuwo.cn/star/albumcover/240/ → /700/ 实测 700×700；
+    // 已是 ≥700 的档位不降级
+    if (host == "kuwo.cn" || host.endsWith(".kuwo.cn")) {
+        result = result.replace(Regex("(albumcover/)\\d+(/)")) { m ->
+            val tier = m.value.removePrefix("albumcover/").removeSuffix("/").toIntOrNull() ?: 0
+            if (tier in 1 until 700) {
+                sizeHit = true
+                "${m.groupValues[1]}700${m.groupValues[2]}"
+            } else {
+                m.value
+            }
+        }
+    }
+
+    // 哔哩 hdslb：剥 @320w_200h_1c 类后缀回原图（实测原图可达 1920 宽）
+    if (host == "hdslb.com" || host.endsWith(".hdslb.com")) {
+        val stripped = result.replace(Regex("@\\d+w(?:_\\d+h)?[^?#]*"), "")
+        if (stripped != result) sizeHit = true
+        result = stripped
+    }
+
+    // 腾讯云 COS / 七牛 imageView2：/w/290/h/290 → /w/1080/h/1080，
+    // 顺带 /q/75 → /q/90（只升不降）
+    if (result.contains("imageView2")) {
+        val upgraded = result
+            .replace(Regex("(/w/)\\d+"), "$1" + "1080")
+            .replace(Regex("(/h/)\\d+"), "$1" + "1080")
+        if (upgraded != result) sizeHit = true
+        result = upgraded
+        if (sizeHit) {
+            result = result.replace(Regex("(/q/)\\d+")) { m ->
+                val q = m.value.removePrefix("/q/").toIntOrNull() ?: 90
+                if (q < 90) "${m.groupValues[1]}90" else m.value
+            }
+        }
+    }
+
+    // 通用尺寸 token（不限图床）：columns/rows、_290x290、?w=&h= 一律升 1080。
     // 原先只认 xmcdn.com，封面来自其他源/无尺寸参数时原样返回、与列表同 URL
     // 命中小图缓存，是真机内缩卡的诱因之一。
-    return url
+    val generic = result
         .replace(Regex("columns=\\d+"), "columns=1080")
         .replace(Regex("rows=\\d+"), "rows=1080")
         .replace(Regex("([_/!\\-])\\d+x\\d+(?=[./?&#]|$)"), "$1" + "1080x1080")
         .replace(Regex("([?&](?:w|width)=)\\d+"), "$1" + "1080")
         .replace(Regex("([?&](?:h|height)=)\\d+"), "$1" + "1080")
+    if (generic != result) sizeHit = true
+    result = generic
+
+    // 命中尺寸时顺带把压缩质量升到 90（?q=75 / &quality=80，只升不降）；
+    // 未命中尺寸的普通 URL 不动，避免无谓改 URL 破坏签名/缓存
+    if (sizeHit) {
+        result = result.replace(Regex("([?&](?:q|quality)=)(\\d+)")) { m ->
+            val q = m.groupValues[2].toIntOrNull() ?: 90
+            if (q < 90) "${m.groupValues[1]}90" else m.value
+        }
+    }
+    return result
+}
+
+/** 取 URL host（小写、去端口/userinfo），无 scheme 时返回空串 */
+private fun coverUrlHost(url: String): String {
+    val afterScheme = url.substringAfter("://", "")
+    if (afterScheme.isEmpty()) return ""
+    return afterScheme
+        .substringBefore('/').substringBefore('?').substringBefore('#')
+        .substringAfterLast('@')
+        .substringBefore(':')
+        .lowercase()
 }
 
 /**
@@ -1836,4 +1976,290 @@ private fun SimpleGradientBackground(coverColors: List<Color>, playing: Boolean)
             )
         },
     )
+}
+
+/**
+ * 文稿全屏层（2026-12-26 用户「加文稿」+共用文稿层）：整章逐句/逐段滚动。
+ * Timed 档当前句高亮跟随自动滚动、点句跳转；Plain 档按段显示无高亮跳转；
+ * 本源无文稿时向其他已装免费源借同书同章（顶部标注借出来源，时长
+ * 校准不过降纯文本并说明），借不到如实显示都没找到。
+ * 长按复制，字号 A-/A+ 持久化。用户手动拖动后暂停跟随，
+ * 点「回到当前句」恢复。底部保留播放/暂停+时间。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TranscriptOverlay(
+    vm: AppViewModel,
+    book: Book,
+    chapter: Chapter?,
+    bgColor: Color,
+    accent: Color,
+    onClose: () -> Unit,
+) {
+    BackHandler { onClose() }
+    // 进页/切集拉文稿（付费源进页才拉计一次，缓存命中不拉，见 VM）
+    LaunchedEffect(book.id, vm.player.chapterIndex) { vm.openTranscript() }
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) { delay(1500); copied = false }
+    }
+    val fontSp = vm.settings.transcriptFontSp
+    val kind = vm.transcriptKind
+    val timed = remember(vm.transcriptLines.toList()) {
+        TranscriptLogic.timedLines(vm.transcriptLines)
+    }
+    val currentIdx = if (kind == TranscriptKind.Timed) {
+        TranscriptLogic.currentIndex(timed, vm.player.positionSec.toDouble())
+    } else {
+        -1
+    }
+    val listState = rememberLazyListState()
+    var follow by remember(book.id, vm.player.chapterIndex) { mutableStateOf(true) }
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) follow = false }
+    // 跟随滚动：当前句滚到视口约 1/3 处（负 offset 露出上方两句上下文）
+    LaunchedEffect(currentIdx, follow) {
+        if (follow && currentIdx >= 0) {
+            listState.animateScrollToItem(currentIdx, scrollOffset = -160)
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().background(bgColor)
+            .windowInsetsPadding(WindowInsets.displayCutout)
+            .padding(horizontal = 22.dp)
+            .padding(top = 14.dp, bottom = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.Rounded.Close, contentDescription = "关闭文稿",
+                    tint = Color.White, modifier = Modifier.size(26.dp),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "文稿", color = Color.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    stripChapterBookPrefix(
+                        book.title,
+                        chapter?.title ?: vm.playerChapterTitle
+                            .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
+                    ),
+                    color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (copied) {
+                Text(
+                    "已复制", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
+            Text(
+                "A−", color = Color.White, fontSize = 15.sp,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable { vm.setTranscriptFontSp(fontSp - 1) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "A+", color = Color.White, fontSize = 17.sp,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable { vm.setTranscriptFontSp(fontSp + 1) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        // 借稿来源小字：借自其他源才显示；降级纯文本时说明原因不假装能点跳
+        val fromSource = vm.transcriptFromSource
+        if (fromSource != null && !vm.transcriptLoading) {
+            Text(
+                when (vm.transcriptDowngradeReason) {
+                    TranscriptDowngradeReason.DurationMismatch ->
+                        "借自$fromSource，版本时长不一致按纯文本显示"
+                    TranscriptDowngradeReason.UnknownDuration ->
+                        "借自$fromSource，演播版本不同且无时长可校准，按纯文本显示"
+                    else -> "文稿来自 $fromSource"
+                },
+                color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 48.dp, top = 2.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                vm.transcriptLoading -> Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        if (vm.transcriptBorrowing) {
+                            "正在向其他源借文稿…"
+                        } else {
+                            "正在拉文稿…"
+                        },
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 14.sp,
+                    )
+                }
+                kind == TranscriptKind.Empty -> Column(
+                    Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Article, contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.4f),
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "本源和其他源都没找到本章文稿",
+                        color = Color.White, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "已向其他已装的免费源借过同书同章文稿，都没有。" +
+                            "付费源不自动借（防扣积分），换一本或等源更新可能有。",
+                        color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                        textAlign = TextAlign.Center, lineHeight = 20.sp,
+                    )
+                }
+                kind == TranscriptKind.Plain -> {
+                    val paragraphs = TranscriptLogic.plainParagraphs(vm.transcriptLines)
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        item {
+                            Text(
+                                "纯文本稿（无时间轴，不能点句跳转）",
+                                color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp,
+                                modifier = Modifier.padding(bottom = 12.dp),
+                            )
+                        }
+                        items(paragraphs) { paragraph ->
+                            Text(
+                                paragraph,
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = fontSp.sp,
+                                lineHeight = (fontSp * 1.65f).sp,
+                                modifier = Modifier.fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            clipboard.setText(AnnotatedString(paragraph))
+                                            copied = true
+                                        },
+                                    )
+                                    .padding(vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+                else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    items(timed.size) { index ->
+                        val line = timed[index]
+                        val isCurrent = index == currentIdx
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isCurrent) {
+                                        Color.White.copy(alpha = 0.13f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        follow = true
+                                        vm.seek(line.startSec.toFloat())
+                                    },
+                                    onLongClick = {
+                                        clipboard.setText(AnnotatedString(line.text))
+                                        copied = true
+                                    },
+                                )
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                        ) {
+                            Text(
+                                fmtTime(line.startSec.toInt()),
+                                color = if (isCurrent) {
+                                    Color.White.copy(alpha = 0.85f)
+                                } else {
+                                    Color.White.copy(alpha = 0.38f)
+                                },
+                                fontSize = 12.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                modifier = Modifier.width(52.dp).padding(top = 3.dp),
+                            )
+                            Text(
+                                line.text,
+                                color = if (isCurrent) {
+                                    Color.White
+                                } else {
+                                    Color.White.copy(alpha = 0.62f)
+                                },
+                                fontSize = fontSp.sp,
+                                lineHeight = (fontSp * 1.55f).sp,
+                                fontWeight = if (isCurrent) {
+                                    FontWeight.SemiBold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+            if (kind == TranscriptKind.Timed && !follow && currentIdx >= 0) {
+                Text(
+                    "回到当前句",
+                    color = Color.White, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent)
+                        .clickable { follow = true }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        // 底部播放控制：看文稿不中断听，暂停/续播+进度时间
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { vm.togglePlay() }) {
+                Icon(
+                    if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (vm.player.playing) "暂停" else "播放",
+                    tint = Color.White, modifier = Modifier.size(34.dp),
+                )
+            }
+            Text(
+                "${fmtTime(vm.player.positionSec)} / ${fmtTime(vm.player.durationSec)}",
+                color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            Spacer(Modifier.weight(1f))
+            if (kind == TranscriptKind.Timed) {
+                Text(
+                    "点句跳转 · 长按复制",
+                    color = Color.White.copy(alpha = 0.4f), fontSize = 12.sp,
+                )
+            }
+        }
+    }
 }

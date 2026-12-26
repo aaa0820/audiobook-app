@@ -2,6 +2,7 @@ package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.player.PrefetchCache
+import io.github.aaa0820.audiobook.source.MusicFreeEngine
 import io.github.aaa0820.audiobook.source.SourceMapping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -41,9 +42,52 @@ class AudioQualityTest {
         assertEquals("源默认", noQ.actualQuality)
     }
 
+    @Test fun qualityMemoryPromotesLastSuccess() {
+        // 记住档提前、兜底顺序保留；无记忆/记住档即首选/不在顺序里都原样
+        val order = AudioQuality.Lossless.musicFreeOrder // super,high,standard,low
+        assertEquals(
+            listOf("standard", "super", "high", "low"),
+            MusicFreeEngine.qualityOrderWithMemory(order, "standard"),
+        )
+        assertEquals(order, MusicFreeEngine.qualityOrderWithMemory(order, null))
+        assertEquals(order, MusicFreeEngine.qualityOrderWithMemory(order, "super"))
+        assertEquals(order, MusicFreeEngine.qualityOrderWithMemory(order, "ultra"))
+    }
+
+    @Test fun qualityMemoryLifecycle() {
+        val memory = MusicFreeEngine.QualityMemory(maxHits = 2)
+        val order = AudioQuality.Lossless.musicFreeOrder
+        // 首次 super/high 失败落 standard：记住，下次 standard 首试
+        memory.record("src|Lossless", order, "standard")
+        assertEquals("standard", memory.orderFor("src|Lossless", order).first())
+        // 按源+档位分键：别的源/别的档位不受影响
+        assertEquals(order, memory.orderFor("other|Lossless", order))
+        assertEquals(
+            AudioQuality.Standard.musicFreeOrder,
+            memory.orderFor("src|Standard", AudioQuality.Standard.musicFreeOrder),
+        )
+        // 命中 maxHits 次后失效重探原顺序（防锁死低档）
+        memory.record("src|Lossless", order, "standard")
+        assertEquals("standard", memory.orderFor("src|Lossless", order).first())
+        memory.record("src|Lossless", order, "standard")
+        assertEquals(order, memory.orderFor("src|Lossless", order))
+        // 首选档成功清记忆；成功档换了更新记忆
+        memory.record("src|Lossless", order, "high")
+        assertEquals("high", memory.orderFor("src|Lossless", order).first())
+        memory.record("src|Lossless", order, "super")
+        assertEquals(order, memory.orderFor("src|Lossless", order))
+        // 顺序外的成功值不记
+        memory.record("src|Lossless", order, "ultra")
+        assertEquals(order, memory.orderFor("src|Lossless", order))
+    }
+
     @Test fun wiring() {
         val mf = src("source/MusicFreeEngine.kt")
         assertTrue(mf.contains("quality.musicFreeOrder"))
+        // 音质记忆接线：按源+档位分键、成功后记录
+        assertTrue(mf.contains("val memoryKey = source.key + \"|\" + quality.name"))
+        assertTrue(mf.contains("qualityMemory.orderFor(memoryKey, quality.musicFreeOrder)"))
+        assertTrue(mf.contains("qualityMemory.record(memoryKey, quality.musicFreeOrder, successQuality)"))
         assertTrue(mf.contains("quality: qualities[i]"))
         assertTrue(mf.contains("\"super\" -> \"无损\""))
         val qjs = src("source/QuickJsSourceEngine.kt")

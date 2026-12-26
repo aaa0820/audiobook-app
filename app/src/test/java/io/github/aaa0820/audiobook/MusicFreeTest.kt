@@ -4,10 +4,12 @@ import io.github.aaa0820.audiobook.source.MusicFreeEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 
 /**
  * MusicFree 运行时纯逻辑自测：rawLrc 解析、item->Book/Chapter 映射、
@@ -346,6 +348,83 @@ class MusicFreeTest {
             MusicFreeEngine.splitSelectorGroups("li:not(.x, .y)"),
         )
         assertTrue(MusicFreeEngine.splitSelectorGroups("").isEmpty())
+    }
+
+    /* ---------------- 插件常驻（起播优化） ---------------- */
+
+    @Test
+    fun residentCacheLruEviction() {
+        val cache = MusicFreeEngine.ResidentCache<String>(3)
+        assertTrue(cache.put("a", "A").isEmpty())
+        assertTrue(cache.put("b", "B").isEmpty())
+        assertTrue(cache.put("c", "C").isEmpty())
+        // get 刷新顺序：a 变最新，塞 d 淘汰最久没用的 b
+        assertEquals("A", cache.get("a"))
+        assertEquals(listOf("B"), cache.put("d", "D"))
+        assertEquals(3, cache.size)
+        assertNull(cache.get("b"))
+        // 同 key 替换返回旧实例供 close
+        assertEquals(listOf("A"), cache.put("a", "A2"))
+        // remove 只删同实例，防误删新装入的
+        assertFalse(cache.remove("a", "A"))
+        assertTrue(cache.remove("a", "A2"))
+        assertNull(cache.get("a"))
+    }
+
+    @Test
+    fun scriptHashStableAndDistinct() {
+        val script = "module.exports = { platform: 'x' };"
+        assertEquals(
+            MusicFreeEngine.scriptHash(script),
+            MusicFreeEngine.scriptHash(script),
+        )
+        assertTrue(
+            MusicFreeEngine.scriptHash(script) !=
+                MusicFreeEngine.scriptHash("$script // 更新一版"),
+        )
+        assertEquals(64, MusicFreeEngine.scriptHash(script).length)
+    }
+
+    @Test
+    fun invokeCodeResetsPerCallState() {
+        val code = MusicFreeEngine.buildInvokeCode(
+            """{"op":"resolveAudio","item":{"id":"c1"}}""",
+            """{"token":"t"}""",
+        )
+        // args/userVariables 注入 + 每调用状态重置 + 入口触发
+        assertTrue(code.contains("\"op\":\"resolveAudio\""))
+        assertTrue(code.contains("env.userVariables = nextVars"))
+        assertTrue(code.contains("__mfTimers = []"))
+        assertTrue(code.contains("__mfHostCalls = 0"))
+        assertTrue(code.contains("__mfState = { state: \"pending\""))
+        assertTrue(code.contains("__mfInvoke()"))
+        // 全局被改坏自检标记（Kotlin 侧据此淘汰重建重试）
+        assertTrue(code.contains("__mfResidentStale"))
+    }
+
+    @Test
+    fun residentWiring() {
+        val mf = File(
+            "src/main/java/io/github/aaa0820/audiobook/source/MusicFreeEngine.kt",
+        ).readText()
+        // 常驻键 = source.key + 脚本哈希；probe（source=null）不常驻
+        assertTrue(mf.contains("source?.let { it.key + \"|\" + scriptHash(script) }"))
+        assertTrue(mf.contains("ResidentCache<Resident>(MAX_RESIDENT)"))
+        assertTrue(mf.contains("private const val MAX_RESIDENT = 3"))
+        // __hostCall 读可变 session 引用，每调用切换
+        assertTrue(mf.contains("val active = resident.session"))
+        assertTrue(mf.contains("resident.session = session"))
+        // settled 报错保留、其余淘汰：keepResident 分级 + finally 淘汰 close
+        assertTrue(mf.contains("class SettledPluginException"))
+        assertTrue(mf.contains("catch (e: SettledPluginException)"))
+        assertTrue(mf.contains("if (cacheKey == null || !keepResident)"))
+        // stale 自愈重试只在复用实例上
+        assertTrue(mf.contains("if (!reused || cacheKey == null || !isStaleResidentError(t)) throw t"))
+        // driver 定义/入口分离：不再拼 args 占位，入口带代次守卫
+        assertFalse(mf.contains("__MF_ARGS_JSON__"))
+        assertTrue(mf.contains("function __mfInvoke()"))
+        assertTrue(mf.contains("gen !== __mfGen"))
+        assertTrue(mf.contains("var __mfArgs = {};"))
     }
 
     @Test

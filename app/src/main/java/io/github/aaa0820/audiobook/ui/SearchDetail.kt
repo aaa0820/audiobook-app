@@ -786,7 +786,7 @@ fun DetailContent(
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.Top) {
                         // 量图对齐：封面104×148dp（参考图封面占屏宽约29%、高约1.42倍宽）
-                        Cover(book, 104.dp, 148.dp, titleSize = 15, cornerRadius = 12.dp)
+                        Cover(book, 104.dp, 148.dp, titleSize = 15, cornerRadius = 12.dp, upgrade = true)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(

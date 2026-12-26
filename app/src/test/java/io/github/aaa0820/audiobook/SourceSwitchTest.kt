@@ -3,6 +3,7 @@ package io.github.aaa0820.audiobook
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.data.episodeNumber
+import io.github.aaa0820.audiobook.data.keepOriginalDisplay
 import io.github.aaa0820.audiobook.data.matchChapterIndex
 import io.github.aaa0820.audiobook.data.matchSameBook
 import io.github.aaa0820.audiobook.data.normalizeBookTitle
@@ -46,6 +47,39 @@ class SourceSwitchTest {
         assertEquals(1234, episodeNumber("第一千二百三十四集"))
         assertEquals(1, episodeNumber("001 牢狱之灾"))
         assertNull(episodeNumber("序章"))
+    }
+
+    @Test
+    fun switchKeepsOriginalCoverAndTitle() {
+        // 只换音频来源：封面/书名/作者/演播保留原书，播放字段用新源
+        val original = book("大奉打更人", author = "卖报小郎君", narrator = "芊微", count = 1754)
+            .copy(id = "ximalaya|47517749", sourceKey = "ximalaya",
+                bookUrl = "47517749", coverUrl = "https://img/orig.jpg", coverColor = 0xFF112233)
+        val switched = book("大奉打更人（芊微演播）", author = "别人", narrator = "别人", count = 1700)
+            .copy(id = "shuyin|99", sourceKey = "shuyin",
+                bookUrl = "99", coverUrl = "https://img/new.jpg", coverColor = 0xFF445566)
+        val merged = keepOriginalDisplay(original, switched)
+        assertEquals("大奉打更人", merged.title)
+        assertEquals("卖报小郎君", merged.author)
+        assertEquals("芊微", merged.narrator)
+        assertEquals("https://img/orig.jpg", merged.coverUrl)
+        assertEquals(0xFF112233, merged.coverColor)
+        // 音频来源字段是新源的
+        assertEquals("shuyin|99", merged.id)
+        assertEquals("shuyin", merged.sourceKey)
+        assertEquals("99", merged.bookUrl)
+        assertEquals(1700, merged.chapterCount)
+        // 借封面/超分缓存按原书走，不重置
+        assertEquals(original.id, merged.coverKey)
+        // 连续再换源：封面身份仍是最初那本书，不被中间源覆盖
+        val third = book("大奉打更人", count = 1600)
+            .copy(id = "tingyou|7", sourceKey = "tingyou", coverUrl = "https://img/third.jpg")
+        val merged2 = keepOriginalDisplay(merged, third)
+        assertEquals("https://img/orig.jpg", merged2.coverUrl)
+        assertEquals(original.id, merged2.coverKey)
+        assertEquals("tingyou", merged2.sourceKey)
+        // 未换源的书 coverKey 就是自身 id
+        assertEquals(original.id, original.coverKey)
     }
 
     @Test

@@ -52,6 +52,19 @@ import javax.crypto.spec.SecretKeySpec
  *    不干等满超时。真机验证点见交付报告（本机无 SDK 未跑 QuickJS）。
  *  - 脚本存 source.packagePath 指向的 .js 文件（非 zip，scriptPath 为 null），
  *    上限 1MB；内存 64MB、栈 256KB、超时 details 180s 其余 90s（probe 30s）
+ *  - 插件常驻（2026-12-26 起播优化，照 MusicFree 本体插件常驻 Hermes）：
+ *    按 source.key+脚本哈希缓存 QuickJs 实例（LRU 上限 3），首次 evaluate
+ *    prelude+插件+driver 定义，后续只 evaluate 小段入口调用（注入 args、
+ *    重置 __mfState/__mfTimers/__mfHostCalls、更新 env.userVariables，
+ *    __hostCall 读可变 session 引用每调用切换）。插件全局状态跨调用保留
+ *    与本体一致。probe（source=null）不常驻、一次性实例用完关。
+ *    失败分级：插件已 settled 报错保留实例（状态可信）；超时/取消/卡死/
+ *    native 异常/状态异常淘汰重建，下次调用自愈；复用时入口自检发现
+ *    全局被插件改坏（__mfResidentStale）当场淘汰重建重试一次（入口未跑、
+ *    无宿主调用，付费源也不多扣）。
+ *  - 音质档记忆：记住某源某档位上次成功 quality，下次提前到 qualities
+ *    首位（兜底顺序保留），少串行试档=少网络请求（付费源少试档少扣分）；
+ *    记忆命中 10 次后失效重探原顺序，避免某集只有低档把后续集锁死低档。
  *
  * 数据透传：Book.bookUrl / Chapter.url 存原始 item JSON 字符串、urlAsIs=true，
  * details/resolveAudio/subtitles 时解析 JSON 传回插件（插件取址要 id 之外的
@@ -77,6 +90,14 @@ object MusicFreeEngine {
     // 单线程优先级队列：详情/点集取址插队，后台预取垫底（见 JsPriority）
     private val dispatcher = PriorityDispatcher("musicfree-js")
     private val scriptCache = ConcurrentHashMap<String, String>()
+
+    // 常驻插件实例 LRU：只在 dispatcher 单线程内访问（runPlugin 的
+    // withContext(dispatcher) 块），天然串行，无需加锁；淘汰的实例
+    // 也在该线程 close。key = source.key + 脚本内容哈希，脚本更新自动换新。
+    private val residentCache = ResidentCache<Resident>(MAX_RESIDENT)
+
+    // 音质档记忆：key = source.key + 用户档位，值 = 上次成功 quality
+    private val qualityMemory = QualityMemory()
 
     /** 编译探测元信息+能力标签；失败抛中文 IllegalStateException */
     suspend fun probe(script: String): Meta {
@@ -257,6 +278,10 @@ object MusicFreeEngine {
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ): AudioSource {
         val item = parseItemJson(chapter.url, source)
+        // 音质记忆：上次成功档提前，免得每集从头串行试档多跑网络请求；
+        // 按用户档位分键（标准档的记忆不污染无损优先的顺序）
+        val memoryKey = source.key + "|" + quality.name
+        val qualities = qualityMemory.orderFor(memoryKey, quality.musicFreeOrder)
         val result = runPlugin(
             source = source,
             sourceName = source.name,
@@ -265,13 +290,17 @@ object MusicFreeEngine {
             args = JSONObject()
                 .put("op", "resolveAudio")
                 .put("item", item)
-                .put("qualities", org.json.JSONArray(quality.musicFreeOrder)),
+                .put("qualities", org.json.JSONArray(qualities)),
             entry = "resolveAudio",
             budgetMs = DEFAULT_BUDGET_MS,
         )
         val url = result.stringOrEmpty("url").trim()
         if (url.isEmpty()) {
             throw IllegalStateException("源「${source.name}」播放失败：插件没有返回播放地址")
+        }
+        val successQuality = result.stringOrEmpty("quality")
+        if (successQuality.isNotEmpty()) {
+            qualityMemory.record(memoryKey, quality.musicFreeOrder, successQuality)
         }
         val headers = mutableMapOf<String, String>()
         result.optJSONObject("headers")?.let { headerObj ->
@@ -400,41 +429,19 @@ object MusicFreeEngine {
                     .put("getRecommendPlaylists", true)
                     .put("getTopLists", true),
             )
-        // 字面替换（同 QuickJsSourceEngine：注意拼接的 + 不能进注释）
-        val code = PRELUDE.replace(ENV_PLACEHOLDER, env.toString()) +
-            "\n;\n" + script + "\n;\n" +
-            DRIVER.replace(ARGS_PLACEHOLDER, args.toString())
+        // 常驻键：probe（source=null）不常驻；脚本内容进哈希，更新插件自动换实例
+        val cacheKey = source?.let { it.key + "|" + scriptHash(script) }
+        val userVariablesJson = JSONObject().apply {
+            userVariables.forEach { (key, value) -> put(key, value) }
+        }.toString()
+        val invokeCode = buildInvokeCode(args.toString(), userVariablesJson)
         val session = HostSession(source)
         val resultJson = withTimeoutOrNull(budgetMs) {
             withContext(dispatcher) {
-                val quickJs = QuickJs.create(dispatcher)
-                try {
-                    quickJs.memoryLimit = 64L * 1024 * 1024
-                    quickJs.maxStackSize = 256L * 1024
-                    quickJs.evaluationTimeoutMillis = budgetMs
-                    quickJs.function<String>("__hostCall") { callArgs ->
-                        session.call(
-                            callArgs.getOrNull(0) as? String ?: "",
-                            callArgs.getOrNull(1) as? String ?: "{}",
-                        )
-                    }
-                    // 入口调用：驱动把 Promise 结果挂 __mfState 后同步返回；
-                    // evaluate 内部执行 pending jobs，微任务在这一步或轮询时推进
-                    quickJs.evaluate<Any?>(code, "musicfree-plugin.js")
-                    pollResult(quickJs, sourceName, entry, budgetMs)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: IllegalStateException) {
-                    throw e
-                } catch (t: Throwable) {
-                    throw mapRunError(sourceName, entry, budgetMs, t)
-                } finally {
-                    try {
-                        quickJs.close()
-                    } catch (ignored: Throwable) {
-                        // 关闭失败不掩盖原始结果/错误
-                    }
-                }
+                runOnInstance(
+                    cacheKey, env, script, invokeCode, session,
+                    sourceName, entry, budgetMs,
+                )
             }
         } ?: throw IllegalStateException(timeoutMessage(sourceName, entry, budgetMs))
         val trimmed = resultJson.trim()
@@ -446,6 +453,253 @@ object MusicFreeEngine {
                 "源「$sourceName」${SourceErrorText.entryLabel(entry)}失败：插件返回格式不对",
                 e,
             )
+        }
+    }
+
+    /**
+     * 在常驻实例上跑一次入口（必须在 dispatcher 单线程内调用）：
+     * 命中缓存只 evaluate 入口小段；未命中先建实例 evaluate 定义段
+     * （prelude+插件+driver）再入口。keepResident 只在结果已 settled
+     * （成功或插件报错）时为 true；超时/取消/卡死/native 异常/状态异常
+     * 一律淘汰 close，下次调用重建自愈。probe（cacheKey=null）用完即关。
+     */
+    private suspend fun runOnInstance(
+        cacheKey: String?,
+        env: JSONObject,
+        script: String,
+        invokeCode: String,
+        session: HostSession,
+        sourceName: String,
+        entry: String,
+        budgetMs: Long,
+    ): String {
+        var resident = cacheKey?.let { residentCache.get(it) }
+        val reused = resident != null
+        if (resident == null) {
+            resident = createResident(env, script, session, sourceName, entry, budgetMs)
+            if (cacheKey != null) installResident(cacheKey, resident)
+        }
+        var keepResident = false
+        try {
+            resident.session = session
+            resident.quickJs.evaluationTimeoutMillis = budgetMs
+            try {
+                // 入口调用：驱动把 Promise 结果挂 __mfState 后同步返回；
+                // evaluate 内部执行 pending jobs，微任务在这一步或轮询时推进
+                resident.quickJs.evaluate<Any?>(invokeCode, "musicfree-invoke.js")
+            } catch (t: Throwable) {
+                if (!reused || cacheKey == null || !isStaleResidentError(t)) throw t
+                // 复用实例的全局被插件改坏（入口自检没过）：入口还没跑、
+                // 无宿主调用，淘汰重建重试一次，付费源也不多扣分
+                residentCache.remove(cacheKey, resident)
+                if (resident.session === session) resident.session = null
+                closeResident(resident)
+                resident = createResident(env, script, session, sourceName, entry, budgetMs)
+                installResident(cacheKey, resident)
+                resident.session = session
+                resident.quickJs.evaluationTimeoutMillis = budgetMs
+                resident.quickJs.evaluate<Any?>(invokeCode, "musicfree-invoke.js")
+            }
+            val result = pollResult(resident.quickJs, sourceName, entry, budgetMs)
+            keepResident = true
+            return result
+        } catch (e: SettledPluginException) {
+            // 插件已 settled 报错：实例状态可信，保留常驻免下次重编
+            keepResident = true
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (t: Throwable) {
+            throw mapRunError(sourceName, entry, budgetMs, t)
+        } finally {
+            if (resident.session === session) resident.session = null
+            if (cacheKey == null || !keepResident) {
+                if (cacheKey != null) residentCache.remove(cacheKey, resident)
+                closeResident(resident)
+            }
+        }
+    }
+
+    /** 建新实例并 evaluate 定义段；失败关掉不进缓存（顶层报错不常驻坏实例） */
+    private suspend fun createResident(
+        env: JSONObject,
+        script: String,
+        session: HostSession,
+        sourceName: String,
+        entry: String,
+        budgetMs: Long,
+    ): Resident {
+        val quickJs = QuickJs.create(dispatcher)
+        val resident = Resident(quickJs)
+        try {
+            quickJs.memoryLimit = 64L * 1024 * 1024
+            quickJs.maxStackSize = 256L * 1024
+            quickJs.evaluationTimeoutMillis = budgetMs
+            // __hostCall 闭包读可变 session 引用：常驻实例每调用切换宿主会话
+            // （source/settings/cheerio 文档都是每调用的，见 HostSession）
+            quickJs.function<String>("__hostCall") { callArgs ->
+                val active = resident.session
+                    ?: throw IllegalStateException("插件调用时机不对")
+                active.call(
+                    callArgs.getOrNull(0) as? String ?: "",
+                    callArgs.getOrNull(1) as? String ?: "{}",
+                )
+            }
+            // 插件顶层代码可能就发请求（本体常驻也只跑一次），定义段先挂 session
+            resident.session = session
+            // 字面替换（同 QuickJsSourceEngine：注意拼接的 + 不能进注释）
+            val definition = PRELUDE.replace(ENV_PLACEHOLDER, env.toString()) +
+                "\n;\n" + script + "\n;\n" + DRIVER
+            quickJs.evaluate<Any?>(definition, "musicfree-plugin.js")
+            return resident
+        } catch (e: CancellationException) {
+            closeResident(resident)
+            throw e
+        } catch (e: IllegalStateException) {
+            closeResident(resident)
+            throw e
+        } catch (t: Throwable) {
+            closeResident(resident)
+            throw mapRunError(sourceName, entry, budgetMs, t)
+        }
+    }
+
+    /** 入缓存并 close 被 LRU 淘汰的实例（同在 dispatcher 线程） */
+    private fun installResident(cacheKey: String, resident: Resident) {
+        residentCache.put(cacheKey, resident).forEach { closeResident(it) }
+    }
+
+    private fun closeResident(resident: Resident) {
+        resident.session = null
+        try {
+            resident.quickJs.close()
+        } catch (ignored: Throwable) {
+            // 关闭失败不掩盖原始结果/错误
+        }
+    }
+
+    private fun isStaleResidentError(t: Throwable): Boolean =
+        t.message?.contains(STALE_RESIDENT_MARKER) == true
+
+    /** 常驻实例：QuickJs + 每调用可切换的宿主会话引用 */
+    private class Resident(val quickJs: QuickJs) {
+        @Volatile var session: HostSession? = null
+    }
+
+    /** 插件已 settled 的报错（区别于超时/卡死/native 异常，实例可保留） */
+    private class SettledPluginException(message: String) : IllegalStateException(message)
+
+    /**
+     * 常驻实例 LRU（泛型便于单测）：get 刷新顺序，put 返回被淘汰者
+     * 由调用方 close。非线程安全——只在 dispatcher 单线程内使用。
+     */
+    internal class ResidentCache<T>(private val maxSize: Int) {
+        private val map = LinkedHashMap<String, T>(16, 0.75f, true)
+
+        fun get(key: String): T? = map[key]
+
+        fun put(key: String, value: T): List<T> {
+            val evicted = mutableListOf<T>()
+            val replaced = map.put(key, value)
+            if (replaced != null && replaced !== value) evicted += replaced
+            while (map.size > maxSize) {
+                val eldest = map.entries.first()
+                map.remove(eldest.key)
+                evicted += eldest.value
+            }
+            return evicted
+        }
+
+        /** 只在缓存里还是这个实例时移除（防误删后来装入的新实例） */
+        fun remove(key: String, value: T): Boolean =
+            if (map[key] === value) {
+                map.remove(key)
+                true
+            } else {
+                false
+            }
+
+        val size: Int get() = map.size
+    }
+
+    /** 脚本内容哈希（常驻键的一部分）：脚本一更新旧实例自动失效 */
+    internal fun scriptHash(script: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(script.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    /**
+     * 入口调用小段：自检全局没被插件改坏 -> 注入 args/更新
+     * env.userVariables（改字段不换 env 对象，插件捕获的引用也生效）->
+     * 重置 __mfState/__mfTimers/__mfHostCalls -> __mfInvoke()。
+     * 赋值后回读校验：全局被 freeze 时赋值静默失败，回读对不上抛
+     * __mfResidentStale，Kotlin 侧淘汰重建重试（入口未跑、无宿主调用）。
+     */
+    internal fun buildInvokeCode(argsJson: String, userVariablesJson: String): String =
+        """
+        (function () {
+          if (typeof __mfInvoke !== "function" || typeof __mfPoll !== "function" ||
+              typeof env !== "object" || !env) {
+            throw new Error("$STALE_RESIDENT_MARKER");
+          }
+          var nextArgs = $argsJson;
+          var nextVars = $userVariablesJson;
+          __mfArgs = nextArgs;
+          env.userVariables = nextVars;
+          __mfTimers = [];
+          __mfHostCalls = 0;
+          __mfState = { state: "pending", value: null, error: null };
+          if (__mfArgs !== nextArgs || env.userVariables !== nextVars ||
+              !__mfState || __mfState.state !== "pending") {
+            throw new Error("$STALE_RESIDENT_MARKER");
+          }
+          return __mfInvoke();
+        })()
+        """.trimIndent()
+
+    /** 记住的成功档提前，其余保持原兜底顺序；记住档不在顺序里则原样 */
+    internal fun qualityOrderWithMemory(
+        order: List<String>,
+        remembered: String?,
+    ): List<String> =
+        if (remembered == null || remembered !in order ||
+            order.firstOrNull() == remembered
+        ) {
+            order
+        } else {
+            listOf(remembered) + order.filter { it != remembered }
+        }
+
+    /**
+     * 音质档记忆：成功档非首选时记住并提前；命中 maxHits 次后失效，
+     * 下一次按原顺序重探（防某集只有低档把后续集锁死在低档）；
+     * 首选档成功直接清记忆。付费源同样适用：少试档只会减少调用。
+     */
+    internal class QualityMemory(
+        private val maxHits: Int = MusicFreeEngine.QUALITY_MEMORY_HITS,
+    ) {
+        private class Entry(val quality: String, var hitsLeft: Int)
+
+        private val map = ConcurrentHashMap<String, Entry>()
+
+        @Synchronized
+        fun orderFor(key: String, order: List<String>): List<String> =
+            MusicFreeEngine.qualityOrderWithMemory(order, map[key]?.quality)
+
+        @Synchronized
+        fun record(key: String, order: List<String>, success: String) {
+            if (success !in order) return
+            val current = map[key]
+            when {
+                success == order.firstOrNull() -> map.remove(key)
+                current != null && current.quality == success -> {
+                    current.hitsLeft--
+                    if (current.hitsLeft <= 0) map.remove(key)
+                }
+                else -> map[key] = Entry(success, maxHits)
+            }
         }
     }
 
@@ -476,7 +730,8 @@ object MusicFreeEngine {
             }
             when (poll.optString("state")) {
                 "done" -> return poll.optString("value").ifEmpty { "{}" }
-                "error" -> throw IllegalStateException(
+                // 已 settled 的插件报错：常驻实例保留（见 runOnInstance 分级）
+                "error" -> throw SettledPluginException(
                     errorMessage(sourceName, entry, poll.optString("error")),
                 )
                 else -> {
@@ -975,20 +1230,35 @@ object MusicFreeEngine {
                 )
                 if (text.isBlank()) continue
                 val timeRaw = line.opt("time") ?: line.opt("start") ?: line.opt("startSec")
+                // 无时间 = 纯文本段落（文稿 Plain 档，-1 哨兵），不落 0 秒
                 val start = when (timeRaw) {
                     is Number -> {
                         val value = timeRaw.toDouble()
                         if (value > 100_000) value / 1000 else value
                     }
                     is String -> SourceMapping.parseTimeSec(timeRaw)
-                    else -> 0.0
+                    else -> -1.0
                 }
-                parsed += SubtitleLine(start, start + 3.0, text)
+                parsed += SubtitleLine(start, if (start >= 0) start + 3.0 else -1.0, text)
             }
-            if (parsed.isNotEmpty()) return closeSubtitleEnds(parsed)
+            if (parsed.isNotEmpty()) {
+                return if (parsed.any { it.startSec >= 0 }) {
+                    closeSubtitleEnds(parsed.filter { it.startSec >= 0 })
+                } else {
+                    parsed
+                }
+            }
         }
         val rawLrc = SourceMapping.firstString(result, "rawLrc", "lrc", "lyric")
-        if (rawLrc.isNotEmpty()) return parseRawLrc(rawLrc)
+        if (rawLrc.isNotEmpty()) {
+            val timed = parseRawLrc(rawLrc)
+            if (timed.isNotEmpty()) return timed
+            // getLyric 只给纯文本（无 LRC 时间戳）：按段返回文稿 Plain 档
+            return io.github.aaa0820.audiobook.data.TranscriptLogic
+                .splitParagraphs(rawLrc)
+                .map { SubtitleLine(-1.0, -1.0, SourceMapping.cleanText(it)) }
+                .filter { it.text.isNotBlank() }
+        }
         return emptyList()
     }
 
@@ -1458,7 +1728,12 @@ object MusicFreeEngine {
     private const val MAX_NO_PROGRESS_POLLS = 80
     private const val DEFAULT_COVER_COLOR = 0xFFC79A4B
     private const val ENV_PLACEHOLDER = "__MF_ENV_JSON__"
-    private const val ARGS_PLACEHOLDER = "__MF_ARGS_JSON__"
+    /** 常驻实例上限：听友等大插件各占一份 QuickJS 堆，3 个封顶防内存涨 */
+    private const val MAX_RESIDENT = 3
+    /** 音质记忆命中次数上限，到了失效重探原顺序（防锁死低档） */
+    private const val QUALITY_MEMORY_HITS = 10
+    /** 入口自检失败标记：复用实例全局被改坏，淘汰重建重试 */
+    private const val STALE_RESIDENT_MARKER = "__mfResidentStale"
 
     /** probe 时没有 InstalledSource，http 宿主用的占位 module */
     private val PROBE_MODULE = YqpModule(
@@ -3053,12 +3328,12 @@ function require(name) {
 var __musicfree_require = require;
 """
 
-    /** JS 入口驱动：拼在插件脚本之后，结果挂 __mfState 供轮询 */
+    /** JS 入口驱动：定义段拼在插件脚本之后，入口由 __mfInvoke() 触发 */
     private val DRIVER: String = """
-// MusicFree 入口驱动：拼在插件脚本之后同一次 evaluate 执行。
-// 结果挂到全局 __mfState，Kotlin 侧轮询 __mfPoll() 直到 settled。
+// MusicFree 入口驱动：定义段与 prelude+插件同一次 evaluate，只定义不执行入口；
+// 每次调用 Kotlin 侧注入 __mfArgs 后调 __mfInvoke()，结果挂 __mfState 供轮询。
 // 注意：嵌入 Kotlin 原始字符串，不要写反引号、美元加花括号、三连引号。
-var __mfArgs = __MF_ARGS_JSON__;
+var __mfArgs = {};
 var __mfPlugin = (module && module.exports) || {};
 if (__mfPlugin && __mfPlugin.default && typeof __mfPlugin.default === "object" &&
     !__mfPlugin.platform && __mfPlugin.default.platform) {
@@ -3301,20 +3576,28 @@ async function __mfMain() {
     default: throw new Error("未知入口：" + __mfArgs.op);
   }
 }
-Promise.resolve().then(__mfMain).then(function (value) {
-  try {
-    __mfState.value = JSON.stringify(value === undefined ? null : value, function (k, v) {
-      return typeof v === "bigint" ? v.toString() : v;
-    });
-    __mfState.state = "done";
-  } catch (e) {
-    __mfState.error = "插件返回了无法处理的数据";
+// 入口触发：代次守卫防上一次调用的迟到 Promise 写坏本次 __mfState
+// （正常路径 settled 才返回、异常路径实例已淘汰，守卫是第二道保险）
+var __mfGen = 0;
+function __mfInvoke() {
+  var gen = ++__mfGen;
+  Promise.resolve().then(__mfMain).then(function (value) {
+    if (gen !== __mfGen) return;
+    try {
+      __mfState.value = JSON.stringify(value === undefined ? null : value, function (k, v) {
+        return typeof v === "bigint" ? v.toString() : v;
+      });
+      __mfState.state = "done";
+    } catch (e) {
+      __mfState.error = "插件返回了无法处理的数据";
+      __mfState.state = "error";
+    }
+  }, function (err) {
+    if (gen !== __mfGen) return;
+    __mfState.error = err && err.message ? String(err.message) : String(err);
     __mfState.state = "error";
-  }
-}, function (err) {
-  __mfState.error = err && err.message ? String(err.message) : String(err);
-  __mfState.state = "error";
-});
-JSON.stringify({ state: __mfState.state });
+  });
+  return JSON.stringify({ state: __mfState.state, gen: gen });
+}
 """
 }

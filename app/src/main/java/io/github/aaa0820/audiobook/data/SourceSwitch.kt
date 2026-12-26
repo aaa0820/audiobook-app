@@ -133,3 +133,19 @@ if (ratio > 0.7f) return originalIndex
 return -1
 }
 
+
+/**
+ * 自动换源只换音频来源、不换封面图（2026-12-26 用户要求）：
+ * 新源书保留原书书名/作者/演播/封面显示，id/sourceKey/bookUrl/
+ * 章节数等播放字段用新源；coverBookId 指向原书，借封面/超分
+ * 缓存按原书走不重置，书架/历史落盘封面也是原图。
+ * 连续换源时 coverBookId 透传最初那本书，不被中间源覆盖。
+ */
+fun keepOriginalDisplay(original: Book, switched: Book): Book = switched.copy(
+    title = original.title,
+    author = original.author,
+    narrator = original.narrator,
+    coverUrl = original.coverUrl,
+    coverColor = original.coverColor,
+    coverBookId = original.coverKey,
+)

@@ -94,6 +94,12 @@ data class PlaybackSettings(
     val audioFxStrength: Int = 80,
     /** 音质档位，默认标准省流量；源不支持自动回退，实际音质如实显示 */
     val audioQuality: AudioQuality = AudioQuality.Standard,
+    /** 借封面（2026-12-26 用户拍板）：播放页原图短边<600 时去其他免费源借同书大封面，默认开 */
+    val coverBorrow: Boolean = true,
+    /** 封面超分：借不到时本地 Real-ESRGAN 处理一次缓存，默认开 */
+    val coverSuperRes: Boolean = true,
+    /** 文稿字号 sp（14..24，文稿页 A-/A+ 调节），默认 17 */
+    val transcriptFontSp: Int = 17,
 )
 
 class SettingsStore(private val context: Context) {
@@ -138,6 +144,9 @@ class SettingsStore(private val context: Context) {
         val audioFxPreset = stringPreferencesKey("audio_fx_preset")
         val audioFxStrength = intPreferencesKey("audio_fx_strength")
         val audioQuality = stringPreferencesKey("audio_quality")
+        val coverBorrow = booleanPreferencesKey("cover_borrow")
+        val coverSuperRes = booleanPreferencesKey("cover_super_res")
+        val transcriptFontSp = intPreferencesKey("transcript_font_sp")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -186,6 +195,9 @@ class SettingsStore(private val context: Context) {
             audioQuality = this[Keys.audioQuality]
                 ?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
                 ?: d.audioQuality,
+            coverBorrow = this[Keys.coverBorrow] ?: d.coverBorrow,
+            coverSuperRes = this[Keys.coverSuperRes] ?: d.coverSuperRes,
+            transcriptFontSp = TranscriptLogic.clampFontSp(this[Keys.transcriptFontSp] ?: d.transcriptFontSp),
         )
     }
 
@@ -228,6 +240,9 @@ class SettingsStore(private val context: Context) {
         this[Keys.audioFxPreset] = next.audioFxPreset
         this[Keys.audioFxStrength] = next.audioFxStrength.coerceIn(0, 100)
         this[Keys.audioQuality] = next.audioQuality.name
+        this[Keys.coverBorrow] = next.coverBorrow
+        this[Keys.coverSuperRes] = next.coverSuperRes
+        this[Keys.transcriptFontSp] = TranscriptLogic.clampFontSp(next.transcriptFontSp)
     }
 
     suspend fun save(next: PlaybackSettings) {

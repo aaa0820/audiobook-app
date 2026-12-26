@@ -213,12 +213,13 @@ internal fun setPlayerImmersive(window: Window, hide: Boolean) {
 @Composable
 private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
     val book = vm.currentBook ?: return
-    // 预加载播放器大图：点胶囊进全屏时封面已在缓存，不先出字后出图
+    // 预加载播放器大图：点胶囊进全屏时封面已在缓存，不先出字后出图。
+    // sharpen 与播放页同请求形状（Transformation+INEXACT），否则缓存条目对不上白预加载
     val context = LocalContext.current
     androidx.compose.runtime.LaunchedEffect(book.coverUrl) {
         book.coverUrl?.let { url ->
             coil.Coil.imageLoader(context).enqueue(
-                coverRequest(context, book, upgradeCoverUrl(url), 0, sizePx = 1080),
+                coverRequest(context, book, upgradeCoverUrl(url), 0, sizePx = 1080, sharpen = true),
             )
         }
     }

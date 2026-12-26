@@ -128,6 +128,9 @@ object Backup {
             put("audioFxPreset", s.audioFxPreset)
             put("audioFxStrength", s.audioFxStrength)
             put("audioQuality", s.audioQuality.name)
+            put("coverBorrow", s.coverBorrow)
+            put("coverSuperRes", s.coverSuperRes)
+            put("transcriptFontSp", s.transcriptFontSp)
         })
         root.put("account", JSONObject().apply {
             val a = data.account
@@ -200,6 +203,11 @@ object Backup {
             // 旧备份无音质字段回退标准，不误开高音质耗流量
             audioQuality = AudioQuality.entries.firstOrNull { it.name == s.optString("audioQuality") }
                 ?: d.audioQuality,
+            // 旧备份无封面增强字段回退默认开（与新装一致）
+            coverBorrow = s.optBoolean("coverBorrow", d.coverBorrow),
+            coverSuperRes = s.optBoolean("coverSuperRes", d.coverSuperRes),
+            // 旧备份无文稿字号回退默认 17
+            transcriptFontSp = TranscriptLogic.clampFontSp(s.optInt("transcriptFontSp", d.transcriptFontSp)),
         )
         val seed = AccountState()
         val a = root.optJSONObject("account") ?: JSONObject()

@@ -338,6 +338,16 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) { v -> vm.updateSettings { it.copy(playerStyle = v) } }
             }
             SettingNote("经典是沉浸大封面；简洁是封面卡片极简页，功能一样。")
+            SwitchRow(
+                "借封面",
+                "播放页封面太小时，去其他免费源借同一本书的大封面（书名对得上才借，付费插件不参与不耗积分）",
+                vm.settings.coverBorrow,
+            ) { vm.updateSettings { s -> s.copy(coverBorrow = it) } }
+            SwitchRow(
+                "封面超分",
+                "借不到大封面时，本地把小封面放大变清，一本书只处理一次",
+                vm.settings.coverSuperRes,
+            ) { vm.updateSettings { s -> s.copy(coverSuperRes = it) } }
 
             SettingGroup("数据")
             ActionRow(

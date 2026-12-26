@@ -73,6 +73,9 @@ class BackupTest {
                 audioFxPreset = "theater",
                 audioFxStrength = 65,
                 audioQuality = AudioQuality.High,
+                coverBorrow = false,
+                coverSuperRes = false,
+                transcriptFontSp = 20,
             ),
             account = AccountState(
                 nickname = "听书人",

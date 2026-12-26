@@ -77,12 +77,20 @@ class JsPriorityTest {
         val vm = File(
             "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
         ).readText()
+        val prefetch = File(
+            "src/main/java/io/github/aaa0820/audiobook/player/Prefetch.kt",
+        ).readText()
         assertTrue(quick.contains("PriorityDispatcher(\"source-js\")"))
         assertTrue(mf.contains("PriorityDispatcher(\"musicfree-js\")"))
         // 后台任务标低优先级：预取址、字幕、跳片头、预缓冲、追更
         assertTrue(vm.contains("withContext(JsPriority.Low) { resolveChapterAudio(book.id, index) }"))
         assertTrue(vm.contains("withContext(JsPriority.Low) { engine.subtitles"))
-        assertTrue(vm.contains("withContext(JsPriority.Low) { chapterAudioProvider(bookId, index) }"))
+        assertTrue(vm.contains("withContext(JsPriority.Low) { chapterAudioProvider(book.id, idx) }"))
+        // 预缓冲取址 Low 只在 Prefetch.schedule 调用 provider 处加，
+        // AppViewModel 注入处不重复包装
+        assertTrue(prefetch.contains("withContext(JsPriority.Low) { provider(bookId, index) }"))
+        assertTrue(vm.contains("provider = chapterAudioProvider"))
+        assertTrue(!vm.contains("withContext(JsPriority.Low) { chapterAudioProvider(bookId, index) }"))
         // 点集取址高优先级
         assertTrue(vm.contains("withContext(JsPriority.High) {\n            prefetchManager.freshAudio("))
     }

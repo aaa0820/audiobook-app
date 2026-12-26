@@ -58,6 +58,9 @@ android {
     testOptions { unitTests { isIncludeAndroidResources = true } }
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // 封面超分 libcover_sr.so 原始 5.1MB，legacy packaging 让 .so 在
+        // APK 内 deflate 压缩（约 2.5MB），安装时解出；控总包体积在约 7.5MB
+        jniLibs { useLegacyPackaging = true }
     }
 }
 
@@ -107,4 +110,44 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.json:json:20240303")
+}
+
+// 封面超分预编译二进制（libcover_sr.so 5.3MB + 模型 .bin 1.25MB）以 base64
+// 文本入仓（快照推送不支持二进制、单次请求体上限约数 MB，.so 的 b64 切 4 片），
+// 构建前拼接解码回 jniLibs/assets 生成物。生成物已加 .gitignore；
+// 本地已有二进制时解码覆盖同内容，不报错。
+val decodePrebuiltBinaries by tasks.registering {
+    val base = layout.projectDirectory.asFile
+    val pairs = listOf(
+        listOf("00", "01", "02", "03").map {
+            java.io.File(base, "src/main/cpp/prebuilt/libcover_sr.so.b64.$it")
+        } to java.io.File(base, "src/main/jniLibs/arm64-v8a/libcover_sr.so"),
+        listOf(java.io.File(base, "src/main/cpp/prebuilt/realesr-animevideov3-x3.bin.b64")) to
+            java.io.File(base, "src/main/assets/models/realesr-animevideov3-x3.bin"),
+    )
+    inputs.files(pairs.flatMap { it.first })
+    outputs.files(pairs.map { it.second })
+    doLast {
+        pairs.forEach { (srcFiles, dstFile) ->
+            if (srcFiles.all { it.exists() }) {
+                dstFile.parentFile.mkdirs()
+                val text = srcFiles.joinToString("") { it.readText() }
+                val decoded = java.util.Base64.getMimeDecoder()
+                    .decode(text.replace("\\s".toRegex(), ""))
+                dstFile.writeBytes(decoded)
+            }
+        }
+    }
+}
+tasks.configureEach {
+    if (name != "decodePrebuiltBinaries" && (
+            name == "preBuild" ||
+                name.contains("JniLib") ||
+                name.contains("NativeLib") ||
+                name.contains("Assets") ||
+                name.contains("UnitTest")
+            )
+    ) {
+        dependsOn(decodePrebuiltBinaries)
+    }
 }

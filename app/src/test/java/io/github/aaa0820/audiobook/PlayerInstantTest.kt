@@ -234,6 +234,76 @@ class PlaybackSpeedTest {
         assertTrue(prefetch.contains("sharedUpstreamClient"))
     }
 
+    /**
+     * 封面借搜抢起播队列（2026-12-26）：进播放页立即逐源搜，正在执行的
+     * Low 搜索打不断、点集 High 取址排它后面。缓存命中立即应用，未命中
+     * 延迟到起播后；点集取消借搜且登记同步清、起播后能重触发。
+     */
+    @Test fun coverEnhanceYieldsToPlaybackStart() {
+        val vm = src("ui/AppViewModel.kt")
+        // 延迟排在预取/字幕/跳片头之后，单源搜索超时从 20s 收紧
+        assertTrue(vm.contains("COVER_ENHANCE_DELAY_MS = 10_000L"))
+        assertTrue(vm.contains("COVER_BORROW_SEARCH_TIMEOUT_MS = 10_000L"))
+        assertTrue(vm.contains("withTimeoutOrNull(COVER_BORROW_SEARCH_TIMEOUT_MS)"))
+        assertTrue(!vm.contains("withTimeoutOrNull(20_000)"))
+        // 缓存命中在延迟之前返回（立即应用），未命中等起播完再延迟
+        val runCover = vm.substringAfter("private suspend fun runCoverEnhance")
+            .substringBefore("private fun applyEnhancedCover")
+        assertTrue(runCover.indexOf("applyEnhancedCover(cached)") <
+            runCover.indexOf("delay(COVER_ENHANCE_DELAY_MS)"))
+        assertTrue(runCover.contains("while (playerLoading) delay(500)"))
+        // 点集/上下集/startChapter 入口都取消借搜，起播后补触发
+        assertTrue(vm.contains("cancelCoverEnhanceForPlayback()"))
+        assertTrue(vm.split("cancelCoverEnhanceForPlayback()").size - 1 >= 4)
+        assertTrue(vm.contains("ensureCoverEnhanced(book)"))
+        // 取消同步摘登记可重触发，旧 job finally 只清自己那条
+        assertTrue(vm.contains("coverEnhanceJobs.clear()"))
+        assertTrue(vm.contains("coverEnhanceJobs[book.coverKey] === self"))
+        assertTrue(!vm.contains("coverEnhanceInFlight"))
+        // 取消不被 runCatching 吞：借搜每源前 ensureActive、CE 重抛，
+        // 取消后不写 7 天负缓存
+        val borrow = vm.substringAfter("private suspend fun borrowCover")
+            .substringBefore("private fun superResCover")
+        assertTrue(borrow.contains("currentCoroutineContext().ensureActive()"))
+        assertTrue(borrow.contains("catch (e: kotlinx.coroutines.CancellationException)"))
+        assertTrue(!borrow.contains("runCatching {"))
+    }
+
+    /** 预取取址 Low 只一处 + 取消不吞；点集地址缓存快路径在磁盘查之前 */
+    @Test fun prefetchLowOnceAndStartChapterFastPath() {
+        val vm = src("ui/AppViewModel.kt")
+        val prefetch = src("player/Prefetch.kt")
+        assertTrue(prefetch.contains("withContext(JsPriority.Low) { provider(bookId, index) }"))
+        assertEquals(1, prefetch.split("JsPriority.Low").size - 1)
+        assertTrue(vm.contains("provider = chapterAudioProvider"))
+        // schedule 取消后不逐集继续取址/加下载
+        val schedule = prefetch.substringAfter("fun schedule(")
+            .substringBefore("fun cancelSchedule()")
+        assertTrue(schedule.contains("currentCoroutineContext().ensureActive()"))
+        assertTrue(schedule.contains("catch (e: kotlinx.coroutines.CancellationException)"))
+        assertTrue(!schedule.contains("runCatching { provider"))
+        // startChapter 顺序：内存地址缓存 -> 全缓冲磁盘查 -> High 取址
+        // -> play() -> 落盘/字幕/分析/预取/封面（全在 play 之后）
+        val start = vm.substringAfter("private suspend fun startChapter")
+            .substringBefore("private var subtitleJob")
+        val peek = start.indexOf("prefetchManager.peekResolved(")
+        val cached = start.indexOf("prefetchManager.cachedAudio(")
+        val fresh = start.indexOf("prefetchManager.freshAudio(")
+        val play = start.indexOf("controller.play(")
+        assertTrue(peek in 0 until cached)
+        assertTrue(cached < fresh)
+        assertTrue(fresh < play)
+        assertTrue(play < start.indexOf("flushProgress(markPlayed = true)"))
+        assertTrue(play < start.indexOf("loadSubtitles(book, chapter)"))
+        assertTrue(play < start.indexOf("ensureSkipAnalysis()"))
+        assertTrue(play < start.indexOf("schedulePrefetch()"))
+        assertTrue(play < start.indexOf("ensureCoverEnhanced(book)"))
+        // 字幕/跳片头分析延迟+Low（预取延迟在 Prefetch 内，上面已断言）
+        assertTrue(vm.contains("delay(SUBTITLE_DELAY_MS)"))
+        assertTrue(vm.contains("delay(SKIP_ANALYSIS_DELAY_MS)"))
+        assertTrue(vm.contains("withContext(JsPriority.Low) { chapterAudioProvider(book.id, idx) }"))
+    }
+
     @Test fun resolvedAddressReusedForAllSources() {
         val vm = src("ui/AppViewModel.kt")
         val prefetch = src("player/Prefetch.kt")

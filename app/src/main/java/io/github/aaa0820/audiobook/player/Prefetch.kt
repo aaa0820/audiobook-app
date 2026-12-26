@@ -16,11 +16,15 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
+import io.github.aaa0820.audiobook.source.JsPriority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
@@ -373,6 +377,9 @@ class PrefetchManager(private val context: Context) {
             kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
             val wifi = isWifi()
             for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
+                // 点集取消调度后不再预取下一集（原先 runCatching 吞
+                // CancellationException，取消后还会逐集取址/加下载）
+                currentCoroutineContext().ensureActive()
                 val key = PrefetchCache.cacheKey(bookId, index, quality)
                 // 已完整缓冲/地址未过期：不重复走源取址（JS 单线程，
                 // 重复取址会堵住用户点集的取址排队）
@@ -380,9 +387,18 @@ class PrefetchManager(private val context: Context) {
                     onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Cached, 100f))
                     continue
                 }
+                // 预取取址明确低优先级（只此一处）：排队中的预取不堵
+                // 点集 High 取址，注入方不用再包装一层
                 val audio = peekResolved(bookId, index, ADDRESS_TTL_MS, quality)
-                    ?: runCatching { provider(bookId, index) }.getOrNull()
+                    ?: try {
+                        withContext(JsPriority.Low) { provider(bookId, index) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        null
+                    }
                     ?: continue
+                currentCoroutineContext().ensureActive()
                 resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
                 PrefetchCache.registerHeaders(audio.url, audio.headers)
                 // 已手动下载/下载中：不重复 addDownload 冲掉其状态

@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.cleanPersonName
@@ -63,12 +64,29 @@ internal fun coverHeaders(book: Book): Map<String, String> {
     }
 }
 
-internal fun coverRequest(context: android.content.Context, book: Book, url: String, attempt: Int, sizePx: Int = 0): ImageRequest =
+/**
+ * [sharpen] 只给播放页大封面与迷你胶囊预加载：小图 2× 放大+unsharp
+ * （见 CoverSharpen），且必须 precision(INEXACT)——否则 Coil 把锐化后
+ * ~580px 精确预放大到请求尺寸 1080 烘进缓存，糊且占内存（预加载与播放页
+ * 同请求形状才能命中同一缓存条目）。列表/详情/取色不挂，不污染小图缓存。
+ */
+internal fun coverRequest(
+    context: android.content.Context,
+    book: Book,
+    url: String,
+    attempt: Int,
+    sizePx: Int = 0,
+    sharpen: Boolean = false,
+): ImageRequest =
     ImageRequest.Builder(context)
         .data(url)
         .apply {
             coverHeaders(book).forEach { (k, v) -> setHeader(k, v) }
             if (sizePx > 0) size(sizePx, sizePx)
+            if (sharpen) {
+                transformations(SmallCoverSharpenTransformation())
+                precision(Precision.INEXACT)
+            }
             // 重试绕开失败缓存（Coil 会缓存失败结果，不绕开重试永远同一张坏图）
             if (attempt > 0) {
                 memoryCachePolicy(CachePolicy.DISABLED)
@@ -77,9 +95,22 @@ internal fun coverRequest(context: android.content.Context, book: Book, url: Str
         }
         .build()
 
-/** 封面：带请求头加载、失败自动重试 2 次；占位浅色 + 书名首字，不再深色空块 */
+/**
+ * 封面：带请求头加载、失败自动重试 2 次；占位浅色 + 书名首字，不再深色空块。
+ * [upgrade] 只给详情页大封面（104×148dp 需 ~444px）：先升大图 URL 解码 444，
+ * 失败回退原图再重试；列表小封面不升，避免整页流量/解码浪费。
+ * 升大图与播放页同 URL，详情看过后进播放页直接命中磁盘缓存。
+ */
 @Composable
-fun Cover(book: Book, width: Dp, height: Dp, titleSize: Int = 14, modifier: Modifier = Modifier, cornerRadius: Dp = 12.dp) {
+fun Cover(
+    book: Book,
+    width: Dp,
+    height: Dp,
+    titleSize: Int = 14,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 12.dp,
+    upgrade: Boolean = false,
+) {
     Box(
         modifier
             .then(if (width.value > 0f) Modifier.size(width, height) else Modifier)
@@ -95,11 +126,19 @@ fun Cover(book: Book, width: Dp, height: Dp, titleSize: Int = 14, modifier: Modi
         )
         if (book.coverUrl != null) {
             val context = LocalContext.current
-            var attempt by remember(book.coverUrl) { mutableIntStateOf(0) }
+            var attempt by remember(book.coverUrl, upgrade) { mutableIntStateOf(0) }
             key(attempt) {
                 AsyncImage(
-                    model = remember(book.coverUrl, attempt) {
-                        coverRequest(context, book, book.coverUrl, attempt)
+                    model = remember(book.coverUrl, attempt, upgrade) {
+                        if (upgrade && attempt == 0) {
+                            // 详情 104×148dp × 密度 3 ≈ 312×444px，解码上限 444
+                            coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 444)
+                        } else if (upgrade) {
+                            // 升大图失败回退原图（attempt-1：首次回退走缓存、再失败绕缓存）
+                            coverRequest(context, book, book.coverUrl, attempt - 1)
+                        } else {
+                            coverRequest(context, book, book.coverUrl, attempt)
+                        }
                     },
                     contentDescription = book.title,
                     contentScale = ContentScale.Crop,

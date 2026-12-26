@@ -8,3 +8,6 @@ keystore.properties
 *.keystore
 .idea/
 *.iml
+# 封面超分二进制由 .b64 构建前解码生成，不入仓
+app/src/main/jniLibs/arm64-v8a/libcover_sr.so
+app/src/main/assets/models/*.bin

@@ -28,8 +28,17 @@ data class Book(
     val urlAsIs: Boolean = false,
     /** 付费状态（x-rumi 结构化）：free/paid/vip/vipFree，空=源未声明 */
     val paidState: String = "",
+    /**
+     * 封面身份键：自动换源后 id/sourceKey/bookUrl 已是新源（只换音频来源），
+     * 但封面/书名显示保留原书，借封面/超分缓存按原书 id 走不重置。
+     * 空=用自身 id（未换源的正常书）。
+     */
+    val coverBookId: String = "",
 ) {
     val finished: Boolean get() = updated == "已完结"
+
+    /** 封面增强（借封面/超分）缓存键：换源后仍是原书 */
+    val coverKey: String get() = coverBookId.ifEmpty { id }
 }
 
 data class Chapter(
