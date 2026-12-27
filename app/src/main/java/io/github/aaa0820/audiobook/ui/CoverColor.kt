@@ -242,7 +242,12 @@ internal val DynamicColorFallback get() = Palette.DynamicFallback
 internal fun dynamicBackgroundColor(base: Color): Color {
     val (h, s, v) = rgbToHsv(base)
     val sat = minOf(s * 0.65f, 0.32f)
-    return hsvToRgb(h, sat, v.coerceIn(0.18f, 0.34f))
+    var result = hsvToRgb(h, sat, v.coerceIn(0.18f, 0.34f))
+    var guard = 0
+    while (result.luminance() > 0.07f && guard < 6) {
+        result = darken(result, 0.15f); guard++
+    }
+    return result
 }
 
 /**
