@@ -45,7 +45,7 @@ class SourceOrderTest {
         val db = File(root, "data/AppDatabase.kt").readText()
         assert(db.contains("version = 7")) { "DB 应升 v7" }
         assert(db.contains("MIGRATION_5_6")) { "缺 5->6 迁移" }
-        assert(db.contains("addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)")) {
+        assert(db.contains("addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)")) {
             "迁移未注册，升级会走破坏重建丢书架"
         }
         assert(db.contains("ORDER BY sortOrder ASC, installedAt ASC")) {
