@@ -2,6 +2,10 @@ package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.player.CommonSegmentFinder
 import io.github.aaa0820.audiobook.player.Fingerprint
+import io.github.aaa0820.audiobook.player.MAX_SKIP_SEC
+import io.github.aaa0820.audiobook.player.adjustedSkipSec
+import io.github.aaa0820.audiobook.player.outroTriggerReady
+import io.github.aaa0820.audiobook.player.safeIntroStartSec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -122,5 +126,73 @@ class SkipDetectionTest {
     @Test
     fun singleEpisodeReturnsNull() {
         assertNull(CommonSegmentFinder.findIntro(heads(1)))
+    }
+
+    @Test
+    fun recapThenThemeLateStartFound() {
+        // 前情提要每集不同 20 秒，其后固定主题 25 秒，再正文：应跳到 45 秒
+        val theme = toneSeq(7, 25, 260.0)
+        val heads = (0 until 3).map { e ->
+            val recap = toneSeq(600 + e, 20, 130.0 + e * 50)
+            val body = toneSeq(700 + e, 75, 150.0 + e * 40)
+            Fingerprint.fromPcm(noisy(recap + theme + silence + body, 900 + e), sr)
+        }
+        val result = CommonSegmentFinder.findIntro(heads)
+        assertNotNull(result)
+        assertEquals(45, result!!.durationSec)
+        assertEquals(20, result.segmentStartSec)
+    }
+
+    @Test
+    fun episodeAnnouncementGapBridged() {
+        // 固定片头 15 秒 + 逐集报幕 1.5 秒 + 固定报幕尾 10 秒：间隙桥接跳到约 26 秒
+        val head = toneSeq(11, 15, 240.0)
+        val tail = toneSeq(12, 10, 300.0)
+        val heads = (0 until 3).map { e ->
+            val announce = toneSeq(800 + e, 2, 120.0 + e * 70).copyOf((1.5 * sr).toInt())
+            val body = toneSeq(850 + e, 90, 145.0 + e * 40)
+            Fingerprint.fromPcm(noisy(head + announce + tail + silence + body, 950 + e), sr)
+        }
+        val result = CommonSegmentFinder.findIntro(heads)
+        assertNotNull(result)
+        assertTrue(result!!.durationSec in 25..27)
+    }
+
+    @Test
+    fun commonSilenceOnlyReturnsNull() {
+        // 开头共同静音 10 秒后正文各不同：静音不是片头，不跳
+        val heads = (0 until 3).map { e ->
+            Fingerprint.fromPcm(
+                noisy(FloatArray(10 * sr) + toneSeq(1000 + e, 110, 150.0 + e * 50), 1100 + e), sr,
+            )
+        }
+        assertNull(CommonSegmentFinder.findIntro(heads))
+    }
+
+    @Test
+    fun fineTuneAdjustClamps() {
+        // 2026-12-27「跳头尾可以自定义加个+1-1」：±1 微调钳 0..上限
+        assertEquals(18, adjustedSkipSec(19, -1))
+        assertEquals(20, adjustedSkipSec(19, 1))
+        assertEquals(0, adjustedSkipSec(0, -1))
+        assertEquals(MAX_SKIP_SEC, adjustedSkipSec(MAX_SKIP_SEC, 1))
+        assertEquals(25, adjustedSkipSec(19, 6)) // 长按连加等价多次 +1
+    }
+
+    @Test
+    fun introLandingNeverStopsPlayback() {
+        // 2026-12-27「跳完片头自动停止了」：落点进片尾区/越集尾不跳
+        assertEquals(60, safeIntroStartSec(60, 600, 30)) // 正常集照跳
+        assertEquals(0, safeIntroStartSec(90, 100, 30)) // 落点已在片尾区
+        assertEquals(0, safeIntroStartSec(90, 60, 0)) // 落点越过集尾（试听集）
+        assertEquals(0, safeIntroStartSec(565, 600, 30)) // 距片尾起点不足余量
+        assertEquals(60, safeIntroStartSec(60, 0, 30)) // 时长未知保持落点
+        assertEquals(0, safeIntroStartSec(0, 600, 30))
+        // 片尾判定：刚跳完片头（未出声/头尾重叠）不推进，真到片尾才推进
+        assertTrue(!outroTriggerReady(60f, 600f, 60, 30, isPlaying = false))
+        assertTrue(!outroTriggerReady(90f, 100f, 90, 30, isPlaying = true))
+        assertTrue(!outroTriggerReady(60f, 600f, 60, 30, isPlaying = true))
+        assertTrue(outroTriggerReady(575f, 600f, 60, 30, isPlaying = true))
+        assertTrue(!outroTriggerReady(600f, 600f, 60, 30, isPlaying = true))
     }
 }

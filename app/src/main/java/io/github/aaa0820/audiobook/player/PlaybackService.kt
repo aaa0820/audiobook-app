@@ -40,7 +40,7 @@ import io.github.aaa0820.audiobook.R
 import io.github.aaa0820.audiobook.MainActivity
 import io.github.aaa0820.audiobook.data.SettingsStore
 import io.github.aaa0820.audiobook.data.cleanBookTitle
-import io.github.aaa0820.audiobook.data.mediaNotificationTitle
+import io.github.aaa0820.audiobook.data.mediaNotificationText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -213,28 +213,30 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun mediaButtonPreferences(): List<CommandButton> = listOf(
-        CommandButton.Builder()
-            .setDisplayName("后退15秒")
-            .setIconResId(R.drawable.ic_notif_replay15)
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
-            .build(),
+        // 五键排布（2026-12-27 用户「控件也不行」）：上一集 / 后退15秒 /
+        // 播放暂停（系统居中）/ 快进15秒 / 下一集，锁屏/vivo 原子同序
         CommandButton.Builder()
             .setDisplayName("上一集")
             .setIconResId(R.drawable.ic_notif_prev)
             .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("后退15秒")
+            .setIconResId(R.drawable.ic_notif_replay15)
+            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
             .setSlots(CommandButton.SLOT_BACK)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("快进15秒")
+            .setIconResId(R.drawable.ic_notif_forward15)
+            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setSlots(CommandButton.SLOT_FORWARD)
             .build(),
         CommandButton.Builder()
             .setDisplayName("下一集")
             .setIconResId(R.drawable.ic_notif_next)
             .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .build(),
-        CommandButton.Builder()
-            .setDisplayName("前进15秒")
-            .setIconResId(R.drawable.ic_notif_forward15)
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
             .build(),
     )
@@ -314,9 +316,10 @@ class PlaybackService : MediaSessionService() {
         var chapterJumpHandler: ((Int) -> Unit)? = null
 
         /**
-         * 构造带元数据的 MediaItem：通知栏/锁屏第一行只显示纯书名 + 章节名
-         * （剥演播后缀、章节书名前缀与括号内容），副行不带演播者等杂项，
-         * 故不设置 artist/albumArtist/subtitle/description。
+         * 构造带元数据的 MediaItem（2026-12-27 用户图「上面不好看」）：
+         * 标题纯书名、副标题净化后章节名分行——通知栏/锁屏取 title+artist，
+         * vivo 原子听书/原子岛取 title+subtitle/displaySubtitle，三处同填；
+         * albumTitle 纯书名，封面由调用方升大图后传入。
          */
         fun mediaItem(
             mediaId: String,
@@ -326,7 +329,7 @@ class PlaybackService : MediaSessionService() {
             coverUrl: String?,
             cacheKey: String? = null,
         ): MediaItem {
-            val displayTitle = mediaNotificationTitle(bookTitle, title)
+            val (displayTitle, displaySubtitle) = mediaNotificationText(bookTitle, title)
             return MediaItem.Builder()
                 .setMediaId(mediaId)
                 .setUri(audioUrl)
@@ -336,6 +339,9 @@ class PlaybackService : MediaSessionService() {
                     MediaMetadata.Builder()
                         .setTitle(displayTitle)
                         .setDisplayTitle(displayTitle)
+                        .setSubtitle(displaySubtitle.ifEmpty { null })
+                        .setDisplaySubtitle(displaySubtitle.ifEmpty { null })
+                        .setArtist(displaySubtitle.ifEmpty { null })
                         .setAlbumTitle(cleanBookTitle(bookTitle))
                         .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
                         .setIsPlayable(true)
@@ -382,7 +388,7 @@ private class ChapterForwardingPlayer(
 /**
  * 系统面（原子随身听/锁屏/通知）封面加载：默认加载器不带 UA/Referer，
  * 防盗链图床直接拒、系统面只剩占位。带移动 UA + 图床根 Referer 拉图，
- * 解码缩放至 512px 内，避免大图撑爆通知。
+ * 解码缩放至 1024px 内，通知/锁屏大图清晰又不撑爆。
  */
 @UnstableApi
 private class ArtworkBitmapLoader : BitmapLoader {
@@ -394,7 +400,7 @@ private class ArtworkBitmapLoader : BitmapLoader {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
             var sample = 1
-            while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+            while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
             val bmp = BitmapFactory.decodeByteArray(
                 data, 0, data.size,
                 BitmapFactory.Options().apply { inSampleSize = sample },
@@ -406,38 +412,70 @@ private class ArtworkBitmapLoader : BitmapLoader {
         return future
     }
 
+    // 上一张成功封面：切集时同一本书封面不变，拉图偶发失败回退它，
+    // 不让通知/锁屏封面丢成默认图标（2026-12-27 用户证据图）
+    @Volatile private var lastGoodBitmap: Bitmap? = null
+    @Volatile private var lastGoodUri: String? = null
+
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         val future = SettableFuture.create<Bitmap>()
         Thread {
-            try {
-                val conn = URL(uri.toString()).openConnection() as HttpURLConnection
-                conn.connectTimeout = 8_000
-                conn.readTimeout = 8_000
-                conn.instanceFollowRedirects = true
-                conn.setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
-                )
-                conn.setRequestProperty("Accept", "image/*")
-                uri.scheme?.let { scheme ->
-                    uri.host?.let { host -> conn.setRequestProperty("Referer", "$scheme://$host/") }
+            // 候选链：原址 -> 剥尺寸后缀/查询串的原图 -> 上一张成功封面
+            val raw = uri.toString()
+            val candidates = listOf(
+                raw,
+                raw.substringBefore('!'),
+                raw.substringBefore('?'),
+            ).distinct()
+            var lastError: Exception? = null
+            for (candidate in candidates) {
+                try {
+                    val bmp = fetchBitmap(candidate)
+                    lastGoodBitmap = bmp
+                    lastGoodUri = raw
+                    future.set(bmp)
+                    return@Thread
+                } catch (e: Exception) {
+                    lastError = e
                 }
-                val bytes = conn.inputStream.use { it.readBytes() }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
-                val bmp = BitmapFactory.decodeByteArray(
-                    bytes, 0, bytes.size,
-                    BitmapFactory.Options().apply { inSampleSize = sample },
-                ) ?: throw IllegalStateException("封面解码失败")
-                future.set(bmp)
-            } catch (e: Exception) {
-                future.setException(e)
+            }
+            val cached = lastGoodBitmap
+            if (cached != null && !cached.isRecycled) {
+                future.set(cached)
+            } else {
+                future.setException(lastError ?: IllegalStateException("封面加载失败"))
             }
         }.start()
         return future
+    }
+
+    private fun fetchBitmap(url: String): Bitmap {
+        val uri = Uri.parse(url)
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 8_000
+        conn.readTimeout = 8_000
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+        )
+        conn.setRequestProperty("Accept", "image/*")
+        uri.scheme?.let { scheme ->
+            uri.host?.let { host -> conn.setRequestProperty("Referer", "$scheme://$host/") }
+        }
+        if (conn.responseCode !in 200..299) {
+            throw IllegalStateException("封面 HTTP ${conn.responseCode}")
+        }
+        val bytes = conn.inputStream.use { it.readBytes() }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+        return BitmapFactory.decodeByteArray(
+            bytes, 0, bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: throw IllegalStateException("封面解码失败")
     }
 }
 

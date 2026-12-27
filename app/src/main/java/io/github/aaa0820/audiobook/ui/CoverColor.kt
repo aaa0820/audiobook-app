@@ -190,15 +190,16 @@ internal fun deriveCoverColors(base: Color, existing: List<Color> = listOf(base)
 }
 
 /**
- * 渐变色标（录屏实测：低饱和粉灰/青灰，明度约0.35–0.5，比旧单色底亮一档）：
- * 饱和度压到原色 50%、上限 0.24，明度钳 0.30–0.42（次色错开明度拉开层次），
- * 亮度封顶 0.10 保白字对比 ≥5；色差看得出但克制，几百章耐看。
+ * 渐变色标（录屏实测低饱和多色；2026-12-27 用户两图「紫封面背景灰褐、
+ * 蓝封面背景灰」——压太灰色相跟不上，适度放开）：
+ * 饱和度压到原色 65%、上限 0.32，明度钳 0.32–0.46（次色错开明度拉开层次），
+ * 亮度封顶 0.10 保白字对比 ≥5；色相明显跟随封面但不鲜艳，几百章耐看。
  */
 internal fun dynamicGradientColor(base: Color, index: Int): Color {
     val (h, s, v) = rgbToHsv(base)
-    val sat = minOf(s * 0.50f, 0.24f)
+    val sat = minOf(s * 0.65f, 0.32f)
     val valueOffset = when (index) { 0 -> -0.02f; 1 -> 0.04f; else -> -0.05f }
-    var result = hsvToRgb(h, sat, (v + valueOffset).coerceIn(0.30f, 0.42f))
+    var result = hsvToRgb(h, sat, (v + valueOffset).coerceIn(0.32f, 0.46f))
     var guard = 0
     while (result.luminance() > 0.10f && guard < 6) {
         result = darken(result, 0.15f); guard++
@@ -234,13 +235,14 @@ internal val DynamicColorFallback get() = Palette.DynamicFallback
 /**
  * 简洁页背景色（2026-12-26 用户点醒：听书同一封面看几百章，不能按音乐 App
  * 每首歌换一屏鲜艳色）。深 neutral 为主，封面色只作低饱和晕染：
- * 饱和度压到原色 45% 且上限 0.18，明度钳 0.16–0.30，像参考图灰调渐变，
- * 整屏不红/紫/绿；白字对比度远超 4.5。
+ * 饱和度压到原色 65% 且上限 0.32（2026-12-27 由 0.18 放开：紫/蓝封面
+ * 背景灰褐跟不上色相），明度钳 0.18–0.34；色相跟随但整屏不鲜艳，
+ * 白字对比度远超 4.5。
  */
 internal fun dynamicBackgroundColor(base: Color): Color {
     val (h, s, v) = rgbToHsv(base)
-    val sat = minOf(s * 0.45f, 0.18f)
-    return hsvToRgb(h, sat, v.coerceIn(0.16f, 0.30f))
+    val sat = minOf(s * 0.65f, 0.32f)
+    return hsvToRgb(h, sat, v.coerceIn(0.18f, 0.34f))
 }
 
 /**
@@ -266,12 +268,12 @@ internal fun dynamicAccentColor(base: Color, background: Color): Color {
  * 简洁页目录弹层底色（2026-12-26 用户图「目录跟随封面」）：
  * 主色已按面积取（白封面主色是浅灰，目录出灰调不是印章红），
  * 封面色压深、低饱和耐看口径同背景，但比背景实一档让弹层分层——
- * 饱和度压到原色 75%、上限 0.55，明度钳 0.32–0.42，亮度封顶 0.08 保白字对比 ≥6。
+ * 饱和度压到原色 85%、上限 0.62，明度钳 0.34–0.46，亮度封顶 0.08 保白字对比 ≥6。
  */
 internal fun dynamicDirectoryColor(base: Color): Color {
     val (h, s, v) = rgbToHsv(base)
-    val sat = minOf(s * 0.75f, 0.55f)
-    var result = hsvToRgb(h, sat, v.coerceIn(0.32f, 0.42f))
+    val sat = minOf(s * 0.85f, 0.62f)
+    var result = hsvToRgb(h, sat, v.coerceIn(0.34f, 0.46f))
     var guard = 0
     while (result.luminance() > 0.08f && guard < 6) {
         result = darken(result, 0.15f); guard++

@@ -3,7 +3,7 @@ package io.github.aaa0820.audiobook
 import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.cleanChapterTitle
 import io.github.aaa0820.audiobook.data.cleanPersonName
-import io.github.aaa0820.audiobook.data.mediaNotificationTitle
+import io.github.aaa0820.audiobook.data.mediaNotificationText
 import io.github.aaa0820.audiobook.data.stripChapterBookPrefix
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -60,8 +60,8 @@ class ChapterTitleTest {
             ),
         )
         assertEquals(
-            "第九特区 七宗罪1",
-            mediaNotificationTitle("第九特区 丨 头陀渊演播 丨 搞笑", "第九特区 七宗罪1"),
+            "第九特区" to "七宗罪1",
+            mediaNotificationText("第九特区 丨 头陀渊演播 丨 搞笑", "第九特区 七宗罪1"),
         )
         // 同类格式：主播/播讲/括号演播/全角竖线/制表符竖线
         assertEquals("某书", cleanBookTitle("某书 丨 张三主播 丨 都市"))
@@ -100,21 +100,21 @@ class ChapterTitleTest {
     }
 
     @Test
-    fun notificationTitleIsCleanBookPlusChapter() {
-        // 锁屏截图例：书名带演播后缀、章节带书名前缀和括号广告
+    fun notificationTextSplitsBookAndChapter() {
+        // 2026-12-27 用户通知栏图：标题纯书名、副标题章节名分行，不挤一行
         assertEquals(
-            "第九特区 七宗罪1",
-            mediaNotificationTitle(
+            "第九特区" to "七宗罪1",
+            mediaNotificationText(
                 "第九特区 | 头陀渊演播",
                 "第九特区 七宗罪1（请订阅，转发，五星好评哦～）",
             ),
         )
         assertEquals(
-            "大奉打更人 第1集 牢狱之灾",
-            mediaNotificationTitle("大奉打更人 | 头陀渊领衔多人有声剧", "大奉打更人 第1集 牢狱之灾"),
+            "大奉打更人" to "第1集 牢狱之灾",
+            mediaNotificationText("大奉打更人 | 头陀渊领衔多人有声剧", "大奉打更人 第1集 牢狱之灾"),
         )
-        assertEquals("三体", mediaNotificationTitle("三体（刘慈欣著）", "三体"))
-        assertEquals("第1集", mediaNotificationTitle("", "第1集（试听）"))
+        assertEquals("三体" to "", mediaNotificationText("三体（刘慈欣著）", "三体"))
+        assertEquals("第1集" to "", mediaNotificationText("", "第1集（试听）"))
     }
 
     @Test

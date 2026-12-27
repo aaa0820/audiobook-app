@@ -93,7 +93,56 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                     label = { "${it}s" },
                 ) { v -> vm.setManualSkipIntro(v) }
             }
-            SettingNote("播放器点「跳过头尾」可自定义自动识别与手动秒数，长按快速开关。")
+            // −1/+1 微调当前生效秒数（长按连加）：自动锁定时存本书微调值不被复验覆盖
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("片头秒数微调", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                SkipSecondStepper(
+                    sec = vm.effectiveIntroSec(),
+                    textColor = Palette.Text,
+                    buttonBg = Palette.Surface2,
+                    buttonTextColor = Palette.Text2,
+                    onAdjust = { vm.adjustSkipIntro(it) },
+                )
+            }
+            HorizontalDivider(color = Palette.Outline)
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("片尾秒数微调", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                SkipSecondStepper(
+                    sec = vm.effectiveOutroSec(),
+                    textColor = Palette.Text,
+                    buttonBg = Palette.Surface2,
+                    buttonTextColor = Palette.Text2,
+                    onAdjust = { vm.adjustSkipOutro(it) },
+                )
+            }
+            HorizontalDivider(color = Palette.Outline)
+            SwitchRow(
+                "自动识别跳片头", "听完第一集自动识别锁定，第二集起自动跳",
+                vm.settings.autoSkipIntro,
+            ) { vm.setAutoSkipIntro(it) }
+            SwitchRow(
+                "自动识别跳片尾", "相邻集共同片尾自动识别，到点自动进下一集",
+                vm.settings.autoSkipOutro,
+            ) { vm.setAutoSkipOutro(it) }
+            SettingNote(
+                when (vm.skipStatus) {
+                    AppViewModel.SkipStatus.Ready ->
+                        "本书已锁定：片头 ${vm.effectiveIntroSec()} 秒 · " +
+                            "片尾 ${vm.effectiveOutroSec()} 秒。−1/+1 微调按你的值跳，不被复验覆盖；" +
+                            "手动选秒数即切手动。"
+                    AppViewModel.SkipStatus.Analyzing -> "正在识别本书片头片尾…"
+                    AppViewModel.SkipStatus.Failed ->
+                        "本书未识别到共同片头片尾，用手动秒数。播放器点「跳过头尾」可调，长按快速开关。"
+                    AppViewModel.SkipStatus.Unknown ->
+                        "播放一本书后自动识别。手动选秒数即切手动，不被识别覆盖。"
+                },
+            )
             SwitchRow(
                 "定时结束淡出", "定时最后 30 秒音量慢慢变小再停",
                 vm.settings.sleepFadeOut,

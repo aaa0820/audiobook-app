@@ -31,13 +31,30 @@ class DynamicColorTest {
             val accent = dynamicAccentColor(base, bg)
             assertTrue("色相跟随封面 $base -> $accent", hueOk(accent))
             assertTrue("强调色对比度≥3.2", contrastRatio(accent, bg) >= 3.2f)
-            // 耐看钳制：背景饱和度≤0.18、明度0.16–0.30；强调色饱和度≤0.38
-            assertTrue("背景低饱和", saturation(bg) <= 0.19f)
-            assertTrue("背景明度钳制", value(bg) in 0.15f..0.31f)
+            // 耐看钳制：背景饱和度≤0.32、明度0.18–0.34；强调色饱和度≤0.38
+            assertTrue("背景饱和克制", saturation(bg) <= 0.33f)
+            assertTrue("背景明度钳制", value(bg) in 0.17f..0.35f)
             assertTrue("强调色饱和度克制", saturation(accent) <= 0.39f)
             assertTrue("背景够深保白字", bg.luminance() <= 0.07f)
             assertTrue("白字对比度≥4.5", contrastRatio(Color.White, bg) >= 4.5f)
         }
+    }
+
+    @Test fun purpleBlueBackgroundHueFollowsNotGray() {
+        // 2026-12-27 用户两图：紫封面背景灰褐、蓝封面背景灰，色相跟不上。
+        // 放开后背景主导通道跟随封面、饱和度明显高于旧 0.18 上限、白字仍可读
+        val purpleBg = dynamicBackgroundColor(Color(0xFF6A3FB5))
+        assertTrue("紫背景蓝通道主导", purpleBg.blue > purpleBg.red && purpleBg.blue > purpleBg.green)
+        assertTrue("紫背景不再灰", saturation(purpleBg) > 0.25f)
+        val blueBg = dynamicBackgroundColor(Color(0xFF2B5EB8))
+        assertTrue("蓝背景蓝通道主导", blueBg.blue > blueBg.green && blueBg.blue > blueBg.red)
+        assertTrue("蓝背景不再灰", saturation(blueBg) > 0.25f)
+        assertTrue(contrastRatio(Color.White, purpleBg) >= 4.5f)
+        assertTrue(contrastRatio(Color.White, blueBg) >= 4.5f)
+        // 目录色同步放开：紫目录色相跟随
+        val purpleDir = dynamicDirectoryColor(Color(0xFF6A3FB5))
+        assertTrue(purpleDir.blue > purpleDir.green)
+        assertTrue(contrastRatio(Color.White, purpleDir) >= 4.5f)
     }
 
     @Test fun brightAndGrayCoversStayReadable() {
@@ -64,12 +81,12 @@ class DynamicColorTest {
         assertTrue(cover.contains("extractFailed"))
         assertTrue(cover.contains("DynamicColorFallback"))
         // 耐看钳制数值写死守卫，防以后又调回音乐式鲜艳
-        assertTrue(cover.contains("minOf(s * 0.45f, 0.18f)"))
-        assertTrue(cover.contains("v.coerceIn(0.16f, 0.30f)"))
+        assertTrue(cover.contains("minOf(s * 0.65f, 0.32f)"))
+        assertTrue(cover.contains("v.coerceIn(0.18f, 0.34f)"))
         assertTrue(cover.contains("(s * 0.55f).coerceIn(0.18f, 0.38f)"))
         val player = File("src/main/java/io/github/aaa0820/audiobook/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("val animatedBg = dynamicBackgroundColor(baseColor)"))
-        assertTrue(player.contains("alpha = 0.18f"))
+        assertTrue(player.contains("alpha = 0.26f"))
         // 多色渐变+漂移守卫：3色提取、14秒来回、色标±0.06、暂停停漂
         assertTrue(cover.contains("按面积权重取色"))
         assertTrue(cover.contains("deriveCoverColors"))
@@ -86,8 +103,8 @@ class DynamicColorTest {
         val bases = listOf(Color(0xFF2E8B7A), Color(0xFFD96A85), Color(0xFF7A5A8B))
         val stops = bases.mapIndexed { i, c -> dynamicGradientColor(c, i) }
         for (stop in stops) {
-            assertTrue("渐变低饱和", saturation(stop) <= 0.25f)
-            assertTrue("渐变明度钳制", value(stop) in 0.20f..0.43f)
+            assertTrue("渐变饱和克制", saturation(stop) <= 0.33f)
+            assertTrue("渐变明度钳制", value(stop) in 0.20f..0.47f)
             assertTrue("白字对比≥4.5", contrastRatio(Color.White, stop) >= 4.5f)
         }
         // 三色标色相可区分（主导通道不同），不是单色平涂
@@ -106,8 +123,8 @@ class DynamicColorTest {
         // 低饱和耐看、明度钳制、白字对比≥6；当前集卡同色系略亮
         val dir = dynamicDirectoryColor(Color(0xFFB03030))
         assertTrue("深红跟随", dir.red > dir.green && dir.red > dir.blue)
-        assertTrue("低饱和", saturation(dir) <= 0.56f)
-        assertTrue("明度钳制", value(dir) in 0.20f..0.43f)
+        assertTrue("饱和克制", saturation(dir) <= 0.63f)
+        assertTrue("明度钳制", value(dir) in 0.20f..0.47f)
         assertTrue("白字对比≥6", contrastRatio(Color.White, dir) >= 6f)
         val card = dynamicDirectoryCardColor(dir)
         assertTrue("当前集卡略亮", card.luminance() > dir.luminance())

@@ -102,7 +102,7 @@ class AudioFxTest {
         var tail = 0f
         for (f in sr / 2 until frames) tail = maxOf(tail, abs(buf[f * 2]))
         assertTrue("混响尾巴应存在", tail > 0.001f)
-        assertTrue(buf.all { abs(it) <= 0.981f })
+        assertTrue(buf.all { abs(it) <= 0.891f })
         // 底噪压制：小信号被压、大信号基本直通
         assertTrue(AudioFxMath.gateGain(0.001f, 0.018f, 14f) < 0.3f)
         assertEquals(1f, AudioFxMath.gateGain(0.1f, 0.018f, 14f), 0.001f)
@@ -110,8 +110,23 @@ class AudioFxTest {
         assertTrue(AudioFxMath.compGain(0.8f, 0.16f, 3.5f) < 0.6f)
         assertEquals(1f, AudioFxMath.compGain(0.1f, 0.16f, 3.5f), 0.001f)
         // 软限幅上界
-        assertTrue(AudioFxMath.softLimit(5f) <= 0.98f)
+        assertTrue(AudioFxMath.softLimit(5f) <= 0.89f)
         assertEquals(0.5f, AudioFxMath.softLimit(0.5f), 0.001f)
+    }
+
+    /** 响度补偿（2026-12-27「我们的声音比别人的高」）：切档不变响 */
+    @Test fun loudnessTrimCompensatesPresetLift() {
+        // 原声零补偿；抬升档补偿为负且量级合理
+        assertEquals(0f, AudioFxPresets.byId("original").params.loudnessTrimDb, 0.001f)
+        val voice = AudioFxPresets.byId("voice").params.loudnessTrimDb
+        assertTrue(voice in -3f..-1.5f)
+        // 全部档位补偿恒 ≤0，不反向抬高
+        assertTrue(AudioFxPresets.ALL.all { it.params.loudnessTrimDb <= 0f })
+        // 强度 80% 时补偿同步缩放
+        val scaled = AudioFxPresets.byId("voice").params.scaled(0.8f).loudnessTrimDb
+        assertEquals(voice * 0.8f, scaled, 0.05f)
+        // 接线：补偿进动态增益链
+        assertTrue(src("player/AudioFx.kt").contains("p.makeupDb + p.loudnessTrimDb"))
     }
 
     @Test fun wiringIsReal() {

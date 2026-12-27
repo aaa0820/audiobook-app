@@ -1,5 +1,6 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.player.partialCacheCoversStart
 import io.github.aaa0820.audiobook.ui.chapterSheetInitialPosition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,6 +44,32 @@ class PlayerInstantTest {
         assertTrue(!src("ui/AppRoot.kt").contains("playerLoading || vm.playerBuffering"))
         // 起播门槛 0.35 秒（用户 2026-12-25 反馈播放慢再降）
         assertTrue(src("player/PlaybackService.kt").contains("setBufferDurationsMs(15_000, 50_000, 350, 800)"))
+    }
+
+    /** 部分缓冲+地址落盘（2026-12-27「缓冲过了每次点进去还要缓冲」） */
+    @Test fun partialCacheAndDiskResolvedSkipResolve() {
+        val vm = src("ui/AppViewModel.kt")
+        val prefetch = src("player/Prefetch.kt")
+        // 地址落盘：重启不丢，旧地址+缓存区间直接起播
+        assertTrue(prefetch.contains("resolved-audio.json"))
+        assertTrue(prefetch.contains("ensureResolvedLoaded"))
+        assertTrue(prefetch.contains("fun partiallyCachedAudio"))
+        assertTrue(vm.contains("prefetchManager.partiallyCachedAudio("))
+        // 旧地址过期出错：只失效地址保留音频缓存重试一次
+        assertTrue(prefetch.contains("keepAudioCache"))
+        assertTrue(vm.contains("errorRetryKey"))
+        // 纯函数：10MB/600秒，落点 300 秒≈5MB 处
+        val spans = listOf(0L to 6_000_000L)
+        assertTrue(partialCacheCoversStart(10_000_000L, 600, 300, spans))
+        // 落点在缓存外不免取址
+        assertTrue(!partialCacheCoversStart(10_000_000L, 600, 500, spans))
+        // 落点后余量不足 256KB 不免取址（播几秒就断不如先取址）
+        assertTrue(!partialCacheCoversStart(10_000_000L, 600, 359, spans))
+        // 时长未知只认 0 秒落点
+        assertTrue(partialCacheCoversStart(-1L, 0, 0, spans))
+        assertTrue(!partialCacheCoversStart(-1L, 0, 60, spans))
+        // 无缓存区间不免取址
+        assertTrue(!partialCacheCoversStart(10_000_000L, 600, 0, emptyList()))
     }
 
     /** 播放器改回原样（2026-12-25 用户）：上半封面约屏高 50% + 下半取色深底，

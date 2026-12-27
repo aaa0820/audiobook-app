@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.TreeSet
@@ -258,6 +260,48 @@ object PrefetchCache {
     fun hasKnownContentLength(context: Context, key: String): Boolean = runCatching {
         ContentMetadata.getContentLength(getCache(context).getContentMetadata(key)) > 0
     }.getOrDefault(false)
+
+    /** 该集内容总字节（未知为 -1）：部分缓冲覆盖估算用 */
+    fun contentLength(context: Context, key: String): Long = runCatching {
+        ContentMetadata.getContentLength(getCache(context).getContentMetadata(key))
+    }.getOrDefault(-1L)
+
+    /** 该集已缓存区间 [start, end) 列表：播放中攒的 50 秒前缓冲也在这里 */
+    fun cachedSpans(context: Context, key: String): List<Pair<Long, Long>> = runCatching {
+        getCache(context).getCachedSpans(key)
+            .filter { it.length > 0 }
+            .map { it.position to (it.position + it.length) }
+    }.getOrDefault(emptyList())
+}
+
+/** 部分缓冲免取址门槛：落点后至少已缓存这么多字节才敢先播后补（约 32-64 秒音频） */
+const val PARTIAL_CACHE_MIN_AHEAD_BYTES = 256L * 1024
+
+/**
+ * 部分缓冲是否覆盖起播落点：按时长比例估算落点字节（有声书多为恒定码率，
+ * 估算够用），落点所在缓存区间往后至少还有
+ * [PARTIAL_CACHE_MIN_AHEAD_BYTES]（或已到集尾）才算覆盖。
+ * 时长/总长未知时只认 0 秒落点且开头区间够长。
+ * 纯函数，单测直接验（2026-12-27「缓冲过了每次点进去还要缓冲」）。
+ */
+internal fun partialCacheCoversStart(
+    contentLength: Long,
+    durationSec: Int,
+    startSec: Int,
+    spans: List<Pair<Long, Long>>,
+): Boolean {
+    if (spans.isEmpty()) return false
+    val startByte = when {
+        startSec <= 0 -> 0L
+        contentLength > 0 && durationSec > 0 ->
+            (contentLength * startSec / durationSec).coerceIn(0L, contentLength)
+        else -> return false
+    }
+    val span = spans.firstOrNull { startByte >= it.first && startByte < it.second }
+        ?: return false
+    val ahead = span.second - startByte
+    val remaining = if (contentLength > 0) contentLength - startByte else Long.MAX_VALUE
+    return ahead >= minOf(PARTIAL_CACHE_MIN_AHEAD_BYTES, remaining)
 }
 
 enum class PrefetchStatus {
@@ -288,6 +332,90 @@ class PrefetchManager(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var scheduleJob: Job? = null
     private val resolved = ConcurrentHashMap<String, ResolvedAudio>()
+    /**
+     * 已解析地址落盘（filesDir/resolved-audio.json，上限 300 条）：
+     * 原先只在内存，进程被杀/重启后地址全丢——音频明明在 SimpleCache 里，
+     * 点集还要先等源 JS 重新取址才 prepare，这就是「缓冲过了还要缓冲」
+     * 的另一半根因。落盘后重启可凭旧地址+缓存区间直接起播，
+     * TTL 过期口径不变（peekResolved 仍按时间戳判过期），
+     * 旧地址只在全/部分缓冲命中时作上游续拉用，失效有重试兜底。
+     */
+    private val resolvedFile = File(context.filesDir, "resolved-audio.json")
+    @Volatile private var resolvedLoaded = false
+
+    @Synchronized
+    private fun ensureResolvedLoaded() {
+        if (resolvedLoaded) return
+        resolvedLoaded = true
+        runCatching {
+            if (!resolvedFile.isFile) return
+            val arr = JSONArray(resolvedFile.readText())
+            val cutoff = System.currentTimeMillis() - RESOLVED_DISK_MAX_AGE_MS
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val at = o.optLong("at")
+                if (at < cutoff) continue
+                val headers = mutableMapOf<String, String>()
+                o.optJSONObject("headers")?.let { h ->
+                    h.keys().forEach { k -> headers[k] = h.optString(k) }
+                }
+                val key = o.optString("key")
+                val url = o.optString("url")
+                if (key.isEmpty() || url.isEmpty()) continue
+                resolved.putIfAbsent(
+                    key,
+                    ResolvedAudio(
+                        ChapterAudio(
+                            chapterIndex = o.optInt("idx"),
+                            url = url,
+                            headers = headers,
+                            durationSec = o.optInt("dur"),
+                            actualQuality = o.optString("q", "源默认"),
+                        ),
+                        at,
+                    ),
+                )
+                PrefetchCache.registerHeaders(url, headers)
+            }
+        }
+    }
+
+    private fun persistResolved() {
+        val snapshot = resolved.entries
+            .sortedByDescending { it.value.resolvedAtMs }
+            .take(RESOLVED_DISK_MAX_ENTRIES)
+        scope.launch {
+            runCatching {
+                val arr = JSONArray()
+                snapshot.forEach { (key, r) ->
+                    arr.put(
+                        JSONObject()
+                            .put("key", key)
+                            .put("idx", r.audio.chapterIndex)
+                            .put("url", r.audio.url)
+                            .put("dur", r.audio.durationSec)
+                            .put("q", r.audio.actualQuality)
+                            .put("at", r.resolvedAtMs)
+                            .put(
+                                "headers",
+                                JSONObject().also { h ->
+                                    r.audio.headers.forEach { (k, v) -> h.put(k, v) }
+                                },
+                            ),
+                    )
+                }
+                resolvedFile.writeText(arr.toString())
+            }
+        }
+    }
+
+    /** 登记地址统一入口：内存+落盘+请求头注册，三处不漏 */
+    private fun putResolved(key: String, audio: ChapterAudio) {
+        ensureResolvedLoaded()
+        resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
+        PrefetchCache.registerHeaders(audio.url, audio.headers)
+        persistResolved()
+    }
     private val activeKeys = ConcurrentHashMap.newKeySet<String>()
     /** 用户手动下载的 key：与预缓冲同一 DownloadManager/缓存，但不被预取调度取消 */
     private val manualKeys = ConcurrentHashMap.newKeySet<String>()
@@ -399,8 +527,7 @@ class PrefetchManager(private val context: Context) {
                     }
                     ?: continue
                 currentCoroutineContext().ensureActive()
-                resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
-                PrefetchCache.registerHeaders(audio.url, audio.headers)
+                putResolved(key, audio)
                 // 已手动下载/下载中：不重复 addDownload 冲掉其状态
                 if (key in manualKeys) continue
                 if (wifiOnly && !wifi) {
@@ -445,7 +572,9 @@ class PrefetchManager(private val context: Context) {
         (activeKeys + manualKeys).forEach { key -> onStateChanged?.invoke(key, null) }
         activeKeys.clear()
         manualKeys.clear()
+        ensureResolvedLoaded()
         resolved.clear()
+        runCatching { resolvedFile.delete() }
         PrefetchCache.clear(context)
         return PrefetchCache.usageBytes(context)
     }
@@ -464,8 +593,7 @@ class PrefetchManager(private val context: Context) {
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ) {
         val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
-        resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
-        PrefetchCache.registerHeaders(audio.url, audio.headers)
+        putResolved(key, audio)
         manualKeys.add(key)
         // 已是预取任务时转手动管理，免得换书/跳集调度把它取消掉
         activeKeys.remove(key)
@@ -527,15 +655,20 @@ class PrefetchManager(private val context: Context) {
         chapterIndex: Int,
         quality: io.github.aaa0820.audiobook.data.AudioQuality =
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+        keepAudioCache: Boolean = false,
     ) {
+        ensureResolvedLoaded()
         val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         resolved.remove(key)
+        persistResolved()
         val manualCompleted = key in manualKeys && runCatching {
             downloadManager.currentDownloads.any {
                 it.request.id == key && it.state == Download.STATE_COMPLETED
             }
         }.getOrDefault(false)
-        if (!manualCompleted) {
+        // keepAudioCache：旧地址过期播到缓存区间尾出错时只失效地址、
+        // 保留已缓冲音频，重新取址后按同 key 命中缓存续播不重缓冲
+        if (!manualCompleted && !keepAudioCache) {
             activeKeys.remove(key)
             runCatching { downloadManager.removeDownload(key) }
             runCatching { PrefetchCache.getCache(context).removeResource(key) }
@@ -549,7 +682,9 @@ class PrefetchManager(private val context: Context) {
      * 不清的话更新源后 10 分钟内仍拿旧源解析的坏地址播。
      */
     fun invalidateResolvedForSource(sourceKey: String) {
+        ensureResolvedLoaded()
         resolvedKeysForSource(resolved.keys, sourceKey).forEach { resolved.remove(it) }
+        persistResolved()
     }
 
     /** 查已解析地址缓存（未过期才返回）；手动下载等直调路径复用，省付费调用 */
@@ -560,6 +695,7 @@ class PrefetchManager(private val context: Context) {
         quality: io.github.aaa0820.audiobook.data.AudioQuality =
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ): ChapterAudio? {
+        ensureResolvedLoaded()
         val cached = resolved[PrefetchCache.cacheKey(bookId, chapterIndex, quality)]
             ?: return null
         return cached.audio.takeIf {
@@ -575,9 +711,7 @@ class PrefetchManager(private val context: Context) {
         quality: io.github.aaa0820.audiobook.data.AudioQuality =
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ) {
-        resolved[PrefetchCache.cacheKey(bookId, chapterIndex, quality)] =
-            ResolvedAudio(audio, System.currentTimeMillis())
-        PrefetchCache.registerHeaders(audio.url, audio.headers)
+        putResolved(PrefetchCache.cacheKey(bookId, chapterIndex, quality), audio)
     }
 
     /**
@@ -596,6 +730,7 @@ class PrefetchManager(private val context: Context) {
         quality: io.github.aaa0820.audiobook.data.AudioQuality =
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ): ChapterAudio? {
+        ensureResolvedLoaded()
         val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         val completed = runCatching {
             downloadManager.currentDownloads.firstOrNull {
@@ -621,6 +756,46 @@ class PrefetchManager(private val context: Context) {
         )
     }
 
+    /**
+     * 部分缓冲免取址：当前集只播过一段（播放器只往前攒约 50 秒，
+     * 没预下载就不是全缓冲），原先 cachedAudio 只认全缓冲，
+     * 地址一过期（10 分钟）/重启就重新走源取址干等。
+     * 落点已被缓存区间覆盖且有旧地址（内存/落盘/下载索引）时
+     * 直接用旧地址起播：落点读缓存秒出声，播出区间后上游续拉；
+     * 旧地址真过期会在区间尾报错，UI 侧重试一次重新取址、
+     * 保留缓存区间续播（见 AppViewModel 错误重试）。
+     */
+    fun partiallyCachedAudio(
+        bookId: String,
+        chapterIndex: Int,
+        startSec: Int,
+        durationSec: Int,
+        quality: io.github.aaa0820.audiobook.data.AudioQuality =
+            io.github.aaa0820.audiobook.data.AudioQuality.Standard,
+    ): ChapterAudio? {
+        ensureResolvedLoaded()
+        val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
+        val stale = resolved[key]?.audio
+        val downloadUri = runCatching {
+            downloadManager.currentDownloads.firstOrNull { it.request.id == key }
+                ?.request?.uri?.toString()
+        }.getOrNull()
+        if (stale == null && downloadUri == null) return null
+        val covers = partialCacheCoversStart(
+            contentLength = PrefetchCache.contentLength(context, key),
+            durationSec = durationSec.takeIf { it > 0 } ?: (stale?.durationSec ?: 0),
+            startSec = startSec,
+            spans = PrefetchCache.cachedSpans(context, key),
+        )
+        if (!covers) return null
+        return stale ?: ChapterAudio(
+            chapterIndex = chapterIndex,
+            url = downloadUri!!,
+            durationSec = durationSec,
+            actualQuality = "缓存",
+        )
+    }
+
     suspend fun freshAudio(
         bookId: String,
         chapterIndex: Int,
@@ -629,6 +804,7 @@ class PrefetchManager(private val context: Context) {
         quality: io.github.aaa0820.audiobook.data.AudioQuality =
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ): ChapterAudio? {
+        ensureResolvedLoaded()
         val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         val cached = resolved[key]
         if (cached != null &&
@@ -638,8 +814,7 @@ class PrefetchManager(private val context: Context) {
         }
         val audio = provider?.let { runCatching { it(bookId, chapterIndex) }.getOrNull() }
             ?: return cached?.audio
-        resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
-        PrefetchCache.registerHeaders(audio.url, audio.headers)
+        putResolved(key, audio)
         return audio
     }
 
@@ -649,6 +824,12 @@ class PrefetchManager(private val context: Context) {
 
         /** 预取启动延迟：当前集先起播，预取不抢取址队列与带宽 */
         const val PREFETCH_START_DELAY_MS = 3_000L
+
+        /** 落盘地址上限条数（约 100 本书×3 集，文件几十 KB） */
+        const val RESOLVED_DISK_MAX_ENTRIES = 300
+
+        /** 落盘地址最长保留 30 天：只作缓冲命中时的上游续拉地址 */
+        const val RESOLVED_DISK_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
     }
 }
 

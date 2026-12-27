@@ -232,16 +232,18 @@ fun stripChapterBookPrefix(bookTitle: String, chapterTitle: String): String {
 }
 
 /**
- * 通知栏/锁屏媒体标题：第一行只留纯书名 + 章节名。
- * 书名剥演播/作者后缀，章节剥书名前缀与括号内容，不带演播者等杂项。
+ * 通知栏/锁屏/vivo 原子听书媒体文案（2026-12-27 用户图「上面不好看」）：
+ * 标题纯书名、副标题净化后章节名，分行显示，不再书名+章节挤一行。
+ * 书名剥演播/作者后缀，章节剥书名前缀与括号内容。
+ * 返回 (标题, 副标题)；章节为空/与书名相同时副标题为空串。
  */
-fun mediaNotificationTitle(bookTitle: String, chapterTitle: String): String {
+fun mediaNotificationText(bookTitle: String, chapterTitle: String): Pair<String, String> {
     val book = cleanBookTitle(bookTitle)
     val chapter = stripChapterBookPrefix(bookTitle, chapterTitle)
     return when {
-        book.isEmpty() -> chapter
-        chapter.isEmpty() || chapter == book -> book
-        else -> "$book $chapter"
+        book.isEmpty() -> chapter to ""
+        chapter.isEmpty() || chapter == book -> book to ""
+        else -> book to chapter
     }
 }
 

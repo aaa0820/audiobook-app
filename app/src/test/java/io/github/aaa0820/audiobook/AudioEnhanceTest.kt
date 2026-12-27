@@ -24,15 +24,17 @@ class AudioEnhanceTest {
     }
 
     @Test fun loudnessGainMath() {
-        // 声音偏小（RMS 0.03）：放大向目标 0.12 靠，封顶 2.5 倍
-        assertEquals(2.5f, LoudnessMath.targetGain(0.03f, 0.2f), 0.001f)
-        // 声音偏大（RMS 0.24）：压到 0.5 倍
-        assertEquals(0.5f, LoudnessMath.targetGain(0.24f, 0.8f), 0.001f)
+        // 2026-12-27 校准：目标 RMS 0.10、抬升封顶 1.6 倍（+4.1dB），
+        // 只拉齐不整体抬高（原 0.12/2.5 倍比别家响）
+        assertEquals(1.6f, LoudnessMath.targetGain(0.03f, 0.2f), 0.001f)
+        assertEquals(1.25f, LoudnessMath.targetGain(0.08f, 0.5f), 0.001f)
+        // 声音偏大（RMS 0.24）：压到 0.42 倍
+        assertEquals(0.10f / 0.24f, LoudnessMath.targetGain(0.24f, 0.8f), 0.001f)
         // 刚好目标响度：增益 1
-        assertEquals(1f, LoudnessMath.targetGain(0.12f, 0.5f), 0.001f)
-        // 峰值限幅：RMS 小但峰值已 0.9，放大不能削波
+        assertEquals(1f, LoudnessMath.targetGain(0.10f, 0.5f), 0.001f)
+        // 峰值限幅：RMS 小但峰值已 0.9，放大后峰值不超 -1dBFS 天花板
         val limited = LoudnessMath.targetGain(0.04f, 0.9f)
-        assertTrue(0.9f * limited <= 0.951f)
+        assertTrue(0.9f * limited <= 0.891f)
         // 静音不调增益（NaN 表示保持）
         assertTrue(LoudnessMath.targetGain(0.001f, 0.01f).isNaN())
         assertEquals(1.3f, LoudnessMath.smooth(1.3f, Float.NaN), 0.001f)

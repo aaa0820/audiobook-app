@@ -53,6 +53,28 @@ class AudioFxParams(
     /** 整体补增益 dB（压缩后抬回） */
     val makeupDb: Float = 0f,
 ) {
+    /**
+     * 响度补偿 dB（恒 ≤0）：EQ/低音/混响/makeup 只抬不压，
+     * 原先切音效档整体比原声响 2-4dB（用户「我们的声音比别人的高」
+     * 的另一半根因）。按人声频段权重估算档位净抬升并等量压回，
+     * 切档只变音色不变响度；原声档为 0。
+     */
+    val loudnessTrimDb: Float
+        get() {
+            val weights = floatArrayOf(0.2f, 0.3f, 0.5f, 0.8f, 1f, 1f, 1f, 0.9f, 0.6f, 0.3f)
+            var wSum = 0f
+            var eqSum = 0f
+            for (i in eqDb.indices) {
+                val w = weights.getOrElse(i) { 0.5f }
+                wSum += w
+                eqSum += w * eqDb[i]
+            }
+            val eqLift = if (wSum > 0f) eqSum / wSum else 0f
+            val lift = makeupDb + eqLift.coerceAtLeast(0f) * 0.8f +
+                bassDb.coerceAtLeast(0f) * 0.25f + reverbWet * 3f
+            return -lift.coerceAtLeast(0f)
+        }
+
     val isFlat: Boolean
         get() = eqDb.all { it == 0f } && bassDb == 0f && surroundWidth == 1f &&
             surroundCross == 0f && reverbWet == 0f && gateThreshold == 0f &&
@@ -242,7 +264,7 @@ object AudioFxMath {
     }
 
     /** 软膝限幅：0.9×ceil 以下直通，以上 tanh 压缩，严格以 ceil 为上界 */
-    fun softLimit(x: Float, ceil: Float = 0.98f): Float {
+    fun softLimit(x: Float, ceil: Float = 0.89f): Float {
         val ax = abs(x)
         val knee = ceil * 0.9f
         if (ax <= knee) return x
@@ -436,8 +458,10 @@ class AudioFxEngine(private val sampleRate: Int, private val channels: Int) {
                 frame[c] = if (y.isFinite()) y else 0f
             }
         }
-        // 5) 动态：包络跟随 → 门限压底噪 + 压缩 + 补增益，增益平滑防抽吸
-        val makeup = 10f.pow(p.makeupDb / 20f)
+        // 5) 动态：包络跟随 → 门限压底噪 + 压缩 + 补增益 + 响度补偿，
+        // 增益平滑防抽吸。补偿恒参与：只有 EQ 抬升的档（makeup=0）
+        // 原先整段跳过、净抬升无人压回，切档就变响。
+        val makeup = 10f.pow((p.makeupDb + p.loudnessTrimDb) / 20f)
         if (p.gateThreshold > 0f || p.compThreshold > 0f || makeup != 1f) {
             var peak = 0f
             for (c in 0 until channels) peak = maxOf(peak, abs(frame[c]))

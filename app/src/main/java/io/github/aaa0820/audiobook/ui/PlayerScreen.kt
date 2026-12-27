@@ -337,7 +337,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             // AsyncImage 默认按约束取图、且与列表小图同 URL 时命中小图缓存，
             // drawable.intrinsicWidth<360 误触发模糊底+圆角卡；源图再小也全宽 Crop，
             // 并显式 ImageRequest size(1080) 绕开小图缓存、强制大图解码。
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.50f)) {
+            // 点封面回当前书详情（同点书名），播放不中断，返回回播放页
+            Box(
+                Modifier.fillMaxWidth().fillMaxHeight(0.50f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { vm.openPlayerBookDetail() },
+            ) {
                 // 封面首帧不闪字：底层用迷你/详情同款原图请求（已缓存，首帧即图），
                 // 上层升大图好了再淡入盖上；书名占位只在无封面/两层都失败时出现。
                 // 原先只有升大图一层+书名垫底，大图未缓存时先出字后出图。
@@ -462,7 +469,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     textAlign = TextAlign.Center,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp,
                     modifier = Modifier.fillMaxWidth()
-                        .clickable { vm.openDetail(book) },
+                        .clickable { vm.openPlayerBookDetail() },
                 )
                 Spacer(Modifier.height(10.dp))
                 // 第二行章节名：剥掉与书名重复的前缀，只留集名
@@ -839,7 +846,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         Text(
                             when (vm.skipStatus) {
                                 AppViewModel.SkipStatus.Analyzing -> "正在识别片头片尾…"
-                                AppViewModel.SkipStatus.Ready -> "已识别：片头 ${fmtTime(detection?.introSec ?: 0)} · 片尾 ${fmtTime(detection?.outroSec ?: 0)}"
+                                AppViewModel.SkipStatus.Ready -> "已锁定：片头 ${fmtTime(vm.effectiveIntroSec())} · 片尾 ${fmtTime(vm.effectiveOutroSec())}" +
+                                    if (detection?.userIntroSec != null || detection?.userOutroSec != null) "（含微调）" else ""
                                 AppViewModel.SkipStatus.Failed -> "未识别到共同片头片尾，用手动秒数"
                                 AppViewModel.SkipStatus.Unknown -> "打开自动识别后开始分析相邻几集"
                             },
@@ -851,9 +859,12 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             auto = vm.settings.autoSkipIntro,
                             manualSec = vm.settings.skipIntroSec,
                             detectedSec = detection?.introSec,
+                            effectiveSec = vm.effectiveIntroSec(),
+                            userAdjusted = detection?.userIntroSec != null,
                             accent = sheetAccent,
                             onAuto = { vm.setAutoSkipIntro(it) },
                             onManual = { vm.setManualSkipIntro(it) },
+                            onAdjust = { vm.adjustSkipIntro(it) },
                         )
                         Spacer(Modifier.height(20.dp))
                         SkipSettingRow(
@@ -861,13 +872,17 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             auto = vm.settings.autoSkipOutro,
                             manualSec = vm.settings.skipOutroSec,
                             detectedSec = detection?.outroSec,
+                            effectiveSec = vm.effectiveOutroSec(),
+                            userAdjusted = detection?.userOutroSec != null,
                             accent = sheetAccent,
                             onAuto = { vm.setAutoSkipOutro(it) },
                             onManual = { vm.setManualSkipOutro(it) },
+                            onAdjust = { vm.adjustSkipOutro(it) },
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            "手动选秒数即切手动；长按功能行「跳过头尾」可快速开关。设置自动保存。",
+                            "−1/+1 微调当前生效秒数，长按连加；自动锁定时微调存本书，不被复验覆盖。" +
+                                "手动选秒数即切手动；长按功能行「跳过头尾」可快速开关。设置自动保存。",
                             color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
                         )
                     }
@@ -1047,8 +1062,8 @@ private fun SimplePlayerContent(
     onPanel: (Panel) -> Unit,
 ) {
     // 简洁页克制动态取色（2026-12-26 用户点醒：听音乐每首歌都变，听书几百章
-    // 都不变，要耐看）：背景深 neutral 为主、封面色低饱和晕染（饱和度≤0.18、
-    // 明度0.16–0.30），强调色只用进度已播/倍速角标（饱和度≤0.38），
+    // 都不变，要耐看）：背景深 neutral 为主、封面色晕染（饱和度≤0.32、
+    // 明度0.18–0.34，色相跟随不灰），强调色只用进度已播/倍速角标（饱和度≤0.38），
     // 播放键/图标保持白色；baseColor 已在取色层 450ms 动画，换书平滑过渡。
     val animatedBg = dynamicBackgroundColor(baseColor)
     val fg = Color.White
@@ -1076,7 +1091,7 @@ private fun SimplePlayerContent(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(48.dp)
-                        .graphicsLayer { alpha = 0.18f },
+                        .graphicsLayer { alpha = 0.26f },
                 )
             }
         }
@@ -1098,7 +1113,7 @@ private fun SimplePlayerContent(
                             title,
                             color = fg, fontSize = 21.sp, fontWeight = FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 27.sp,
-                            modifier = Modifier.clickable { vm.openDetail(book) },
+                            modifier = Modifier.clickable { vm.openPlayerBookDetail() },
                         )
                     }
                     Spacer(Modifier.height(3.dp))
@@ -1152,6 +1167,11 @@ private fun SimplePlayerContent(
                 var coverFailed by remember(targetBook.coverUrl) { mutableStateOf(targetBook.coverUrl == null) }
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(1f)
+                        // 点封面回当前书详情（同点书名），播放不中断
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { vm.openPlayerBookDetail() }
                         // 柔和阴影+极淡封面色边缘光，低饱和背景上托起封面质感
                         .shadow(
                             24.dp, RoundedCornerShape(8.dp),
@@ -1624,7 +1644,7 @@ private fun PlayerLabeledTool(
     }
 }
 
-/** 跳过头尾自定义行：自动识别开关 + 手动秒数 chips + 5 秒步进（真生效落盘） */
+/** 跳过头尾自定义行：自动识别开关 + −1/+1 微调当前生效秒数 + 手动秒数 chips（真生效落盘） */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SkipSettingRow(
@@ -1632,15 +1652,20 @@ private fun SkipSettingRow(
     auto: Boolean,
     manualSec: Int,
     detectedSec: Int?,
+    effectiveSec: Int,
+    userAdjusted: Boolean,
     accent: Color,
     onAuto: (Boolean) -> Unit,
     onManual: (Int) -> Unit,
+    onAdjust: (Int) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 when {
+                    auto && detectedSec != null && userAdjusted ->
+                        "识别 ${fmtTime(detectedSec)}，已微调为 $effectiveSec 秒，按你的值跳"
                     auto && detectedSec != null -> "已识别 ${fmtTime(detectedSec)}，自动跳过"
                     auto -> "识别中或未识别到，暂用手动 ${manualSec} 秒"
                     manualSec > 0 -> "手动跳过 ${manualSec} 秒"
@@ -1662,6 +1687,22 @@ private fun SkipSettingRow(
         )
     }
     Spacer(Modifier.height(10.dp))
+    // −1/+1 微调当前生效秒数（长按连加）：自动锁定时存本书微调值，
+    // 未锁定时调手动秒数；即时生效持久化（见 AppViewModel.adjustSkipIntro）
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "当前生效", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp,
+            modifier = Modifier.weight(1f),
+        )
+        SkipSecondStepper(
+            sec = effectiveSec,
+            textColor = Color.White,
+            buttonBg = Color.White.copy(alpha = 0.12f),
+            buttonTextColor = Color.White.copy(alpha = 0.9f),
+            onAdjust = onAdjust,
+        )
+    }
+    Spacer(Modifier.height(10.dp))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
@@ -1676,17 +1717,6 @@ private fun SkipSettingRow(
                 inactiveTextColor = Color.White.copy(alpha = 0.78f),
             ) { onManual(sec) }
         }
-        // 自定义步进：每次 ±5 秒，0–180
-        Chip(
-            "−5s", active = false, activeColor = accent,
-            inactiveColor = Color.White.copy(alpha = 0.12f),
-            inactiveTextColor = Color.White.copy(alpha = 0.78f),
-        ) { onManual((manualSec - 5).coerceAtLeast(0)) }
-        Chip(
-            "+5s", active = false, activeColor = accent,
-            inactiveColor = Color.White.copy(alpha = 0.12f),
-            inactiveTextColor = Color.White.copy(alpha = 0.78f),
-        ) { onManual((manualSec + 5).coerceAtMost(180)) }
     }
 }
 

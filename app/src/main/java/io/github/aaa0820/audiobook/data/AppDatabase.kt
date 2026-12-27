@@ -134,6 +134,9 @@ data class SkipCacheEntity(
     val episodesUsed: Int,
     val sourceChapterIndex: Int,
     val analyzedAt: Long,
+    /** 用户 −1/+1 微调值（2026-12-27）：非空按用户值跳，复验不覆盖 */
+    val userIntroSec: Int? = null,
+    val userOutroSec: Int? = null,
 )
 
 @Dao
@@ -225,7 +228,7 @@ interface SourceDao {
         ShelfEntity::class, HistoryEntity::class,
         SourceEntity::class, SkipCacheEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -276,6 +279,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v6 -> v7：skip_cache 加用户微调秒数（−1/+1），旧行空=未微调 */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE skip_cache ADD COLUMN userIntroSec INTEGER")
+                db.execSQL("ALTER TABLE skip_cache ADD COLUMN userOutroSec INTEGER")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -287,7 +298,7 @@ abstract class AppDatabase : RoomDatabase() {
             )
                 // 3->4 正式迁移（sources 加 format/capabilities/description/srcUrl），
                 // 书架/历史/源原样保留；fallback 只兜更早版本（无迁移路径时才破坏重建）。
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }

@@ -80,6 +80,9 @@ import io.github.aaa0820.audiobook.player.PrefetchState
 import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.player.SkipAnalyzer
 import io.github.aaa0820.audiobook.player.SkipDetection
+import io.github.aaa0820.audiobook.player.adjustedSkipSec
+import io.github.aaa0820.audiobook.player.outroTriggerReady
+import io.github.aaa0820.audiobook.player.safeIntroStartSec
 import io.github.aaa0820.audiobook.source.DiscoverCategory
 import io.github.aaa0820.audiobook.source.InstalledSource
 import io.github.aaa0820.audiobook.source.JsPriority
@@ -213,6 +216,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openPlayer() {
         if (screen != Screen.Player) playerOrigin = screen
         screen = Screen.Player
+    }
+
+    /**
+     * 播放页点书名/封面回当前书详情（2026-12-27 用户要求）：只切页面，
+     * 播放服务不动不中断；openDetail 记来处=Player 且 screen 切换把
+     * Player 压入返回栈，详情返回回播放页，再返回按原栈逐级退。
+     */
+    fun openPlayerBookDetail() {
+        val book = playerBook ?: return
+        if (screen == Screen.Detail && detailBook?.id == book.id) return
+        openDetail(book)
     }
 
     /**
@@ -3093,10 +3107,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val controller = PlayerController(app).also { it.connect() }
     /** 已装进播放器的媒体 key（bookId:chapterIndex[@quality]），状态同步按此核对防串集/串音质 */
     private var mediaKeyLoaded: String? = null
+    /** 出错自愈重试过的集 key：同集只重试一次，成功起播后清零 */
+    private var errorRetryKey: String? = null
 
     private fun mediaKey(bookId: String, chapterIndex: Int): String =
         PrefetchCache.cacheKey(bookId, chapterIndex, settings.audioQuality)
     private var playJob: Job? = null
+    /** 起播代次：连续切集时旧任务作废，迟到结果/异常不得覆盖新集状态（切上一集再切下一集会暂停的竞态修复） */
+    private var playGeneration = 0
+    /** 假播放看门狗计数：显示播放中但实际没出声的连续 tick 数 */
+    private var fakePlayingTicks = 0
+    /** 最近一次装载起播时刻：切集后短窗内的迟到 ENDED/外部暂停事件是旧集的，不许打停新集 */
+    private var lastStartAtMs = 0L
+    /** 缓冲卡死看门狗：BUFFERING 且位置不前进的连续 tick 数 */
+    private var bufferingStuckTicks = 0
+    private var bufferingStuckPosSec = -1f
+    /**
+     * 延迟跳片头（2026-12-27「跳到20秒就不播放了」）：起播前带位置装载
+     * （setMediaItem(item, 20_000)）时，渐进式音频要先 Range 拉未缓冲区间，
+     * 不支持 Range/无 seek 表的源会卡在落点 BUFFERING 不出声。
+     * 改为 0 秒静音起播、真出声（isPlaying）后再 seek 到落点，
+     * 位置到位恢复音量——听不到片头，也不在未缓冲区间冷启动。
+     */
+    private var pendingIntroSeekSec = 0
+    private var pendingIntroSeekKey: String? = null
+    private var pendingIntroSeekAtMs = 0L
+    /** 已 seek 待恢复音量的落点秒数，0=无 */
+    private var pendingVolumeRestoreSec = 0
+    private var pendingVolumeRestoreAtMs = 0L
+
+    /** 取消延迟跳片头并恢复音量（用户暂停/手动 seek/切集/关闭时） */
+    private fun cancelPendingIntroSeek() {
+        if (pendingIntroSeekSec > 0 || pendingVolumeRestoreSec > 0) {
+            controller.setVolume(1f)
+        }
+        pendingIntroSeekSec = 0
+        pendingIntroSeekKey = null
+        pendingVolumeRestoreSec = 0
+    }
+
+    /**
+     * 延迟跳片头推进：真出声后 seek 落点；5 秒还没出声也 seek 兜底
+     * （不无限静音等）。seek 后位置到位（≥落点-2 秒）或再过 5 秒恢复音量。
+     * 由播放事件与每秒 tick 双路调用。
+     */
+    private fun maybeApplyPendingIntroSeek() {
+        if (pendingVolumeRestoreSec > 0) {
+            val posSec = controller.positionMs / 1000f
+            if (posSec >= pendingVolumeRestoreSec - 2f ||
+                System.currentTimeMillis() - pendingVolumeRestoreAtMs >= 5_000
+            ) {
+                pendingVolumeRestoreSec = 0
+                controller.setVolume(1f)
+            }
+            return
+        }
+        if (pendingIntroSeekSec <= 0) return
+        if (mediaKeyLoaded == null || controller.currentMediaId != pendingIntroSeekKey) return
+        val waitedMs = System.currentTimeMillis() - pendingIntroSeekAtMs
+        if (!controller.isPlaying && waitedMs < 5_000) return
+        val target = pendingIntroSeekSec
+        pendingIntroSeekSec = 0
+        pendingIntroSeekKey = null
+        controller.seekTo(target.toLong())
+        controller.resume()
+        pendingVolumeRestoreSec = target
+        pendingVolumeRestoreAtMs = System.currentTimeMillis()
+    }
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
     private var lastFinishedKey: String? = null
@@ -3170,25 +3247,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         controller.onPlayerEvent = { _, _, _, state, error ->
+            maybeApplyPendingIntroSeek()
             if (state == Player.STATE_BUFFERING) scheduleBufferingSpinner()
             else clearBufferingSpinner()
             when {
                 error != null -> {
                     player = player.copy(playing = false)
-                    // 回滚未验证地址：失效该集缓存并卸媒体，再点播放重新取址装载
-                    playerBook?.let {
-                        prefetchManager.invalidateResolved(it.id, player.chapterIndex, settings.audioQuality)
+                    val errBook = playerBook
+                    val errIdx = player.chapterIndex
+                    val errPos = (controller.positionMs / 1000).toInt()
+                        .takeIf { it > 0 } ?: player.positionSec.toInt()
+                    val errKey = errBook?.let { mediaKey(it.id, errIdx) }
+                    // 旧地址过期播到缓存区间尾出错：同集先自愈重试一次——
+                    // 只失效地址、保留已缓冲音频，重新取址后命中缓存续播；
+                    // 还失败才走自动换源。不重试的话部分缓冲免取址
+                    // 一遇旧地址过期就整集清缓存+换源，越播越卡。
+                    if (errBook != null && errKey != null &&
+                        playerChapters.isNotEmpty() &&
+                        errorRetryKey != errKey
+                    ) {
+                        errorRetryKey = errKey
+                        prefetchManager.invalidateResolved(
+                            errBook.id, errIdx, settings.audioQuality,
+                            keepAudioCache = true,
+                        )
+                        mediaKeyLoaded = null
+                        flushProgress()
+                        val chapters = playerChapters.toList()
+                        launchPlay {
+                            startChapter(errBook, chapters, errIdx, errPos)
+                        }
+                    } else {
+                        // 回滚未验证地址：失效该集缓存并卸媒体，再点播放重新取址装载
+                        errBook?.let {
+                            prefetchManager.invalidateResolved(it.id, errIdx, settings.audioQuality)
+                        }
+                        mediaKeyLoaded = null
+                        flushProgress()
+                        handlePlaybackFailure(error)
                     }
-                    mediaKeyLoaded = null
-                    flushProgress()
-                    handlePlaybackFailure(error)
                 }
                 state == Player.STATE_ENDED -> {
-                    if (mediaKeyLoaded != null && !playerLoading && !advancing) {
+                    // 切集迟到 ENDED 守卫：刚装载新集（跳完片头）2.5 秒内、
+                    // 位置远离集尾的 ENDED 是上一集的迟到事件，忽略，
+                    // 不许把新集当播完推进/停下（2026-12-27 跳完片头自动停止）
+                    val staleEnded = System.currentTimeMillis() - lastStartAtMs < 2_500 &&
+                        controller.durationMs > 0 &&
+                        controller.positionMs < controller.durationMs - 3_000
+                    if (!staleEnded && mediaKeyLoaded != null && !playerLoading && !advancing) {
                         advanceToNext(fromOutro = false)
                     }
                 }
-                !controller.playWhenReady && player.playing && !playerLoading -> {
+                !controller.playWhenReady && player.playing && !playerLoading &&
+                    System.currentTimeMillis() - lastStartAtMs >= 2_500 &&
+                    mediaKeyLoaded != null && controller.currentMediaId == mediaKeyLoaded -> {
                     // 通知栏/耳机等外部暂停同步回 UI
                     pausedAtMs = System.currentTimeMillis()
                     player = player.copy(playing = false)
@@ -3345,6 +3457,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 堵在取址前面排队（正在执行的那一个打不断，排队中的清掉）
         prefetchManager.cancelSchedule()
         skipJob?.cancel()
+        // 切集作废进行中的自动换源，防换源迟到把新集覆盖/打暂停
+        switchJob?.cancel(); switchingSource = false
         cancelCoverEnhanceForPlayback()
         preResolveJob?.cancel()
         if (skipStatus == SkipStatus.Analyzing) skipStatus = SkipStatus.Unknown
@@ -3378,18 +3492,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (positionSec == 0) effectiveIntroSec() else positionSec,
                 applyRewind = positionSec > 0,
                 introNotice = positionSec == 0,
+                introSkip = positionSec == 0,
             )
         }
     }
 
     private fun launchPlay(block: suspend () -> Unit) {
         playJob?.cancel()
+        val generation = ++playGeneration
         playJob = viewModelScope.launch {
             try {
                 block()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // 已被更新的切集取代：旧集迟到异常（取消被 runCatching 吞掉后
+                // 抛的取址失败等）不许把新集打成暂停/触发换源
+                if (generation != playGeneration) return@launch
                 playerLoading = false
                 if (controller.playbackState != Player.STATE_BUFFERING) {
                     clearBufferingSpinner()
@@ -3409,7 +3528,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         positionSec: Int,
         applyRewind: Boolean = false,
         introNotice: Boolean = false,
+        introSkip: Boolean = false,
     ) {
+        val generation = playGeneration
         // 所有起播路径（点集/上下集/自动连播/换源重试）的共同入口：
         // 封面借搜先让路，起播后在下面补触发延迟跑
         cancelCoverEnhanceForPlayback()
@@ -3429,10 +3550,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         bookCache[book.id] = book
         playerChapterTitle = chapter.title
-        val startSec = if (applyRewind && positionSec > 0) {
-            (positionSec - settings.resumeRewindSec).coerceAtLeast(0)
-        } else {
-            positionSec.coerceAtLeast(0)
+        val startSec = when {
+            // 跳片头落点安全化：落点进片尾区/越集尾就不跳，
+            // 防跳完片头直接 ENDED 或被片尾判定推进停下
+            introSkip -> safeIntroStartSec(
+                positionSec, chapter.durationSec, outroSecForBook(book.id),
+            )
+            applyRewind && positionSec > 0 ->
+                (positionSec - settings.resumeRewindSec).coerceAtLeast(0)
+            else -> positionSec.coerceAtLeast(0)
         }
         player = player.copy(
             bookId = book.id, chapterIndex = idx,
@@ -3453,10 +3579,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 的磁盘元数据+DownloadManager 查询，全缓冲集靠 cacheKey 命中
         // SimpleCache、不必先证明全缓冲。地址过期/没有才查全缓冲
         // （免取址直接 prepare，重启也不等源），最后才高优先级取址。
+        // 跳片头实际从 0 秒装载，覆盖判定按装载落点算
+        val loadStartSec = if (introSkip && startSec > 0) 0 else startSec
         val audio = prefetchManager.peekResolved(
             book.id, idx, addressTtlMs, settings.audioQuality,
         ) ?: withContext(Dispatchers.IO) {
+            // 全缓冲免取址；部分缓冲（播过一段）落点被缓存覆盖也免取址，
+            // 用落盘旧地址起播续拉，不再每次点进去干等源取址重新缓冲
             prefetchManager.cachedAudio(book.id, idx, settings.audioQuality)
+                ?: prefetchManager.partiallyCachedAudio(
+                    book.id, idx, loadStartSec, chapter.durationSec,
+                    settings.audioQuality,
+                )
         } ?: withContext(JsPriority.High) {
             prefetchManager.freshAudio(
                 book.id, idx, chapterAudioProvider,
@@ -3465,21 +3599,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
             ?: throw IllegalStateException("拿不到这一集的播放地址，源可能已失效或需要登录")
+        // 取址期间用户又切了集：本任务已作废，不许把旧集装进播放器覆盖新集
+        if (generation != playGeneration) return
+        // 跳片头不带位置冷启动：0 秒静音起播，出声后再 seek 落点
+        // （maybeApplyPendingIntroSeek），防未缓冲区间卡死不出声。
+        // 续播位置（非跳片头）保持带位置装载，断点续播不回退到头。
+        val deferIntroSeek = introSkip && startSec > 0
+        cancelPendingIntroSeek()
         val started = controller.play(
             mediaId = mediaKey(book.id, idx),
             audioUrl = audio.url,
             title = chapter.title,
             bookTitle = book.title,
-            coverUrl = book.coverUrl,
-            startPositionSec = startSec.toLong(),
+            // 通知/锁屏/vivo 原子听书封面升大图，不拿 290 小图糊系统面
+            coverUrl = book.coverUrl?.let { upgradeCoverUrl(it) },
+            startPositionSec = if (deferIntroSeek) 0L else startSec.toLong(),
             cacheKey = PrefetchCache.cacheKey(book.id, idx, settings.audioQuality),
             headers = audio.headers,
         )
         if (!started) throw IllegalStateException("播放服务未连接，请稍后重试")
+        lastStartAtMs = System.currentTimeMillis()
+        bufferingStuckTicks = 0
         currentActualQuality = audio.actualQuality
         controller.setSpeed(player.speed)
-        controller.setVolume(1f)
+        if (deferIntroSeek) {
+            pendingIntroSeekSec = startSec
+            pendingIntroSeekKey = mediaKey(book.id, idx)
+            pendingIntroSeekAtMs = System.currentTimeMillis()
+            controller.setVolume(0f)
+        } else {
+            controller.setVolume(1f)
+        }
         mediaKeyLoaded = mediaKey(book.id, idx)
+        // 起播成功清重试标记（重试装载本身不清，防同集连环重试）：
+        // 延迟清，错误紧跟装载时标记还在
+        viewModelScope.launch {
+            delay(10_000)
+            if (mediaKeyLoaded == mediaKey(book.id, idx)) errorRetryKey = null
+        }
         player = player.copy(playing = true)
         playerLoading = false
         advancing = false
@@ -3499,6 +3656,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 胶囊 ×：停止播放并关闭迷你播放器（进度已落盘，历史里可续播） */
     fun closeMiniPlayer() {
+        cancelPendingIntroSeek()
         flushProgress()
         playJob?.cancel()
         switchJob?.cancel(); switchingSource = false
@@ -3643,10 +3801,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (player.playing) {
+            cancelPendingIntroSeek()
+            // 先停声再刷 UI/落盘：点按立即响应，不等重组与 IO（2026-12-27 顿挫修复）
+            controller.pause()
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
             clearBufferingSpinner()
-            controller.pause()
             flushProgress()
             return
         }
@@ -3680,10 +3840,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 clearBufferingSpinner()
             }
-            player = player.copy(playing = true, positionSec = pos, volume = 1f)
-            controller.setVolume(1f)
-            if (pos != controller.positionMs / 1000f) controller.seekTo(pos.toLong())
+            // 先出声再刷 UI。关键：pos 是每秒 tick 的整数秒、controller 是
+            // 毫秒精确位置，两者几乎永不相等——原先每次点播放都 seek 一次，
+            // 触发重新缓冲顿一下（2026-12-27 用户「点播放会顿」根因）。
+            // 只在真要回退（暂停久了）或偏差 >2 秒时才 seek。
+            if (player.volume < 1f) controller.setVolume(1f)
+            val driftSec = kotlin.math.abs(pos - controller.positionMs / 1000f)
+            if (pausedLong && settings.resumeRewindSec > 0 || driftSec > 2f) {
+                controller.seekTo(pos.toLong())
+            }
             controller.resume()
+            player = player.copy(playing = true, positionSec = pos, volume = 1f)
         } else {
             // 媒体未装载（重启恢复/播放出错后）：重新拉直链续播
             playBook(
@@ -3708,6 +3875,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun seek(sec: Float) {
+        cancelPendingIntroSeek()
         val dur = effectiveDurationSec()
         val target = if (dur > 0) sec.coerceIn(0f, dur) else sec.coerceAtLeast(0f)
         player = player.copy(positionSec = target)
@@ -3721,12 +3889,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (next !in playerChapters.indices) return
         prefetchManager.cancelSchedule()
         skipJob?.cancel()
+        switchJob?.cancel(); switchingSource = false
         cancelCoverEnhanceForPlayback()
         preResolveJob?.cancel()
         if (skipStatus == SkipStatus.Analyzing) skipStatus = SkipStatus.Unknown
         val chapters = playerChapters.toList()
         launchPlay {
-            startChapter(book, chapters, next, effectiveIntroSec())
+            startChapter(book, chapters, next, effectiveIntroSec(), introSkip = true)
         }
     }
 
@@ -3782,6 +3951,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 startChapter(
                     book, chapters, fromIndex + 1, effectiveIntroSec(),
                     introNotice = !fromOutro,
+                    introSkip = true,
                 )
                 if (fromOutro && outroSec > 0) {
                     showSkipNotice("已跳过片尾 ${fmtTime(outroSec)}，自动下一集") {
@@ -3891,6 +4061,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             delay(1000)
             // 服务还在播但 UI 没认领（重建/恢复顺序竞态）：每秒兜底认领一次
             if (mediaKeyLoaded == null) reconcileServicePlayback()
+            maybeApplyPendingIntroSeek()
             if (playerBook == null) continue
             val key = mediaKeyLoaded
             if (key != null && !playerLoading && controller.currentMediaId == key) {
@@ -3898,8 +4069,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val durMs = controller.durationMs
                 if (durMs > 0) p = p.copy(durationSec = durMs / 1000f)
                 val posSec = controller.positionMs / 1000f
-                if (controller.playbackState == Player.STATE_READY ||
-                    controller.playbackState == Player.STATE_ENDED || posSec > 0
+                // 延迟跳片头未落点前位置保持落点显示，不被 0 秒起播拉回去跳变
+                if (pendingIntroSeekSec == 0 &&
+                    (controller.playbackState == Player.STATE_READY ||
+                        controller.playbackState == Player.STATE_ENDED || posSec > 0)
                 ) {
                     p = p.copy(positionSec = posSec)
                 }
@@ -3908,6 +4081,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         controller.playbackState != Player.STATE_ENDED,
                 )
                 player = p
+            }
+            // 假播放看门狗（2026-12-27 证据图：切到338集通知显示暂停键
+            // 即播放中、实际没出声）：playWhenReady=true 但 READY 且 isPlaying
+            // 持续为假，或媒体已装载却 IDLE，连续 3 秒判定假播放并自愈一次
+            if (player.playing && !playerLoading && mediaKeyLoaded != null &&
+                controller.currentMediaId == mediaKeyLoaded &&
+                controller.playWhenReady && !controller.isPlaying &&
+                controller.playbackState != Player.STATE_BUFFERING
+            ) {
+                fakePlayingTicks++
+                if (fakePlayingTicks >= 3) {
+                    fakePlayingTicks = 0
+                    if (controller.playbackState == Player.STATE_IDLE) {
+                        // 媒体丢了：重新取址装载当前集续播
+                        val book = playerBook
+                        if (book != null) {
+                            mediaKeyLoaded = null
+                            playBook(
+                                book, player.chapterIndex, player.positionSec.toInt(),
+                                playerChapters.toList().ifEmpty { null },
+                            )
+                        }
+                    } else {
+                        controller.resume()
+                    }
+                }
+            } else {
+                fakePlayingTicks = 0
+            }
+            // 缓冲卡死看门狗：跳完片头落到未缓冲区间后 BUFFERING
+            // 位置 6 秒不前进（假播放看门狗排除 BUFFERING，管不到这）：
+            // 原地 seek+resume 重新拉流自愈，不让它停在片头落点不出声
+            if (player.playing && !playerLoading && mediaKeyLoaded != null &&
+                controller.currentMediaId == mediaKeyLoaded &&
+                controller.playWhenReady &&
+                controller.playbackState == Player.STATE_BUFFERING
+            ) {
+                val posNow = controller.positionMs / 1000f
+                if (kotlin.math.abs(posNow - bufferingStuckPosSec) < 0.5f) {
+                    bufferingStuckTicks++
+                } else {
+                    bufferingStuckTicks = 0
+                    bufferingStuckPosSec = posNow
+                }
+                if (bufferingStuckTicks >= 6) {
+                    bufferingStuckTicks = 0
+                    controller.seekTo(posNow.toLong())
+                    controller.resume()
+                }
+            } else {
+                bufferingStuckTicks = 0
+                bufferingStuckPosSec = -1f
             }
             checkPlaybackGuards()
             if (!player.playing) continue
@@ -3941,9 +4166,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val outroSec = effectiveOutroSec()
             val dur = effectiveDurationSec()
             val currentKey = "${player.bookId}:${player.chapterIndex}"
-            // 定时剩最后 1 集：不跳片尾，播到真结尾再停
-            if (player.sleepEpisodes != 1 && outroSec > 0 && dur > outroSec &&
-                player.positionSec >= dur - outroSec &&
+            // 定时剩最后 1 集：不跳片尾，播到真结尾再停。
+            // outroTriggerReady 守卫：真出声+头尾不重叠才推进，
+            // 防刚跳完片头（乐观位置/元数据时长）被误判到片尾停下
+            if (player.sleepEpisodes != 1 &&
+                outroTriggerReady(
+                    player.positionSec, dur, effectiveIntroSec(), outroSec,
+                    controller.isPlaying,
+                ) &&
                 suppressOutroKey != currentKey && !advancing
             ) {
                 flushProgress()
@@ -3974,13 +4204,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var skipNoticeUndo: (() -> Unit)? = null
     private val skipAnalyzer = SkipAnalyzer(MediaCodecPcmExtractor())
 
-    /** 生效的跳片头秒数：自动开且识别可信时用识别值，否则手动秒数 */
+    /**
+     * 生效的跳片头秒数：自动开且识别可信时用识别值，用户 −1/+1 微调过
+     * 本书则按微调值（复验不覆盖），否则手动秒数。
+     */
     fun effectiveIntroSec(): Int {
         val d = skipDetection
         return if (settings.autoSkipIntro && d != null &&
             skipBookId == playerBook?.id &&
             d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.introSec != null
-        ) d.introSec else settings.skipIntroSec
+        ) d.userIntroSec ?: d.introSec else settings.skipIntroSec
     }
 
     fun effectiveOutroSec(): Int {
@@ -3988,7 +4221,80 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (settings.autoSkipOutro && d != null &&
             skipBookId == playerBook?.id &&
             d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.outroSec != null
-        ) d.outroSec else settings.skipOutroSec
+        ) d.userOutroSec ?: d.outroSec else settings.skipOutroSec
+    }
+
+    /** 按书取生效片尾秒数（起播时 playerBook 可能还没切到本书，不能走 effectiveOutroSec） */
+    private fun outroSecForBook(bookId: String): Int {
+        val d = skipDetection
+        return if (settings.autoSkipOutro && d != null &&
+            skipBookId == bookId &&
+            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.outroSec != null
+        ) d.userOutroSec ?: d.outroSec else settings.skipOutroSec
+    }
+
+    /**
+     * −1/+1 微调片头（长按连加由 UI 重复调用）：本书已自动锁定时微调值
+     * 存本书（skip_cache.userIntroSec），即时生效、复验不覆盖；未锁定时
+     * 调手动秒数（不关自动识别，识别锁定后以锁定值为准再微调）。
+     */
+    fun adjustSkipIntro(delta: Int) {
+        val book = playerBook
+        val d = skipDetection
+        if (settings.autoSkipIntro && book != null && d != null &&
+            skipBookId == book.id &&
+            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.introSec != null
+        ) {
+            val updated = d.copy(
+                userIntroSec = adjustedSkipSec(d.userIntroSec ?: d.introSec, delta),
+            )
+            skipDetection = updated
+            persistSkipDetection(book.id, updated)
+        } else {
+            updateSettings {
+                it.copy(skipIntroSec = adjustedSkipSec(it.skipIntroSec, delta))
+            }
+        }
+    }
+
+    fun adjustSkipOutro(delta: Int) {
+        val book = playerBook
+        val d = skipDetection
+        if (settings.autoSkipOutro && book != null && d != null &&
+            skipBookId == book.id &&
+            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.outroSec != null
+        ) {
+            val updated = d.copy(
+                userOutroSec = adjustedSkipSec(d.userOutroSec ?: d.outroSec, delta),
+            )
+            skipDetection = updated
+            persistSkipDetection(book.id, updated)
+        } else {
+            updateSettings {
+                it.copy(skipOutroSec = adjustedSkipSec(it.skipOutroSec, delta))
+            }
+        }
+    }
+
+    /** 识别/微调落盘（按书一行，含用户微调值） */
+    private fun persistSkipDetection(bookId: String, result: SkipDetection) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                db.skipCacheDao().upsert(
+                    SkipCacheEntity(
+                        bookKey = bookId,
+                        introSec = result.introSec,
+                        outroSec = result.outroSec,
+                        confidence = result.confidence,
+                        episodesUsed = result.episodesUsed,
+                        sourceChapterIndex = result.sourceChapterIndex,
+                        analyzedAt = System.currentTimeMillis(),
+                        userIntroSec = result.userIntroSec,
+                        userOutroSec = result.userOutroSec,
+                    ),
+                )
+            }
+        }
     }
 
     fun setAutoSkipIntro(on: Boolean) {
@@ -4011,74 +4317,105 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 后台分析当前书相邻 3 集（当前集起），不卡播放；失败只标 Failed 回退手动。
-     * 先查 Room skip_cache，命中可信结果直接用；分析成功写回缓存。
+     * 后台分析当前书相邻集（当前集起），不卡播放；失败只标 Failed 回退手动。
+     * 2026-12-27 智能化：播第一集时并行分析本集+下一集，两集可信立即锁定
+     * （听完第一集、进第二集前已锁定跳），第三集随后验证修正；
+     * 缓存命中直接用，识别集距当前 >50 集（可能换演播）后台复验更新；
+     * 付费源省积分只用已解析/已缓存地址（已播集），不为分析新取址扣分；
+     * 手动秒数不被识别覆盖（手动选秒即关自动，见 setManualSkipIntro）。
      */
     private var skipJob: Job? = null
+    private var skipFailedAtMs = 0L
+    private var skipFailedBookId: String? = null
+
+    private fun lockSkipDetection(bookId: String, result: SkipDetection) {
+        if (playerBook?.id != bookId) return
+        // 复验/两集先锁定只更新识别值，用户微调值透传保留不被覆盖
+        val prev = skipDetection?.takeIf { skipBookId == bookId }
+        val merged = result.copy(
+            userIntroSec = result.userIntroSec ?: prev?.userIntroSec,
+            userOutroSec = result.userOutroSec ?: prev?.userOutroSec,
+        )
+        skipDetection = merged
+        skipStatus = SkipStatus.Ready
+        persistSkipDetection(bookId, merged)
+    }
 
     fun ensureSkipAnalysis() {
         val book = playerBook ?: return
-        // 省积分：付费插件不自动分析跳片头（要预取相邻 3 集地址扣分），回退手动秒数
-        if (pointsSaverApplies(sourceByKey(book.sourceKey))) return
         if (skipStatus == SkipStatus.Analyzing) return
-        if (skipBookId == book.id && skipDetection?.usable == true) return
         if (!settings.autoSkipIntro && !settings.autoSkipOutro) return
         val start = player.chapterIndex
+        // 已锁定且识别集不远：直接用；太远可能换演播，落到下面后台复验
+        val locked = skipDetection?.takeIf { skipBookId == book.id && it.usable }
+        if (locked != null && kotlin.math.abs(start - locked.sourceChapterIndex) <= 50) return
+        // 失败冷却：同一本书 5 分钟内不重复全量分析抢带宽
+        if (locked == null && skipFailedBookId == book.id &&
+            System.currentTimeMillis() - skipFailedAtMs < 5 * 60_000L
+        ) return
         val lastIndex = playerChapters.lastIndex
+        val paidSaver = pointsSaverApplies(sourceByKey(book.sourceKey))
         skipJob?.cancel()
         skipJob = viewModelScope.launch {
-            // 晚 6 秒分析：先让起播和预取下一集走完，分析要取相邻 3 集
-            // 地址+下音频指纹，最容易抢 JS 队列与带宽
+            // 晚 6 秒分析：先让起播和预取下一集走完，分析要下头尾音频指纹，
+            // 最容易抢 JS 队列与带宽；第一集时长内完成锁定即可
             delay(SKIP_ANALYSIS_DELAY_MS)
-            val cached = withContext(Dispatchers.IO) {
-                runCatching { db.skipCacheDao().get(book.id) }.getOrNull()
+            if (locked == null) {
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching { db.skipCacheDao().get(book.id) }.getOrNull()
+                }
+                if (playerBook?.id != book.id) return@launch
+                if (cached != null &&
+                    cached.confidence >= CommonSegmentFinder.MIN_CONFIDENCE &&
+                    (cached.introSec != null || cached.outroSec != null)
+                ) {
+                    skipDetection = SkipDetection(
+                        introSec = cached.introSec,
+                        outroSec = cached.outroSec,
+                        confidence = cached.confidence,
+                        episodesUsed = cached.episodesUsed,
+                        sourceChapterIndex = cached.sourceChapterIndex,
+                        userIntroSec = cached.userIntroSec,
+                        userOutroSec = cached.userOutroSec,
+                    )
+                    skipStatus = SkipStatus.Ready
+                    // 缓存识别集不远直接用；太远继续往下复验（旧值先用着）
+                    if (kotlin.math.abs(start - cached.sourceChapterIndex) <= 50) return@launch
+                }
             }
             if (playerBook?.id != book.id) return@launch
-            if (cached != null &&
-                cached.confidence >= CommonSegmentFinder.MIN_CONFIDENCE &&
-                (cached.introSec != null || cached.outroSec != null)
-            ) {
-                skipDetection = SkipDetection(
-                    introSec = cached.introSec,
-                    outroSec = cached.outroSec,
-                    confidence = cached.confidence,
-                    episodesUsed = cached.episodesUsed,
-                    sourceChapterIndex = cached.sourceChapterIndex,
-                )
-                skipStatus = SkipStatus.Ready
-                return@launch
-            }
-            skipStatus = SkipStatus.Analyzing
-            val chapters = (start..minOf(start + 2, lastIndex))
-                .mapNotNull { idx ->
-                    runCatching { withContext(JsPriority.Low) { chapterAudioProvider(book.id, idx) } }.getOrNull()
+            if (skipDetection?.usable != true) skipStatus = SkipStatus.Analyzing
+            val chapters = (start..minOf(start + 2, lastIndex)).mapNotNull { idx ->
+                if (paidSaver) {
+                    // 付费省积分：只用已解析地址/已缓存音频，不新取址扣分
+                    prefetchManager.peekResolved(
+                        book.id, idx, PointsSaver.PAID_ADDRESS_TTL_MS, settings.audioQuality,
+                    ) ?: withContext(Dispatchers.IO) {
+                        prefetchManager.cachedAudio(book.id, idx, settings.audioQuality)
+                    }
+                } else {
+                    runCatching {
+                        withContext(JsPriority.Low) { chapterAudioProvider(book.id, idx) }
+                    }.getOrNull()
                 }
+            }
             val result = if (chapters.size >= 2) {
-                runCatching { skipAnalyzer.analyze(chapters) }.getOrNull()
+                runCatching {
+                    skipAnalyzer.analyze(chapters) { partial ->
+                        // 两集先锁定：第二集开始前就能跳，不等第三集验证
+                        lockSkipDetection(book.id, partial)
+                    }
+                }.getOrNull()
             } else {
                 null
             }
             if (playerBook?.id != book.id) return@launch
             if (result?.usable == true) {
-                skipDetection = result
-                skipStatus = SkipStatus.Ready
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        db.skipCacheDao().upsert(
-                            SkipCacheEntity(
-                                bookKey = book.id,
-                                introSec = result.introSec,
-                                outroSec = result.outroSec,
-                                confidence = result.confidence,
-                                episodesUsed = result.episodesUsed,
-                                sourceChapterIndex = result.sourceChapterIndex,
-                                analyzedAt = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                }
-            } else {
+                lockSkipDetection(book.id, result)
+            } else if (skipDetection?.usable != true) {
                 skipStatus = SkipStatus.Failed
+                skipFailedAtMs = System.currentTimeMillis()
+                skipFailedBookId = book.id
             }
         }
     }
