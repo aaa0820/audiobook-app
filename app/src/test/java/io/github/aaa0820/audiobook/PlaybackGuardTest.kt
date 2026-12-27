@@ -130,7 +130,7 @@ class PlaybackGuardTest {
         assert(prevIdx in 0 until replayIdx && replayIdx < forwardIdx && forwardIdx < nextIdx) {
             "通知控件槽位顺序应为上一集/后退15/快进15/下一集"
         }
-        assert(service.contains("setDisplaySubtitle")) { "通知副标题章节名未填" }
+        assert(service.contains("setSubtitle(displaySubtitle")) { "通知副标题章节名未填" }
         assert(service.contains("setArtist(displaySubtitle")) { "通知第二行章节名未填" }
         // 假播放看门狗 + 封面回退上一张（切集通知显示播放中却没声、封面丢默认图标）
         assert(vm.contains("fakePlayingTicks")) { "假播放看门狗缺失" }

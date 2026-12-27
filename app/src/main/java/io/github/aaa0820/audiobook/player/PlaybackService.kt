@@ -340,7 +340,6 @@ class PlaybackService : MediaSessionService() {
                         .setTitle(displayTitle)
                         .setDisplayTitle(displayTitle)
                         .setSubtitle(displaySubtitle.ifEmpty { null })
-                        .setDisplaySubtitle(displaySubtitle.ifEmpty { null })
                         .setArtist(displaySubtitle.ifEmpty { null })
                         .setAlbumTitle(cleanBookTitle(bookTitle))
                         .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
