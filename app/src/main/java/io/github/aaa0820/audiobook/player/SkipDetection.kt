@@ -110,6 +110,10 @@ fun outroTriggerReady(
 const val INTRO_GUARD_WINDOW_MS = 90_000L
 const val INTRO_GUARD_MAX_RESUMES = 20
 
+/** 守卫剩余秒数：未武装(until=0)或已过期一律0，禁止0-now算出负数误导诊断 */
+fun introGuardRemainingSec(untilMs: Long, nowMs: Long): Long =
+    if (untilMs <= nowMs) 0L else (untilMs - nowMs) / 1000L
+
 /** 守卫完成：真出声且位置已到落点附近 */
 fun introGuardDone(isPlaying: Boolean, positionSec: Float, targetSec: Int): Boolean =
     isPlaying && positionSec >= targetSec + 5f

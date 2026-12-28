@@ -70,7 +70,11 @@ import io.github.aaa0820.audiobook.data.normalizeBookTitle
 import io.github.aaa0820.audiobook.data.toBook
 import io.github.aaa0820.audiobook.data.toHistoryItem
 import io.github.aaa0820.audiobook.data.toShelfEntity
+import io.github.aaa0820.audiobook.player.AdvanceLocks
 import io.github.aaa0820.audiobook.player.ChapterAudio
+import io.github.aaa0820.audiobook.player.ChapterLite
+import io.github.aaa0820.audiobook.player.PlaybackQueueBridge
+import io.github.aaa0820.audiobook.player.QueueSnapshot
 import io.github.aaa0820.audiobook.player.CommonSegmentFinder
 import io.github.aaa0820.audiobook.player.MediaCodecPcmExtractor
 import io.github.aaa0820.audiobook.player.PlaybackService
@@ -3407,24 +3411,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val targetKey = pendingIntroSeekKey
         pendingIntroSeekSec = 0
         pendingIntroSeekKey = null
-        controller.seekTo(target.toLong())
-        controller.resume()
-        player = player.copy(playing = true)
-        pendingVolumeRestoreSec = target
-        pendingVolumeRestoreAtMs = System.currentTimeMillis()
-        // 立守卫：seek 后被外部打停自动恢复，直到真出声到落点
+        // 先立守卫再 seek：日志实证 pwr 事件发生在武装前(guardLeft=0)，
+        // seek 途中被打停时守卫还没立、事件错过就停在落点
         introGuardKey = targetKey
         introGuardTargetSec = target
         introGuardSinceMs = System.currentTimeMillis()
         introGuardResumeAttempts = 0
         introGuardLastResumeMs = 0L
-        // 服务侧硬守卫同步武装：VM/MediaController 链路断了也能救
         io.github.aaa0820.audiobook.player.PlaybackService.armIntroGuard(target)
+        controller.seekTo(target.toLong())
+        controller.resume()
+        player = player.copy(playing = true)
+        pendingVolumeRestoreSec = target
+        pendingVolumeRestoreAtMs = System.currentTimeMillis()
         io.github.aaa0820.audiobook.player.DiagLog.log("introSeek applied target=$target key=$targetKey")
     }
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
     private var advancingSinceMs = 0L
+    /** 上次连播推进时刻（防误跳锁③：2 秒内不重复推进，服务/界面共用口径） */
+    private var lastAdvanceAtMs = 0L
     /** 本集播完已处理（连播/定时停/真末尾停）：tick ENDED 兜底不重复推进，
      *  防定时停下后 tick 又把下一集顶起来。装载新集/重点本集时清掉 */
     private var endedHandledKey: String? = null
@@ -3566,7 +3572,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             "key=$mediaKeyLoaded loading=$playerLoading advancing=$advancing " +
                             "sleepEp=${player.sleepEpisodes} pwr=${controller.playWhenReady}",
                     )
-                    if (!staleEnded && mediaKeyLoaded != null && !playerLoading && !advancing) {
+                    // 防误跳三道锁：集ID对上、起播1.5秒内不算播完、
+                    // 2秒内不重复推进（与服务兜底同一判定不打架；
+                    // 宽限内被拒的真播完由 tick ENDED 兜底补推进）
+                    val locksOk = AdvanceLocks.endedAccepted(
+                        mediaKeyLoaded, controller.currentMediaId,
+                        System.currentTimeMillis() - lastStartAtMs,
+                        lastAdvanceAtMs, System.currentTimeMillis(),
+                    )
+                    if (!staleEnded && locksOk && mediaKeyLoaded != null &&
+                        !playerLoading && !advancing
+                    ) {
                         advanceToNext(fromOutro = false)
                     }
                 }
@@ -3589,6 +3605,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 通知栏/锁屏/耳机上下集：服务自定义命令回调到这里解析同集直链
         PlaybackService.chapterJumpHandler = { delta -> jumpChapter(delta) }
+        // 服务先接 ENDED 后交回界面：本集归界面管就接下（推进中/加载中
+        // 也算接，tick 兜底会补），服务不抢；VM 被清时 onCleared 注销，
+        // 服务凭队列快照兜底连播
+        PlaybackQueueBridge.endedHandler = { mediaId ->
+            if (mediaId != mediaKeyLoaded) {
+                false
+            } else {
+                if (!playerLoading && !advancing) advanceToNext(fromOutro = false)
+                true
+            }
+        }
         // 连上服务先认领已装载媒体（UI 重建时服务可能还在播）
         viewModelScope.launch {
             controller.connected.collect { if (it) reconcileServicePlayback() }
@@ -3956,6 +3983,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             controller.setVolume(1f)
         }
         mediaKeyLoaded = mediaKey(book.id, idx)
+        publishQueueSnapshot()
         // 起播成功清重试标记（重试装载本身不清，防同集连环重试）：
         // 延迟清，错误紧跟装载时标记还在
         viewModelScope.launch {
@@ -3979,6 +4007,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 发布连播队列快照给播放服务：界面被系统清掉后服务凭它兜底连播
+     * 下一集（地址走预解析缓存）。起播成功/定时集数变化/跳头尾锁定
+     * 后调用，快照里的跳片头秒数与定时剩余保持最新。
+     */
+    private fun publishQueueSnapshot() {
+        val book = playerBook ?: return
+        val key = mediaKeyLoaded ?: return
+        if (playerChapters.isEmpty()) return
+        PlaybackQueueBridge.publish(
+            QueueSnapshot(
+                currentMediaId = key,
+                bookId = book.id,
+                chapterIndex = player.chapterIndex,
+                chapters = playerChapters.map { ChapterLite(it.title, it.durationSec) },
+                bookTitle = book.title,
+                coverUrl = book.coverUrl?.let { upgradeCoverUrl(it) },
+                introSec = effectiveIntroSec(),
+                quality = settings.audioQuality,
+                sleepLeft = player.sleepEpisodes,
+                startedAtMs = lastStartAtMs,
+            ),
+        )
+    }
+
     /** 胶囊 ×：停止播放并关闭迷你播放器（进度已落盘，历史里可续播） */
     fun closeMiniPlayer() {
         // 先立防复活标记再落盘：flushProgress 写历史会触发历史流发射，
@@ -3990,6 +4043,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playJob?.cancel()
         switchJob?.cancel(); switchingSource = false
         controller.stop()
+        PlaybackQueueBridge.clear()
         mediaKeyLoaded = null
         player = player.copy(playing = false)
         playerBook = null
@@ -4260,6 +4314,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sleepMinutes = 0, sleepRemainSec = 0, volume = 1f,
         )
         controller.setVolume(1f)
+        publishQueueSnapshot()
     }
 
     /**
@@ -4369,6 +4424,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun advanceToNext(fromOutro: Boolean) {
         val book = playerBook ?: return
         if (advancing) return
+        // 防误跳锁③：片尾触发与 ENDED 双路/事件重发 2 秒内只推进一次
+        val nowMs = System.currentTimeMillis()
+        if (lastAdvanceAtMs > 0 && nowMs - lastAdvanceAtMs < AdvanceLocks.DEDUP_MS) {
+            return
+        }
+        lastAdvanceAtMs = nowMs
         advancing = true
         advancingSinceMs = System.currentTimeMillis()
         endedHandledKey = mediaKeyLoaded
@@ -4618,6 +4679,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!advancing && !playerLoading && mediaKeyLoaded != null &&
                 controller.currentMediaId == mediaKeyLoaded &&
                 controller.playbackState == Player.STATE_ENDED &&
+                AdvanceLocks.endedAccepted(
+                    mediaKeyLoaded, controller.currentMediaId,
+                    System.currentTimeMillis() - lastStartAtMs,
+                    lastAdvanceAtMs, System.currentTimeMillis(),
+                ) &&
                 AdvanceLogic.endedWatchdogReady(
                     positionMs = controller.positionMs,
                     durationMs = controller.durationMs,
@@ -4834,6 +4900,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         skipDetection = merged
         skipStatus = SkipStatus.Ready
         persistSkipDetection(bookId, merged)
+        publishQueueSnapshot()
     }
 
     fun ensureSkipAnalysis() {
@@ -5144,6 +5211,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         PlaybackService.chapterJumpHandler = null
+        // 界面没人接 ENDED 了：注销接管回调，服务凭队列快照兜底连播
+        PlaybackQueueBridge.endedHandler = null
         flushProgress()
         runCatching { getApplication<Application>().unregisterReceiver(noisyReceiver) }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)

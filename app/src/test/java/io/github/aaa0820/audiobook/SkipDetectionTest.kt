@@ -7,6 +7,7 @@ import io.github.aaa0820.audiobook.player.INTRO_GUARD_MAX_RESUMES
 import io.github.aaa0820.audiobook.player.INTRO_GUARD_WINDOW_MS
 import io.github.aaa0820.audiobook.player.adjustedSkipSec
 import io.github.aaa0820.audiobook.player.introGuardDone
+import io.github.aaa0820.audiobook.player.introGuardRemainingSec
 import io.github.aaa0820.audiobook.player.introGuardShouldResume
 import io.github.aaa0820.audiobook.player.outroTriggerReady
 import io.github.aaa0820.audiobook.player.safeIntroStartSec
@@ -226,5 +227,9 @@ class SkipDetectionTest {
         assertTrue(introGuardDone(isPlaying = true, 28f, 23))
         assertTrue(!introGuardDone(isPlaying = false, 23f, 23))
         assertTrue(!introGuardDone(isPlaying = true, 5f, 23))
+        // 日志负数bug：未武装until=0剩余必须0，不许0-now算出-17亿秒
+        assertTrue(introGuardRemainingSec(0L, 1_798_440_081_000L) == 0L)
+        assertTrue(introGuardRemainingSec(1_000L, 2_000L) == 0L)
+        assertTrue(introGuardRemainingSec(91_000L, 1_000L) == 90L)
     }
 }

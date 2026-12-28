@@ -47,7 +47,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 播放服务（真代码骨架）：Media3 MediaSessionService + ExoPlayer。
@@ -66,6 +68,19 @@ class PlaybackService : MediaSessionService() {
     /** 音效处理器（档位/强度设置实时生效，不重建播放器） */
     private val audioFxProcessor = AudioFxProcessor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    // ---- 连播过渡（借鉴 XMPro：ENDED 先由服务接，界面没人接服务兜底）----
+    /** 正在解析/装载下一集：期间保持前台服务，30 秒超时自动解除 */
+    @Volatile private var transitioning = false
+    private var transitionTimeoutJob: kotlinx.coroutines.Job? = null
+    private var fallbackJob: kotlinx.coroutines.Job? = null
+    private var transitionWakeLock: android.os.PowerManager.WakeLock? = null
+    /** 上次推进时刻（防误跳锁③：2 秒内不重复推进） */
+    @Volatile private var lastAdvanceAtMs = 0L
+    /** 服务兜底装载后的待跳片头（mediaId to 落点秒），出声后先武装守卫再 seek */
+    private var fallbackIntroPending: Pair<String, Int>? = null
+    /** 服务自己的预解析缓存入口（与界面共用落盘 resolved-audio.json） */
+    private val servicePrefetch by lazy { PrefetchManager(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -102,8 +117,8 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 DiagLog.log(
                     "pwr=$playWhenReady reason=$reason pos=${player.currentPosition / 1000} " +
-                        "state=${player.playbackState} guardUntil=" +
-                        "${(introGuardUntilMs - System.currentTimeMillis()) / 1000}s",
+                        "state=${player.playbackState} guardLeft=" +
+                        "${introGuardRemainingSec(introGuardUntilMs, System.currentTimeMillis())}s",
                 )
                 if (playWhenReady) return
                 if (System.currentTimeMillis() >= introGuardUntilMs) return
@@ -122,7 +137,50 @@ class PlaybackService : MediaSessionService() {
                 }, delayMs)
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    // 服务先接 ENDED：界面在就交回界面 advance，
+                    // 界面已被清掉就凭队列快照自己连播（见 handleEnded）
+                    Player.STATE_ENDED -> handleEnded()
+                    // 下一集装载就绪/停播：过渡结束，解除前台保持
+                    Player.STATE_READY, Player.STATE_IDLE -> endTransition()
+                }
+                // 守卫巡检：武装时 pwr 已 false 不会再发事件，靠状态变化+延迟复查救回
+                if (System.currentTimeMillis() < introGuardUntilMs && !player.playWhenReady &&
+                    playbackState != Player.STATE_ENDED &&
+                    introGuardResumes < INTRO_GUARD_MAX_RESUMES
+                ) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (System.currentTimeMillis() < introGuardUntilMs &&
+                            !player.playWhenReady &&
+                            player.playbackState != Player.STATE_ENDED
+                        ) {
+                            introGuardResumes++
+                            DiagLog.log("serviceGuard patrolPlay #$introGuardResumes state=${player.playbackState}")
+                            player.play()
+                        }
+                    }, 800L)
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // 服务兜底跳片头：真出声后先武装守卫再 seek 落点，
+                // 与界面侧同一口径（静音起播、防未缓冲区间冷启动卡死）
+                val pending = fallbackIntroPending
+                if (isPlaying && pending != null &&
+                    player.currentMediaItem?.mediaId == pending.first
+                ) {
+                    fallbackIntroPending = null
+                    armIntroGuard(pending.second)
+                    player.seekTo(pending.second * 1000L)
+                    player.play()
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (player.currentMediaItem?.mediaId == pending.first) {
+                            player.volume = 1f
+                        }
+                    }, 1_000L)
+                    DiagLog.log("serviceAdvance introSeek target=${pending.second}")
+                }
                 if (isPlaying && introGuardUntilMs > 0 &&
                     player.currentPosition / 1000 >= introGuardTargetSec + 5
                 ) {
@@ -231,12 +289,213 @@ class PlaybackService : MediaSessionService() {
         audioManager.requestAudioFocus(request)
     }
 
+    /**
+     * STATE_ENDED 服务先接（借鉴 XMPro）：防误跳三道锁过后，
+     * 界面还在（endedHandler 已注册）就交回界面 advance——目录末尾
+     * 刷新、定时停、真末尾明示、换源全在界面侧，服务不抢；
+     * 界面已被系统清掉没人接，服务凭队列快照自己解析下一集播
+     * （预解析/已缓冲地址，3 次重试），不再停在集尾。
+     */
+    private fun handleEnded() {
+        val mediaId = player.currentMediaItem?.mediaId
+        val snapshot = PlaybackQueueBridge.snapshot
+        val now = System.currentTimeMillis()
+        val sinceStartMs = if (snapshot != null && snapshot.currentMediaId == mediaId) {
+            now - snapshot.startedAtMs
+        } else {
+            Long.MAX_VALUE / 2
+        }
+        // 锁①集ID对上：事件集须与队列快照当前集一致（无快照时以
+        // 事件集为准，界面接管侧还会再核 mediaKeyLoaded）
+        if (!AdvanceLocks.endedAccepted(
+                mediaId, snapshot?.currentMediaId ?: mediaId,
+                sinceStartMs, lastAdvanceAtMs, now,
+            )
+        ) {
+            DiagLog.log(
+                "serviceEnded rejected id=$mediaId sinceStartMs=$sinceStartMs " +
+                    "lastAdvanceAgoMs=${now - lastAdvanceAtMs}",
+            )
+            // 锁②起播宽限内被拒：真播完的集延迟复查补推进，不丢连播；
+            // 锁③重复推进被拒不复查（已有人推进过）
+            if (sinceStartMs < AdvanceLocks.START_GRACE_MS) {
+                scope.launch {
+                    delay(AdvanceLocks.START_GRACE_MS + 200)
+                    if (player.playbackState == Player.STATE_ENDED &&
+                        player.currentMediaItem?.mediaId == mediaId
+                    ) {
+                        handleEnded()
+                    }
+                }
+            }
+            return
+        }
+        val hasCollector = PlaybackQueueBridge.hasEndedCollector()
+        DiagLog.log(
+            "serviceEnded id=$mediaId hasNext=${snapshot?.hasNext} collector=$hasCollector",
+        )
+        if (snapshot?.hasNext == true || !hasCollector) beginTransition()
+        if (hasCollector) {
+            // 界面在：无论接不接都不抢（返回 false=这集不归界面当前
+            // 状态管，多半是切集迟到事件，服务兜底反而会双推进）
+            if (PlaybackQueueBridge.endedHandler?.invoke(mediaId!!) == true) {
+                lastAdvanceAtMs = now
+            }
+            return
+        }
+        fallbackAdvance(snapshot, mediaId!!)
+    }
+
+    /** 界面没人接时的服务兜底连播：解析下一集地址（3 次重试）装载播放 */
+    private fun fallbackAdvance(snapshot: QueueSnapshot?, endedMediaId: String) {
+        if (snapshot == null || snapshot.currentMediaId != endedMediaId ||
+            !snapshot.hasNext || snapshot.stopAfterThis
+        ) {
+            DiagLog.log(
+                "serviceAdvance giveUp snapshot=${snapshot != null} " +
+                    "hasNext=${snapshot?.hasNext} stopAfter=${snapshot?.stopAfterThis}",
+            )
+            endTransition()
+            return
+        }
+        lastAdvanceAtMs = System.currentTimeMillis()
+        val next = snapshot.nextIndex
+        val chapter = snapshot.chapters[next]
+        fallbackJob?.cancel()
+        fallbackJob = scope.launch {
+            var audio: ChapterAudio? = null
+            for (attempt in 1..3) {
+                audio = withContext(Dispatchers.IO) {
+                    runCatching {
+                        servicePrefetch.peekResolved(
+                            snapshot.bookId, next,
+                            PrefetchManager.ADDRESS_TTL_MS, snapshot.quality,
+                        ) ?: servicePrefetch.cachedAudio(
+                            snapshot.bookId, next, snapshot.quality,
+                        ) ?: servicePrefetch.partiallyCachedAudio(
+                            snapshot.bookId, next, 0, chapter.durationSec,
+                            snapshot.quality,
+                        )
+                    }.getOrNull()
+                }
+                if (audio != null) break
+                DiagLog.log("serviceAdvance resolve miss attempt=$attempt next=$next")
+                if (attempt < 3) delay(1_500L * attempt)
+            }
+            if (audio == null) {
+                // 地址没预解析到（付费源/预缓冲关）：停在集尾，
+                // 重开 App 后界面认领+tick 兜底会接续推进
+                DiagLog.log("serviceAdvance giveUp noAddress next=$next")
+                endTransition()
+                return@launch
+            }
+            // 解析期间用户已手动切集/停播：不许覆盖
+            if (player.currentMediaItem?.mediaId != endedMediaId) {
+                endTransition()
+                return@launch
+            }
+            val nextMediaId = PrefetchCache.cacheKey(
+                snapshot.bookId, next, snapshot.quality,
+            )
+            // 跳片头落点安全化：进片尾区/越集尾就不跳（与界面同口径简化版）
+            val intro = snapshot.introSec.takeIf {
+                it > 0 && (chapter.durationSec <= 0 || it < chapter.durationSec - 10)
+            } ?: 0
+            PrefetchCache.registerHeaders(audio.url, audio.headers)
+            if (intro > 0) player.volume = 0f
+            player.setMediaItem(
+                mediaItem(
+                    nextMediaId, audio.url, chapter.title,
+                    snapshot.bookTitle, snapshot.coverUrl, nextMediaId,
+                ),
+                0L,
+            )
+            player.prepare()
+            player.play()
+            fallbackIntroPending = if (intro > 0) nextMediaId to intro else null
+            // 快照前移一集：界面仍不在时再播完还能继续兜底连播
+            PlaybackQueueBridge.publish(
+                snapshot.copy(
+                    currentMediaId = nextMediaId,
+                    chapterIndex = next,
+                    sleepLeft = if (snapshot.sleepLeft > 0) {
+                        snapshot.sleepLeft - 1
+                    } else {
+                        0
+                    },
+                    startedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            DiagLog.log("serviceAdvance playing next=$next intro=$intro")
+            // 5 秒还没出声也 seek 兜底并恢复音量，不永久静音
+            if (intro > 0) {
+                delay(5_000)
+                val pending = fallbackIntroPending
+                if (pending != null && pending.first == nextMediaId &&
+                    player.currentMediaItem?.mediaId == nextMediaId
+                ) {
+                    fallbackIntroPending = null
+                    armIntroGuard(pending.second)
+                    player.seekTo(pending.second * 1000L)
+                    player.play()
+                    player.volume = 1f
+                }
+            }
+        }
+    }
+
+    /** 过渡期保持前台+唤醒锁，30 秒超时自动解除防常驻耗电 */
+    private fun beginTransition() {
+        transitioning = true
+        runCatching {
+            val lock = transitionWakeLock ?: run {
+                val pm = getSystemService(Context.POWER_SERVICE)
+                    as? android.os.PowerManager
+                pm?.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "audiobook:track_transition",
+                )?.apply { setReferenceCounted(false) }
+                    ?.also { transitionWakeLock = it }
+            }
+            lock?.acquire(TRANSITION_TIMEOUT_MS)
+        }
+        transitionTimeoutJob?.cancel()
+        transitionTimeoutJob = scope.launch {
+            delay(TRANSITION_TIMEOUT_MS)
+            DiagLog.log("serviceAdvance transition timeout")
+            endTransition()
+        }
+        // 立即刷新通知把服务顶回前台（解析下一集期间不被系统冻结）
+        mediaSession?.let { onUpdateNotification(it, true) }
+    }
+
+    private fun endTransition() {
+        if (!transitioning) return
+        transitioning = false
+        transitionTimeoutJob?.cancel()
+        transitionTimeoutJob = null
+        runCatching {
+            if (transitionWakeLock?.isHeld == true) transitionWakeLock?.release()
+        }
+    }
+
+    /**
+     * 过渡期（解析下一集）保持前台：播完瞬间 playWhenReady 变假，
+     * 默认逻辑会退前台，锁屏/后台策略可能冻结解析导致连播断掉。
+     */
+    override fun onUpdateNotification(
+        session: MediaSession,
+        startInForegroundRequired: Boolean,
+    ) {
+        super.onUpdateNotification(session, startInForegroundRequired || transitioning)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // 划掉任务时若没在播就停服务；在播则保留前台服务继续
-        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        if ((!player.playWhenReady && !transitioning) || player.mediaItemCount == 0) stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -245,6 +504,8 @@ class PlaybackService : MediaSessionService() {
             (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
                 .abandonAudioFocusRequest(it)
         }
+        fallbackJob?.cancel()
+        endTransition()
         scope.cancel()
         mediaSession?.run {
             player.release()
@@ -387,6 +648,7 @@ class PlaybackService : MediaSessionService() {
             introGuardUntilMs = 0L
             introGuardTargetSec = 0
         }
+        const val TRANSITION_TIMEOUT_MS = 30_000L
         const val ACTION_PREV_CHAPTER = "io.github.aaa0820.audiobook.PREV_CHAPTER"
         const val ACTION_NEXT_CHAPTER = "io.github.aaa0820.audiobook.NEXT_CHAPTER"
         const val ACTION_SEEK_BACK_15 = "io.github.aaa0820.audiobook.SEEK_BACK_15"
@@ -655,7 +917,11 @@ private class EnhanceRenderersFactory(
     ): AudioSink {
         val chain = DefaultAudioSink.DefaultAudioProcessorChain(
             arrayOf(loudnessProcessor, audioFxProcessor),
-            SilenceSkippingAudioProcessor(),
+            SilenceSkippingAudioProcessor(
+                SilenceSkipTuning.MIN_SILENCE_US,
+                SilenceSkipTuning.MAX_KEEP_US,
+                SilenceSkipTuning.THRESHOLD_LEVEL,
+            ),
             SonicAudioProcessor(),
         )
         return DefaultAudioSink.Builder(context)

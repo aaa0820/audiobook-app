@@ -4,6 +4,8 @@ import io.github.aaa0820.audiobook.data.AdvanceLogic
 import io.github.aaa0820.audiobook.data.FollowCodec
 import io.github.aaa0820.audiobook.data.FollowState
 import io.github.aaa0820.audiobook.data.PlaybackGuard
+import io.github.aaa0820.audiobook.player.AdvanceLocks
+import io.github.aaa0820.audiobook.player.SilenceSkipTuning
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -186,6 +188,7 @@ class PlaybackGuardTest {
         }
         // 服务侧硬守卫+App内诊断日志（v1.0.116 落点仍暂停、用户问日志在哪）
         assert(vm.contains("PlaybackService.armIntroGuard(target)")) { "服务守卫未武装" }
+        assert(vm.indexOf("armIntroGuard(target)") < vm.indexOf("controller.seekTo(target.toLong())")) { "守卫必须先于seek武装" }
         assert(vm.contains("PlaybackService.disarmIntroGuard()")) { "用户暂停未解除服务守卫" }
         assert(vm.contains("DiagLog.log(")) { "诊断事件未落盘" }
         val service = File(root, "player/PlaybackService.kt").readText()
@@ -294,5 +297,55 @@ class PlaybackGuardTest {
         val player = File(root, "ui/PlayerScreen.kt").readText()
         assert(player.contains("enabled = hasNextChapter")) { "下一集按钮仍按已加载列表灰死" }
         assert(!player.contains("enabled = nextChapter != null")) { "下一集旧禁用条件残留" }
+    }
+
+    @Test
+    fun serviceFallbackAdvanceAndThreeLocks() {
+        // 防误跳三道锁：①集ID对上 ②起播1.5秒内不算播完 ③2秒内不重复推进
+        assertTrue(AdvanceLocks.endedAccepted("b:363", "b:363", 60_000, 0, 100_000))
+        assertFalse(AdvanceLocks.endedAccepted("b:362", "b:363", 60_000, 0, 100_000))
+        assertFalse(AdvanceLocks.endedAccepted(null, "b:363", 60_000, 0, 100_000))
+        assertFalse(AdvanceLocks.endedAccepted("b:363", "b:363", 1_499, 0, 100_000))
+        assertTrue(AdvanceLocks.endedAccepted("b:363", "b:363", 1_500, 0, 100_000))
+        assertFalse(
+            AdvanceLocks.endedAccepted("b:363", "b:363", 60_000, 99_000, 100_000),
+        )
+        assertTrue(
+            AdvanceLocks.endedAccepted("b:363", "b:363", 60_000, 98_000, 100_000),
+        )
+        // 静音跳参数：300ms 才裁、保留 100ms（默认 2 秒对句间停顿不生效）；
+        // 片头音乐/报幕不是静音，不能替代智能秒数 seek（见 AdvanceBridge 评估）
+        assertEquals(300_000L, SilenceSkipTuning.MIN_SILENCE_US)
+        assertEquals(100_000L, SilenceSkipTuning.MAX_KEEP_US)
+        // 接线：服务先接 ENDED、界面没人接兜底解析下一集（3 次重试）、
+        // transitioning 前台保持 30 秒超时、快照发布/注销
+        val root = File("src/main/java/io/github/aaa0820/audiobook")
+        val service = File(root, "player/PlaybackService.kt").readText()
+        assert(service.contains("Player.STATE_ENDED -> handleEnded()")) {
+            "服务未先接 STATE_ENDED"
+        }
+        assert(service.contains("PlaybackQueueBridge.endedHandler")) {
+            "服务未先问界面接不接"
+        }
+        assert(service.contains("for (attempt in 1..3)")) { "兜底解析无 3 次重试" }
+        assert(service.contains("TRANSITION_TIMEOUT_MS = 30_000L")) {
+            "过渡前台保持无 30 秒超时"
+        }
+        assert(service.contains("startInForegroundRequired || transitioning")) {
+            "过渡期未保持前台"
+        }
+        assert(service.contains("SilenceSkipTuning.MIN_SILENCE_US")) {
+            "跳静音未调灵敏参数"
+        }
+        val vm = File(root, "ui/AppViewModel.kt").readText()
+        assert(vm.contains("publishQueueSnapshot()")) { "起播未发布队列快照" }
+        assert(vm.contains("PlaybackQueueBridge.endedHandler = { mediaId ->")) {
+            "界面未注册 ENDED 接管"
+        }
+        assert(vm.contains("PlaybackQueueBridge.endedHandler = null")) {
+            "VM 清除未注销接管，服务兜底永不触发"
+        }
+        assert(vm.contains("AdvanceLocks.endedAccepted")) { "界面推进未走三道锁" }
+        assert(vm.contains("PlaybackQueueBridge.clear()")) { "关胶囊未作废快照" }
     }
 }
