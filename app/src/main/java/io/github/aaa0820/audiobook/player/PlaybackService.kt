@@ -26,11 +26,13 @@ import androidx.media3.exoplayer.audio.SonicAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.BitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -94,6 +96,10 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        // 五键通知：默认 provider 只保留自定义命令按钮、Player 命令按钮
+        // （±15）会被过滤只剩三键（2026-12-28 真机截图），故 ±15 走
+        // 自定义命令 + 自订 provider 固定五键顺序
+        setMediaNotificationProvider(FiveButtonNotificationProvider(this))
         val openApp = PendingIntent.getActivity(
             this,
             0,
@@ -224,13 +230,13 @@ class PlaybackService : MediaSessionService() {
         CommandButton.Builder()
             .setDisplayName("后退15秒")
             .setIconResId(R.drawable.ic_notif_replay15)
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .setSessionCommand(SessionCommand(ACTION_SEEK_BACK_15, Bundle.EMPTY))
             .setSlots(CommandButton.SLOT_BACK)
             .build(),
         CommandButton.Builder()
             .setDisplayName("快进15秒")
             .setIconResId(R.drawable.ic_notif_forward15)
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD_15, Bundle.EMPTY))
             .setSlots(CommandButton.SLOT_FORWARD)
             .build(),
         CommandButton.Builder()
@@ -251,6 +257,8 @@ class PlaybackService : MediaSessionService() {
                     MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(SessionCommand(ACTION_PREV_CHAPTER, Bundle.EMPTY))
                         .add(SessionCommand(ACTION_NEXT_CHAPTER, Bundle.EMPTY))
+                        .add(SessionCommand(ACTION_SEEK_BACK_15, Bundle.EMPTY))
+                        .add(SessionCommand(ACTION_SEEK_FORWARD_15, Bundle.EMPTY))
                         .build(),
                 )
                 .build()
@@ -261,6 +269,18 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                ACTION_SEEK_BACK_15 -> {
+                    player.seekTo((player.currentPosition - 15_000).coerceAtLeast(0))
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_SEEK_FORWARD_15 -> {
+                    val target = player.currentPosition + 15_000
+                    val duration = player.duration
+                    player.seekTo(if (duration > 0) target.coerceAtMost(duration) else target)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+            }
             val delta = when (customCommand.customAction) {
                 ACTION_PREV_CHAPTER -> -1
                 ACTION_NEXT_CHAPTER -> 1
@@ -308,6 +328,8 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_PREV_CHAPTER = "io.github.aaa0820.audiobook.PREV_CHAPTER"
         const val ACTION_NEXT_CHAPTER = "io.github.aaa0820.audiobook.NEXT_CHAPTER"
+        const val ACTION_SEEK_BACK_15 = "io.github.aaa0820.audiobook.SEEK_BACK_15"
+        const val ACTION_SEEK_FORWARD_15 = "io.github.aaa0820.audiobook.SEEK_FORWARD_15"
 
         /**
          * 通知栏/耳机上下集回调（delta=-1/+1），由 AppViewModel 注册 jumpChapter；
@@ -354,6 +376,64 @@ class PlaybackService : MediaSessionService() {
 }
 
 
+
+/**
+ * 五键通知 provider：上一集 / 后退15 / 播放暂停 / 快进15 / 下一集。
+ * 默认 getMediaButtons 只拼上一集/播放/下一集 + 尾部自定义按钮，
+ * ±15 用 Player 命令时在 createNotification 就被过滤（只剩三键），
+ * 且自定义按钮排在下一集之后顺序也错。故 ±15 走自定义 SessionCommand，
+ * 这里按固定顺序拼五键；紧凑视图仍取上一集/播放/下一集（下标 0/2/4）。
+ */
+@UnstableApi
+private class FiveButtonNotificationProvider(
+    context: Context,
+) : DefaultMediaNotificationProvider(context) {
+    override fun getMediaButtons(
+        session: MediaSession,
+        playerCommands: Player.Commands,
+        mediaButtonPreferences: ImmutableList<CommandButton>,
+        showPauseButton: Boolean,
+    ): ImmutableList<CommandButton> {
+        val seekBack = mediaButtonPreferences.firstOrNull {
+            it.sessionCommand?.customAction == PlaybackService.ACTION_SEEK_BACK_15
+        }
+        val seekForward = mediaButtonPreferences.firstOrNull {
+            it.sessionCommand?.customAction == PlaybackService.ACTION_SEEK_FORWARD_15
+        }
+        val buttons = ImmutableList.builder<CommandButton>()
+        buttons.add(
+            CommandButton.Builder()
+                .setDisplayName("上一集")
+                .setIconResId(R.drawable.ic_notif_prev)
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build(),
+        )
+        seekBack?.let { buttons.add(it) }
+        buttons.add(
+            CommandButton.Builder()
+                .setDisplayName(if (showPauseButton) "暂停" else "播放")
+                .setIconResId(
+                    if (showPauseButton) {
+                        androidx.media3.session.R.drawable.media3_icon_pause
+                    } else {
+                        androidx.media3.session.R.drawable.media3_icon_play
+                    },
+                )
+                .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
+                .build(),
+        )
+        seekForward?.let { buttons.add(it) }
+        buttons.add(
+            CommandButton.Builder()
+                .setDisplayName("下一集")
+                .setIconResId(R.drawable.ic_notif_next)
+                .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .build(),
+        )
+        return buttons.build()
+    }
+}
+
 /**
  * vivo 原子随身听/原子岛/锁屏等系统控键只发标准 MediaSession 命令
  * （seekToNext/Previous），不认自定义 SessionCommand。单集队列下标准命令
@@ -371,6 +451,11 @@ private class ChapterForwardingPlayer(
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                // ±15 系统面动作：单集队列/时长未探明时默认可能不可用，
+                // 声明可用系统卡才不折叠掉后退/快进键
+                Player.COMMAND_SEEK_BACK,
+                Player.COMMAND_SEEK_FORWARD,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
             )
             .build()
 

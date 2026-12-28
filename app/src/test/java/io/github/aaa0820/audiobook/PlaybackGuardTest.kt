@@ -131,6 +131,17 @@ class PlaybackGuardTest {
         assert(prevIdx in 0 until replayIdx && replayIdx < forwardIdx && forwardIdx < nextIdx) {
             "通知控件槽位顺序应为上一集/后退15/快进15/下一集"
         }
+        // ±15 必须走自定义命令：默认 provider 过滤 Player 命令按钮只剩三键
+        assert(service.contains("setSessionCommand(SessionCommand(ACTION_SEEK_BACK_15")) {
+            "后退15未走自定义命令，通知会被过滤"
+        }
+        assert(service.contains("setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD_15")) {
+            "快进15未走自定义命令，通知会被过滤"
+        }
+        assert(service.contains("FiveButtonNotificationProvider")) { "五键通知 provider 缺失" }
+        assert(service.contains("setMediaNotificationProvider(FiveButtonNotificationProvider")) {
+            "五键通知 provider 未安装"
+        }
         assert(service.contains("setSubtitle(displaySubtitle")) { "通知副标题章节名未填" }
         assert(service.contains("setArtist(displaySubtitle")) { "通知第二行章节名未填" }
         // 假播放看门狗 + 封面回退上一张（切集通知显示播放中却没声、封面丢默认图标）
@@ -253,8 +264,14 @@ class PlaybackGuardTest {
         assert(vm.contains("AdvanceLogic.endedWatchdogReady")) { "ENDED 无 tick 兜底" }
         // v1.0.114 仍停追加守卫：起播不刷目录时间戳、末尾刷新超时+
         // 失败重试封顶、推进加载卡死自愈、真末尾明示、诊断日志
-        assert(!vm.contains("chaptersCache[book.id] = chapters; chaptersCacheAt")) {
+        // 只查 startChapter 段：loadDetail 真拉目录完成时写时间戳是合法的
+        val startChapterSeg = vm.substringAfter("val generation = playGeneration")
+            .substringBefore("bookCache[book.id] = book")
+        assert(!startChapterSeg.contains("chaptersCacheAt[book.id] = System.currentTimeMillis()\n        }")) {
             "起播仍刷目录时间戳，末尾刷新判定失效"
+        }
+        assert(startChapterSeg.contains("if (chaptersCacheAt[book.id] == null)")) {
+            "起播时间戳应只在缺失时补写"
         }
         assert(vm.contains("withTimeoutOrNull(25_000)")) { "末尾刷新无超时，挂住永久停集尾" }
         assert(vm.contains("endRefreshAttempts")) { "刷新失败无重试计数" }
