@@ -58,6 +58,34 @@ import kotlinx.coroutines.launch
  * PlayerController 在 MediaItem 的 extras 里传，加载时注入 OkHttp 数据源。
  */
 class PlaybackService : MediaSessionService() {
+    companion object {
+        /**
+         * 跳片头服务侧硬守卫（2026-12-28 v1.0.116 第363集落点00:23
+         * 仍暂停，VM 侧守卫没救回）：VM 经 MediaController 异步 resume，
+         * 链路断/焦点被抢时救不回。服务直连 ExoPlayer：守卫窗内
+         * playWhenReady 被打停（非集尾）立即强制 play() 并记录 reason
+         * （1用户/2焦点丢失/3拔耳机/4远程/5集尾/6抑制过久），
+         * 真出声且位置越过落点+5秒才解除——落点瞬间短暂 isPlaying
+         * 不许提前解除（旧守卫疑似因此失效）。用户主动暂停走 VM
+         * cancelPendingIntroSeek 先 disarm，不会被顶起；通知栏暂停
+         * 在守卫窗内会被恢复一次，出声后暂停正常。
+         */
+        @Volatile var introGuardUntilMs: Long = 0L
+        @Volatile var introGuardTargetSec: Int = 0
+        @Volatile var introGuardResumes: Int = 0
+
+        fun armIntroGuard(targetSec: Int) {
+            introGuardTargetSec = targetSec
+            introGuardResumes = 0
+            introGuardUntilMs = System.currentTimeMillis() + INTRO_GUARD_WINDOW_MS
+        }
+
+        fun disarmIntroGuard() {
+            introGuardUntilMs = 0L
+            introGuardTargetSec = 0
+        }
+    }
+
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
     /** 音量均衡处理器（设置开关实时翻 enabled，不重建播放器） */
@@ -95,6 +123,41 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(15_000) // 通知栏前进15秒
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        DiagLog.init(this)
+        player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                DiagLog.log(
+                    "pwr=$playWhenReady reason=$reason pos=${player.currentPosition / 1000} " +
+                        "state=${player.playbackState} guardUntil=" +
+                        "${(introGuardUntilMs - System.currentTimeMillis()) / 1000}s",
+                )
+                if (playWhenReady) return
+                if (System.currentTimeMillis() >= introGuardUntilMs) return
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) return
+                if (introGuardResumes >= INTRO_GUARD_MAX_RESUMES) return
+                introGuardResumes++
+                // 焦点丢失先等焦点回来再抢；其余立即强制恢复
+                val delayMs = if (
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                ) 1_500L else 300L
+                DiagLog.log("serviceGuard forcePlay #$introGuardResumes reason=$reason delay=$delayMs")
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (System.currentTimeMillis() < introGuardUntilMs && !player.playWhenReady) {
+                        player.play()
+                    }
+                }, delayMs)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && introGuardUntilMs > 0 &&
+                    player.currentPosition / 1000 >= introGuardTargetSec + 5
+                ) {
+                    DiagLog.log("serviceGuard done pos=${player.currentPosition / 1000}")
+                    disarmIntroGuard()
+                }
+            }
+        })
 
         // 五键通知：默认 provider 只保留自定义命令按钮、Player 命令按钮
         // （±15）会被过滤只剩三键（2026-12-28 真机截图），故 ±15 走

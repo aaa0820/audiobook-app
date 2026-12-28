@@ -399,6 +399,11 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             }
 
             SettingGroup("关于")
+            ActionRow(
+                "诊断日志",
+                "连播 / 跳头尾事件，出问题复制发给开发者",
+                "查看",
+            ) { vm.screen = Screen.DiagLog }
             val updateContext = LocalContext.current
             ActionRow(
                 "检查更新",
@@ -684,6 +689,68 @@ internal fun SourceLoginAndSettings(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/** 诊断日志页：落盘事件倒序看，一键复制/导出/清空（2026-12-28） */
+@Composable
+fun DiagLogScreen(vm: AppViewModel, padding: PaddingValues) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf(io.github.aaa0820.audiobook.player.DiagLog.readAll()) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        uri?.let {
+            runCatching {
+                context.contentResolver.openOutputStream(it)?.use { out ->
+                    out.write(text.toByteArray())
+                }
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
+        SubPageHead("诊断日志", onBack = { vm.goBack() })
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                "复制全部", color = Palette.Primary, fontSize = 15.sp,
+                modifier = Modifier.clickable {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("diag", text))
+                    android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                },
+            )
+            Text(
+                "导出", color = Palette.Primary, fontSize = 15.sp,
+                modifier = Modifier.clickable { exportLauncher.launch("diag-log.txt") },
+            )
+            Text(
+                "清空", color = Palette.Primary, fontSize = 15.sp,
+                modifier = Modifier.clickable {
+                    io.github.aaa0820.audiobook.player.DiagLog.clear()
+                    text = ""
+                },
+            )
+            Text(
+                "刷新", color = Palette.Primary, fontSize = 15.sp,
+                modifier = Modifier.clickable {
+                    text = io.github.aaa0820.audiobook.player.DiagLog.readAll()
+                },
+            )
+        }
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Text(
+                    if (text.isBlank()) "暂无日志" else text.lines().reversed().joinToString("\n"),
+                    color = Palette.Text2, fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 40.dp),
+                )
             }
         }
     }

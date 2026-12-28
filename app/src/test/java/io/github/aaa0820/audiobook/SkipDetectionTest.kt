@@ -221,8 +221,9 @@ class SkipDetectionTest {
             !introGuardShouldResume(1_000, playWhenReady = false, INTRO_GUARD_MAX_RESUMES),
         )
         // 完成判定：真出声且位置到落点附近；缓冲中/位置没到不算完成
-        assertTrue(introGuardDone(isPlaying = true, 23f, 23))
-        assertTrue(introGuardDone(isPlaying = true, 21.5f, 23))
+        // 落点瞬间短暂出声不算完成（旧守卫疑似因此提前解除、随后被打停无人救）
+        assertTrue(!introGuardDone(isPlaying = true, 23f, 23))
+        assertTrue(introGuardDone(isPlaying = true, 28f, 23))
         assertTrue(!introGuardDone(isPlaying = false, 23f, 23))
         assertTrue(!introGuardDone(isPlaying = true, 5f, 23))
     }

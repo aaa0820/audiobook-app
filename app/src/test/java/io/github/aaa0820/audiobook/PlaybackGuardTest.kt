@@ -184,6 +184,18 @@ class PlaybackGuardTest {
         assert(vm.contains("introGuardKey == null")) {
             "守卫期内外部暂停同步仍把 UI 打成暂停"
         }
+        // 服务侧硬守卫+App内诊断日志（v1.0.116 落点仍暂停、用户问日志在哪）
+        assert(vm.contains("PlaybackService.armIntroGuard(target)")) { "服务守卫未武装" }
+        assert(vm.contains("PlaybackService.disarmIntroGuard()")) { "用户暂停未解除服务守卫" }
+        assert(vm.contains("DiagLog.log(")) { "诊断事件未落盘" }
+        val service = File(root, "player/PlaybackService.kt").readText()
+        assert(service.contains("serviceGuard forcePlay")) { "服务侧强制恢复未接线" }
+        assert(service.contains("PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS")) {
+            "焦点丢失未区分处理"
+        }
+        val profile = File(root, "ui/ProfileScreen.kt").readText()
+        assert(profile.contains("fun DiagLogScreen")) { "诊断日志页缺失" }
+        assert(profile.contains("复制全部")) { "诊断日志不能复制" }
         val controller = File(root, "player/PlayerController.kt").readText()
         assert(controller.contains("onPlayWhenReadyChanged")) {
             "playWhenReady 被打停不上报，守卫只能等 tick"

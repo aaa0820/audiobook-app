@@ -82,11 +82,34 @@ class QuickJsSourceEngine : SourceEngine {
             }
         }
         // yqp JS details 是同步全量返回（脚本内部多页抓章宿主插不进去），
-        // 只能收到后先映射首批 60 集发渲染，剩余继续映射
-        val json = callJs(source, "details", ctxFields(source, book = book))
-        return SourceMapping.mapDetails(
-            source.key, source.name, source.module.baseUrl, book, json, onPartial,
-        )
+        // 只能收到后先映射首批 60 集发渲染，剩余继续映射。
+        // status:"pending"（源站异步提取）按元气约定轮询：pollState 原样
+        // 传回、递增退避、后台暂停前台续、总等待最多 5 分钟；只有 ready
+        // 才映射返回，pending 不进上层详情缓存，超时抛错走重试/旧缓存。
+        var pollState = ""
+        var attempt = 0
+        var waitedMs = 0L
+        while (true) {
+            val json = callJs(
+                source, "details",
+                ctxFields(source, book = book, pollState = pollState),
+            )
+            val pending = DetailPoll.parsePending(json)
+                ?: return SourceMapping.mapDetails(
+                    source.key, source.name, source.module.baseUrl, book, json, onPartial,
+                )
+            pollState = pending.pollState
+            val delayMs = DetailPoll.nextDelayMs(attempt, pending.retryAfterMs)
+            attempt++
+            if (waitedMs + delayMs > DetailPoll.MAX_WAIT_MS) {
+                throw IllegalStateException(
+                    pending.message.ifEmpty { "源站提取作品超时" } +
+                        "，稍后点重试再试",
+                )
+            }
+            waitedMs += delayMs
+            waitForegroundDelay(delayMs)
+        }
     }
 
     override suspend fun resolveAudio(
@@ -113,6 +136,23 @@ class QuickJsSourceEngine : SourceEngine {
     }
 
     /* ---------------- JS 执行 ---------------- */
+
+    /**
+     * pending 轮询等待：App 在后台时暂停计时与下一轮请求，回到前台
+     * 继续剩余等待（元气约定）。分片检查，取消（离开详情/重试）立即响应。
+     */
+    private suspend fun waitForegroundDelay(delayMs: Long) {
+        var remaining = delayMs
+        while (remaining > 0) {
+            if (!io.github.aaa0820.audiobook.AppForeground.isForeground) {
+                kotlinx.coroutines.delay(250)
+                continue
+            }
+            val step = minOf(remaining, 250L)
+            kotlinx.coroutines.delay(step)
+            remaining -= step
+        }
+    }
 
     private suspend fun <T> withSourceTimeout(
         source: InstalledSource,
@@ -254,6 +294,7 @@ class QuickJsSourceEngine : SourceEngine {
         book: Book? = null,
         chapter: Chapter? = null,
         quality: AudioQuality = AudioQuality.Standard,
+        pollState: String = "",
     ): JSONObject {
         val fields = JSONObject()
             .put("keyword", keyword)
@@ -261,6 +302,8 @@ class QuickJsSourceEngine : SourceEngine {
             .put("categoryId", categoryId)
             .put("bookUrl", book?.bookUrl ?: "")
             .put("chapterUrl", chapter?.url ?: "")
+            // 详情 pending 轮询：首次为空串，后续原样传回上一轮 pollState
+            .put("pollState", pollState)
             .put("urlAsIs", chapter?.urlAsIs ?: book?.urlAsIs ?: false)
             .put(
                 "book",

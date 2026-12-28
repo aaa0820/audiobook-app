@@ -63,8 +63,11 @@ class PlayerInstantTest {
         assertTrue(partialCacheCoversStart(10_000_000L, 600, 300, spans))
         // 落点在缓存外不免取址
         assertTrue(!partialCacheCoversStart(10_000_000L, 600, 500, spans))
-        // 落点后余量不足 256KB 不免取址（播几秒就断不如先取址）
-        assertTrue(!partialCacheCoversStart(10_000_000L, 600, 359, spans))
+        // 落点后余量不足 64KB 不免取址（播几秒就断不如先取址）：
+        // 359.7 秒≈5.995MB，距区间尾 6MB 只剩约 5KB
+        assertTrue(!partialCacheCoversStart(10_000_000L, 600, 359, listOf(0L to 5_995_000L)))
+        // 低码率源攒满缓冲约 200KB 余量：64KB 门槛下免取址秒播
+        assertTrue(partialCacheCoversStart(10_000_000L, 600, 348, spans))
         // 时长未知只认 0 秒落点
         assertTrue(partialCacheCoversStart(-1L, 0, 0, spans))
         assertTrue(!partialCacheCoversStart(-1L, 0, 60, spans))

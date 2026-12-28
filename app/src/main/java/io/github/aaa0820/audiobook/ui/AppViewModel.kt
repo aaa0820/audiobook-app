@@ -114,6 +114,7 @@ import io.github.aaa0820.audiobook.source.YqpParser
 import io.github.aaa0820.audiobook.source.assignSourcesThenRecover
 import io.github.aaa0820.audiobook.source.restoreEachSafely
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -129,7 +130,7 @@ import java.time.LocalTime
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin }
+enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog }
 
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
@@ -275,6 +276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         SourceData.init(app)
+        io.github.aaa0820.audiobook.player.DiagLog.init(app)
     }
 
     private val db = AppDatabase.get(app)
@@ -865,8 +867,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 生效的当前源：选中的源被停用时回退到第一个启用的源 */
     val currentSource: InstalledSource?
-        get() = sources.firstOrNull { it.key == currentSourceKey && it.enabled }
-            ?: sources.firstOrNull { it.enabled }
+        get() = sources.firstOrNull { it.key == currentSourceKey && it.enabled && !it.isRadio }
+            ?: sources.firstOrNull { it.enabled && !it.isRadio }
 
     fun sourceByKey(key: String): InstalledSource? =
         sources.firstOrNull { it.key == key }
@@ -1080,6 +1082,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     emptyList()
                 },
                 rawJson = entity.manifestJson,
+                // 包文件丢了也保留 type/capabilities 约束（电台不进听书链路等）
+                type = YqpParser.manifestMetaFromJson(entity.manifestJson).type,
+                downloadAllowed = YqpParser.manifestMetaFromJson(entity.manifestJson)
+                    .downloadAllowed,
+                prefetchAllowed = YqpParser.manifestMetaFromJson(entity.manifestJson)
+                    .prefetchAllowed,
             ),
             module = YqpModule(
                 id = entity.moduleId, name = entity.name, baseUrl = null,
@@ -1303,6 +1311,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setCurrentSource(key: String) {
+        // 电台插件不进听书链路，不能设为当前听书源
+        if (sources.firstOrNull { it.key == key }?.isRadio == true) return
         val i = sources.indexOfFirst { it.key == key }
         if (i >= 0 && !sources[i].enabled) setSourceEnabled(key, true)
         currentSourceKey = key
@@ -2394,7 +2404,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun searchAll(kw: String) {
         val (enabled, skippedPaid) = PointsSaver.filterAutoCandidates(
-            settings.pointsSaver, sources.filter { it.enabled },
+            settings.pointsSaver, sources.filter { it.enabled && !it.isRadio },
         ) { it.paid }
         aggSkippedPaidCount = skippedPaid
         searchJob?.cancel()
@@ -2540,6 +2550,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 章节缓存（bookId -> 正序章节），播放/预缓冲/跳片头按此解析 */
     private val chaptersCache = mutableMapOf<String, List<Chapter>>()
+
+    /** 源声明倒序标记缓存（bookId -> desc）：只决定详情初始展示方向，缓存命中也不丢 */
+    private val detailDescCache = mutableMapOf<String, Boolean>()
     private val chaptersCacheAt = mutableMapOf<String, Long>()
     /** 书目缓存（bookId -> Book），各列表出现过的书都登记 */
     private val bookCache = mutableMapOf<String, Book>()
@@ -2711,7 +2724,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun borrowCover(book: Book): CoverEnhanceEntry? {
         val freeSources = sources.filter {
-            it.enabled && !it.paid && it.key != book.sourceKey
+            it.enabled && !it.paid && !it.isRadio && it.key != book.sourceKey
         }
         if (freeSources.isEmpty()) return null
         val ordered = CoverBorrowRules.orderSourcesForBorrow(freeSources.map { it.name })
@@ -2863,6 +2876,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (cachedChapters != null) {
             detailJob?.cancel()
             detailChapters = cachedChapters
+            detailDescOrder = detailDescCache[book.id] ?: false
+            if (playerBook?.id == book.id && playerChapters.size < cachedChapters.size) {
+                playerChapters = cachedChapters
+            }
             detailLoading = false
             detailPartialLoading = false
             detailError = null
@@ -2904,6 +2921,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (chapters.isEmpty()) return
         val source = sourceByKey(book.sourceKey) ?: return
         if (pointsSaverApplies(source)) return
+        // capabilities.prefetch=false：连地址都不预取，点播时再解析
+        if (!source.prefetchAllowed) return
         val index = history.firstOrNull { it.bookKey == book.id }
             ?.chapterIndex?.takeIf { it in chapters.indices } ?: 0
         if (prefetchManager.peekResolved(
@@ -2950,6 +2969,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     detailError = null
                     bookCache[disk.book.id] = disk.book
                     chaptersCache[disk.book.id] = disk.chapters; chaptersCacheAt[disk.book.id] = disk.savedAtMs
+                    detailDescCache[disk.book.id] = disk.chapterOrderDesc
                     preResolveDetailChapter(disk.book, disk.chapters)
                     if (!disk.isFresh(System.currentTimeMillis()) &&
                         !pointsSaverApplies(sourceByKey(book.sourceKey))
@@ -3039,17 +3059,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 拉详情并规范化：章节统一正序、index 重编为正序位置，
-     * 后续播放/进度/下载都按 index 对位，不受源返回顺序影响。
-     * 返回 (详情书目, 正序章节, 源是否倒序)。
+     * 拉详情：章节规范化（去重/desc 反转/0 起 index）在源层
+     * SourceMapping.buildDetail 统一完成，这里拿到的已是早→新正序，
+     * 后续播放/进度/下载都按 index 对位，不受源返回顺序影响；
+     * 本层只补总集数口径，不再二次反转。
+     * 返回 (详情书目, 正序章节, 源是否声明倒序——只决定详情初始展示)。
      * 映射/解析在 Default 线程（1501 集 JSON 解析+标题清洗不堵主线程），
      * JS 执行走优先级队列（详情默认高优先级插队，后台刷新/追更低优先级）。
      */
+    /** 落盘目录过期后台刷新去重（bookId 集）：同一本书只跑一轮 */
+    private val diskDetailRefreshing = mutableSetOf<String>()
+
     private suspend fun fetchDetail(
         book: Book,
         forceNetwork: Boolean = false,
         priority: JsPriority? = null,
         onPartial: ((Triple<Book, List<Chapter>, Boolean>) -> Unit)? = null,
+        /** 需要的最小集数（点播/取址的集下标+1）：缓存目录不够长就走网络补全 */
+        minChapters: Int = 0,
+        /** false 时只吃缓存不走网络（付费源省积分的后台补目录） */
+        allowNetwork: Boolean = true,
     ): Triple<Book, List<Chapter>, Boolean> {
         // 未显式指定时继承调用方优先级（预取/追更的低优先级不被详情顶成高），
         // 都没有才默认高（用户正在等目录）
@@ -3062,19 +3091,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!forceNetwork) {
             val cachedChapters = chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
             val cachedBook = bookCache[book.id]
-            if (cachedChapters != null && cachedBook != null) {
-                return Triple(cachedBook, cachedChapters, false)
+            if (cachedChapters != null && cachedBook != null &&
+                cachedChapters.size >= minChapters
+            ) {
+                return Triple(cachedBook, cachedChapters, detailDescCache[book.id] ?: false)
+            }
+            // 落盘目录复用到播放链（2026-12-28 用户「详情已加载、到播放页
+            // 还要加载」）：此前只有详情页 loadDetail 吃落盘缓存，书架/历史
+            // 续播、重启恢复、播放页目录 sheet 走 fetchDetail 直接重拉源
+            // details（多页抓章几秒到几十秒）。现在先吃落盘（读盘+解析
+            // 千集约几十毫秒），过期且免费源后台低优先级刷新替换，
+            // 付费源不自动刷新扣分；目录不够长（新集超出落盘）才走网络。
+            val disk = withContext(Dispatchers.IO) { detailDiskCache.load(book.id) }
+            if (disk != null && disk.chapters.size >= minChapters &&
+                disk.chapters.isNotEmpty()
+            ) {
+                bookCache[disk.book.id] = disk.book
+                chaptersCache[disk.book.id] = disk.chapters
+                chaptersCacheAt[disk.book.id] = disk.savedAtMs
+                detailDescCache[disk.book.id] = disk.chapterOrderDesc
+                if (!disk.isFresh(System.currentTimeMillis()) &&
+                    !pointsSaverApplies(source)
+                ) {
+                    refreshDiskDetailInBackground(book)
+                }
+                return Triple(disk.book, disk.chapters, disk.chapterOrderDesc)
+            }
+            if (!allowNetwork) {
+                throw IllegalStateException("目录还没缓存，打开详情页加载一次")
             }
         }
         countPaidCall(source)
-        // 规范化：正序+index 重编；部分目录保留已知总集数，详情头不跳动
+        // 章节已在源层规范化为正序；这里只补总集数（部分目录保留已知总数，详情头不跳动）
         fun normalize(detail: io.github.aaa0820.audiobook.source.BookDetail): Triple<Book, List<Chapter>, Boolean> {
-            val ordered = if (detail.chapterOrderDesc) {
-                detail.chapters.reversed()
-            } else {
-                detail.chapters
-            }
-            val mapped = ordered.mapIndexed { i, ch -> ch.copy(index = i) }
+            val mapped = detail.chapters
             val full = detail.book.copy(
                 chapterCount = when {
                     !detail.complete -> maxOf(mapped.size, detail.book.chapterCount, book.chapterCount)
@@ -3105,6 +3155,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         bookCache[fullBook.id] = fullBook
         chaptersCache[fullBook.id] = chapters; chaptersCacheAt[fullBook.id] = System.currentTimeMillis()
+        detailDescCache[fullBook.id] = desc
         // 落盘供下次秒开（后台写，不拖慢本次展示）
         viewModelScope.launch(Dispatchers.IO) {
             detailDiskCache.save(
@@ -3112,6 +3163,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         return Triple(fullBook, chapters, desc)
+    }
+
+    /**
+     * 落盘目录过期后的后台刷新（播放链触发）：低优先级拉新目录，
+     * 成功后更新内存/落盘缓存，正在播/正在看这本书时同步播放列表与
+     * 详情目录（只增不减）；失败保留旧缓存不报错、不打断播放。
+     */
+    private fun refreshDiskDetailInBackground(book: Book) {
+        synchronized(diskDetailRefreshing) {
+            if (!diskDetailRefreshing.add(book.id)) return
+        }
+        viewModelScope.launch {
+            try {
+                delay(DETAIL_REFRESH_DELAY_MS)
+                val (fullBook, chapters, desc) = runCatching {
+                    fetchDetail(book, forceNetwork = true, priority = JsPriority.Low)
+                }.getOrNull() ?: return@launch
+                if (chapters.isEmpty()) return@launch
+                if (playerBook?.id == book.id && playerChapters.size < chapters.size) {
+                    playerChapters = chapters
+                }
+                if (detailBook?.id == book.id && detailChapters.size < chapters.size) {
+                    detailBook = fullBook
+                    detailChapters = chapters
+                    detailDescOrder = desc
+                }
+            } finally {
+                synchronized(diskDetailRefreshing) { diskDetailRefreshing.remove(book.id) }
+            }
+        }
     }
 
     /** 加入/移出书架（Room 落盘；加入时带上当前播放断点） */
@@ -3249,6 +3330,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         introGuardKey = null
         introGuardTargetSec = 0
         introGuardResumeAttempts = 0
+        io.github.aaa0820.audiobook.player.PlaybackService.disarmIntroGuard()
     }
 
     /**
@@ -3273,9 +3355,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     controller.positionMs / 1000f,
                     introGuardTargetSec,
                 ) -> {
-                    Log.d(
-                        "AdvanceDiag",
-                        "introGuard done target=$introGuardTargetSec " +
+                    io.github.aaa0820.audiobook.player.DiagLog.log("introGuard done target=$introGuardTargetSec " +
                             "attempts=$introGuardResumeAttempts",
                     )
                     introGuardKey = null
@@ -3287,9 +3367,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ) && nowMs - introGuardLastResumeMs >= 1_000 -> {
                     introGuardResumeAttempts++
                     introGuardLastResumeMs = nowMs
-                    Log.d(
-                        "AdvanceDiag",
-                        "introGuard resume attempt=$introGuardResumeAttempts " +
+                    io.github.aaa0820.audiobook.player.DiagLog.log("introGuard resume attempt=$introGuardResumeAttempts " +
                             "target=$introGuardTargetSec state=${controller.playbackState}",
                     )
                     controller.resume()
@@ -3298,9 +3376,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 elapsedMs >= INTRO_GUARD_WINDOW_MS ||
                     (!controller.playWhenReady &&
                         introGuardResumeAttempts >= INTRO_GUARD_MAX_RESUMES) -> {
-                    Log.d(
-                        "AdvanceDiag",
-                        "introGuard giveUp target=$introGuardTargetSec " +
+                    io.github.aaa0820.audiobook.player.DiagLog.log("introGuard giveUp target=$introGuardTargetSec " +
                             "attempts=$introGuardResumeAttempts elapsedMs=$elapsedMs",
                     )
                     introGuardKey = null
@@ -3342,7 +3418,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         introGuardSinceMs = System.currentTimeMillis()
         introGuardResumeAttempts = 0
         introGuardLastResumeMs = 0L
-        Log.d("AdvanceDiag", "introSeek applied target=$target key=$targetKey")
+        // 服务侧硬守卫同步武装：VM/MediaController 链路断了也能救
+        io.github.aaa0820.audiobook.player.PlaybackService.armIntroGuard(target)
+        io.github.aaa0820.audiobook.player.DiagLog.log("introSeek applied target=$target key=$targetKey")
     }
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
@@ -3385,9 +3463,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (ensureChaptersJob?.isActive == true) return
-        if (!allowPaidFetch && pointsSaverApplies(sourceByKey(book.sourceKey))) return
+        // 付费省积分：落盘/内存缓存照吃（不扣分），只是不走网络拉新目录；
+        // 用户打开目录 sheet 传 allowPaidFetch=true 才允许网络
+        val allowNetwork = allowPaidFetch ||
+            !pointsSaverApplies(sourceByKey(book.sourceKey))
         ensureChaptersJob = viewModelScope.launch {
-            val chapters = runCatching { fetchDetail(book).second }.getOrNull()
+            val chapters = runCatching {
+                fetchDetail(book, allowNetwork = allowNetwork).second
+            }.getOrNull()
             if (!chapters.isNullOrEmpty() && playerBook?.id == book.id &&
                 playerChapters.size < chapters.size
             ) {
@@ -3478,9 +3561,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val staleEnded = System.currentTimeMillis() - lastStartAtMs < 2_500 &&
                         controller.durationMs > 0 &&
                         controller.positionMs < controller.durationMs - 3_000
-                    Log.d(
-                        "AdvanceDiag",
-                        "ENDED idx=${player.chapterIndex} loaded=${playerChapters.size} " +
+                    io.github.aaa0820.audiobook.player.DiagLog.log("ENDED idx=${player.chapterIndex} loaded=${playerChapters.size} " +
                             "known=${playerBook?.chapterCount} stale=$staleEnded " +
                             "key=$mediaKeyLoaded loading=$playerLoading advancing=$advancing " +
                             "sleepEp=${player.sleepEpisodes} pwr=${controller.playWhenReady}",
@@ -3544,7 +3625,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val chapterAudioProvider: suspend (String, Int) -> ChapterAudio? =
         { bookId, chapterIndex -> resolveChapterAudio(bookId, chapterIndex) }
 
+    /**
+     * 在途取址去重（bookId:集:音质 -> Deferred）：详情预取址/预缓冲
+     * 正在解析的集用户点播时直接共享同一次 resolveAudio，不再先取消
+     * 后台任务、排在它后面再解析一遍（源 JS 单线程，两遍就是两倍等待，
+     * 付费源还可能重复扣分）。共享任务挂 viewModelScope，单个调用方
+     * 取消（切集/取消预取调度）不连带取消共享解析。
+     */
+    private val inFlightResolve = mutableMapOf<String, Deferred<ChapterAudio?>>()
+
     private suspend fun resolveChapterAudio(bookId: String, chapterIndex: Int): ChapterAudio? {
+        val key = "$bookId:$chapterIndex:${settings.audioQuality.name}"
+        val priority = currentCoroutineContext()[JsPriority]
+        val deferred = synchronized(inFlightResolve) {
+            inFlightResolve[key] ?: viewModelScope.async(
+                // 继承首个调用方优先级：点播 High 插队，预取 Low 垫底
+                priority ?: JsPriority.Normal,
+            ) {
+                try {
+                    resolveChapterAudioInternal(bookId, chapterIndex)
+                } finally {
+                    synchronized(inFlightResolve) { inFlightResolve.remove(key) }
+                }
+            }.also { inFlightResolve[key] = it }
+        }
+        return deferred.await()
+    }
+
+    private suspend fun resolveChapterAudioInternal(
+        bookId: String,
+        chapterIndex: Int,
+    ): ChapterAudio? {
         val book = bookCache[bookId]
             ?: shelf.firstOrNull { it.key == bookId }?.toBook()
             ?: history.firstOrNull { it.bookKey == bookId }?.toBook()
@@ -3563,7 +3674,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             chapters = pending?.let {
                 runCatching { it.await().second }.getOrNull()
-            } ?: chapters ?: runCatching { fetchDetail(book).second }.getOrNull()
+            } ?: chapters ?: runCatching {
+                fetchDetail(book, minChapters = chapterIndex + 1).second
+            }.getOrNull()
         }
         chapters ?: return null
         val chapter = chapters.getOrNull(chapterIndex) ?: return null
@@ -3616,6 +3729,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (screen != Screen.Player) playerOrigin = screen
         if (!collapseTo(Screen.Player)) screen = Screen.Player
+        val previousPlayerBookId = playerBook?.id
         playerBook = book
         // 同一集已装在播放器里（暂停/播完后重点）：直接 seek+resume，
         // 不重走取址+setMediaItem+prepare 把已缓冲的内存缓冲全丢掉重攒
@@ -3663,6 +3777,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerLoading = true
         scheduleBufferingSpinner()
         playerError = null
+        // 目录同步复用：详情已加载的目录立即进播放列表，播放页目录
+        // sheet 打开即有、不等 startChapter 协程更不重拉（换书才替换，
+        // 同书只增不减防部分前缀把完整目录顶掉）
+        if (!chapters.isNullOrEmpty() &&
+            (previousPlayerBookId != book.id || playerChapters.size < chapters.size)
+        ) {
+            playerChapters = chapters
+            chapters.getOrNull(chapterIndex)?.let { playerChapterTitle = it.title }
+        }
         // 点播立即响应：图标先翻暂停态，取址/缓冲在后台，真等超 450ms 才转圈
         player = player.copy(playing = true)
         launchPlay {
@@ -3676,10 +3799,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 续播集还没补全到/目录未到：等完整目录，不重复拉源
                 pending != null -> runCatching { pending.await().second }.getOrNull()
                     ?: chapters?.takeIf { it.isNotEmpty() }
-                    ?: fetchDetail(book).second
+                    ?: fetchDetail(book, minChapters = chapterIndex + 1).second
                 !chapters.isNullOrEmpty() -> chapters
-                else -> chaptersCache[book.id]?.takeIf { it.isNotEmpty() }
-                    ?: fetchDetail(book).second
+                else -> chaptersCache[book.id]?.takeIf { it.size > chapterIndex }
+                    ?: fetchDetail(book, minChapters = chapterIndex + 1).second
             }
             startChapter(
                 book, resolved, chapterIndex,
@@ -3703,9 +3826,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 已被更新的切集取代：旧集迟到异常（取消被 runCatching 吞掉后
                 // 抛的取址失败等）不许把新集打成暂停/触发换源
                 if (generation != playGeneration) return@launch
-                Log.d(
-                    "AdvanceDiag",
-                    "launchPlay failed idx=${player.chapterIndex} err=${e.message}",
+                io.github.aaa0820.audiobook.player.DiagLog.log("launchPlay failed idx=${player.chapterIndex} err=${e.message}",
                 )
                 playerLoading = false
                 if (controller.playbackState != Player.STATE_BUFFERING) {
@@ -3904,7 +4025,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 省积分：自动换源只去免费源搜，不自动扣付费插件积分
         val (others, _) = PointsSaver.filterAutoCandidates(
             settings.pointsSaver,
-            sources.filter { it.enabled && it.key !in switchTriedSources },
+            sources.filter { it.enabled && !it.isRadio && it.key !in switchTriedSources },
         ) { it.paid }
         if (others.isEmpty()) {
             playerError = errorText
@@ -4161,9 +4282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             paidSource = pointsSaverApplies(sourceByKey(book.sourceKey)),
             alreadyRefreshed = endRefreshKey == key,
         )
-        Log.d(
-            "AdvanceDiag",
-            "refreshAtEnd should=$should target=$targetIndex loaded=${playerChapters.size} " +
+        io.github.aaa0820.audiobook.player.DiagLog.log("refreshAtEnd should=$should target=$targetIndex loaded=${playerChapters.size} " +
                 "known=$knownTotal cacheAgeMs=$cacheAgeMs attempts=${endRefreshAttempts[key] ?: 0}",
         )
         if (!should) return false
@@ -4179,9 +4298,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.getOrNull()
             val chapters = fetched?.second
-            Log.d(
-                "AdvanceDiag",
-                "refreshAtEnd result chapters=${chapters?.size} target=$targetIndex " +
+            io.github.aaa0820.audiobook.player.DiagLog.log("refreshAtEnd result chapters=${chapters?.size} target=$targetIndex " +
                     "state=${controller.playbackState}",
             )
             if (!chapters.isNullOrEmpty() && playerBook?.id == book.id) {
@@ -4272,9 +4389,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val fromIndex = player.chapterIndex
-        Log.d(
-            "AdvanceDiag",
-            "advance fromOutro=$fromOutro idx=$fromIndex loaded=${playerChapters.size} " +
+        io.github.aaa0820.audiobook.player.DiagLog.log("advance fromOutro=$fromOutro idx=$fromIndex loaded=${playerChapters.size} " +
                 "known=${book.chapterCount} sleepEp=${player.sleepEpisodes}",
         )
         val outroSec = effectiveOutroSec()
@@ -4302,7 +4417,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else if (!refreshChaptersThenPlay(book, fromIndex + 1)) {
             // 不刷新就停只剩两种：付费源确定无更多集、或本集已刷新确认过。
             // 明示原因，不再静默暂停让用户以为连播坏了
-            Log.d("AdvanceDiag", "advance stop no-refresh idx=$fromIndex")
+            io.github.aaa0820.audiobook.player.DiagLog.log("advance stop no-refresh idx=$fromIndex")
             advancing = false
             player = player.copy(playing = false, sleepEpisodes = 0)
             controller.pause()
@@ -4493,7 +4608,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 controller.playbackState == Player.STATE_ENDED &&
                 System.currentTimeMillis() - advancingSinceMs > 30_000
             ) {
-                Log.d("AdvanceDiag", "watchdog reset stuck advance idx=${player.chapterIndex}")
+                io.github.aaa0820.audiobook.player.DiagLog.log("watchdog reset stuck advance idx=${player.chapterIndex}")
                 advancing = false
                 playerLoading = false
                 clearBufferingSpinner()
@@ -4840,6 +4955,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 恢复上次进程的下载任务状态（已完成/续下中）
         viewModelScope.launch {
             val states = withContext(Dispatchers.IO) {
+                // 预热地址表/DownloadManager/SimpleCache，首播缓存集不付初始化
+                prefetchManager.warmUp()
                 prefetchManager.currentDownloadStates()
             }
             states.forEach { (key, state) ->
@@ -4859,12 +4976,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun schedulePrefetch() {
         val book = playerBook ?: return
-        // 省积分：付费插件关预缓冲（后面每集预取地址都扣分），下一集手动播再取
-        val paidSaver = pointsSaverApplies(sourceByKey(book.sourceKey))
+        // 省积分：付费插件关预缓冲（后面每集预取地址都扣分），下一集手动播再取；
+        // capabilities.prefetch=false 的源同样禁止预缓存（元气约定，与 download 独立）
+        val source = sourceByKey(book.sourceKey)
+        val prefetchOff = pointsSaverApplies(source) ||
+            source?.prefetchAllowed == false
         prefetchManager.schedule(
             bookId = book.id,
             fromChapter = player.chapterIndex,
-            count = if (paidSaver) 0 else settings.prefetchCount,
+            count = if (prefetchOff) 0 else settings.prefetchCount,
             lastChapterIndex = playerChapters.lastIndex,
             wifiOnly = settings.prefetchWifiOnly,
             // JsPriority.Low 在 PrefetchManager.schedule 调用 provider
@@ -4918,6 +5038,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefetchStates.remove(key)
             prefetchManager.removeDownload(book.id, chapter.index, settings.audioQuality)
             downloadMessage = null
+            return
+        }
+        // capabilities.download=false：该来源不支持下载（与 prefetch 独立，
+        // 禁下载但允许预缓存的源预缓冲照常）；已下载的删除在上面分支不受影响
+        if (sourceByKey(book.sourceKey)?.downloadAllowed == false) {
+            downloadMessage = "该来源不支持下载"
             return
         }
         // 仅 Wi-Fi 下载（设置开关）真拦截：流量下不下载并提示

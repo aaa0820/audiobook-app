@@ -448,7 +448,8 @@ private fun SourceSwitchSheet(
     onManage: () -> Unit,
 ) {
     // 启用的在前（稳定排序，组内保持插件管理页的拖动顺序）
-    val ordered = vm.sources.sortedByDescending { it.enabled }
+    // 电台插件不进听书切源列表（插件管理里仍可见/可删）
+    val ordered = vm.sources.filter { !it.isRadio }.sortedByDescending { it.enabled }
     val currentKey = vm.currentSource?.key
     Dialog(
         onDismissRequest = onClose,

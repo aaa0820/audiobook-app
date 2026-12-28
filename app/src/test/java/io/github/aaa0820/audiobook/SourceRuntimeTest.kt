@@ -188,10 +188,12 @@ class SourceRuntimeTest {
         assertEquals("作者甲", detail.book.author)
         assertEquals("主播乙", detail.book.narrator)
         assertEquals("简介文本", detail.book.intro)
-        // 倒序只标记、保持源顺序；重复 url 去重
+        // 元气规范化：去重后 desc 整体反转、index 0 起重编，产出早→新；
+        // chapterOrderDesc 只保留源声明供详情初始展示
         assertTrue(detail.chapterOrderDesc)
-        assertEquals(listOf("第2集", "第1集"), detail.chapters.map { it.title })
-        assertEquals("https://m.tingshuwang.cc/play/2", detail.chapters[0].url)
+        assertEquals(listOf("第1集", "第2集"), detail.chapters.map { it.title })
+        assertEquals(listOf(0, 1), detail.chapters.map { it.index })
+        assertEquals("https://m.tingshuwang.cc/play/1", detail.chapters[0].url)
         assertEquals(2, detail.book.chapterCount)
     }
 
@@ -422,7 +424,9 @@ class SourceRuntimeTest {
         )
         assertEquals("原书名", detail.book.title)
         assertTrue(detail.chapterOrderDesc)
-        assertEquals(listOf("第2集", "第1集"), detail.chapters.map { it.title })
+        // 去重（c1 只留第一次）→ 反转 → 正序 index
+        assertEquals(listOf("第1集", "第2集"), detail.chapters.map { it.title })
+        assertEquals(listOf(0, 1), detail.chapters.map { it.index })
         assertEquals(600, detail.chapters[1].durationSec)
     }
 

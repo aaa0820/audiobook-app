@@ -82,7 +82,7 @@ interface SourceEngine {
 data class BookDetail(
     val book: Book,
     val chapters: List<Chapter>,
-    /** true = 章节列表是倒序（最新在前），列表保持源顺序，展示顺序由 UI 决定 */
+    /** true = 源声明倒序（最新在前）；chapters 已规范化为早→新，此标记只决定详情初始展示方向 */
     val chapterOrderDesc: Boolean,
     /** false = 部分目录（正序前缀，补全中），只展示不缓存 */
     val complete: Boolean = true,

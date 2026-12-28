@@ -205,8 +205,16 @@ object PrefetchCache {
                 } else {
                     val builder = request.newBuilder()
                     headers?.forEach { (k, v) -> builder.header(k, v) }
-                    if (cookie != null && request.header("Cookie") == null) {
-                        builder.header("Cookie", cookie)
+                    // 元气约定：插件 Cookie 与登录 Cookie 合并、同名登录新值优先
+                    val mergedCookie = io.github.aaa0820.audiobook.data
+                        .mergeCookieHeaders(
+                            headers?.entries
+                                ?.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+                                ?.value ?: request.header("Cookie"),
+                            cookie,
+                        )
+                    if (mergedCookie != null) {
+                        builder.header("Cookie", mergedCookie)
                     }
                     chain.proceed(builder.build())
                 }
@@ -274,8 +282,14 @@ object PrefetchCache {
     }.getOrDefault(emptyList())
 }
 
-/** 部分缓冲免取址门槛：落点后至少已缓存这么多字节才敢先播后补（约 32-64 秒音频） */
-const val PARTIAL_CACHE_MIN_AHEAD_BYTES = 256L * 1024
+/**
+ * 部分缓冲免取址门槛：落点后至少已缓存这么多字节才敢先播后补。
+ * 原 256KB 对低码率源太高：32kbps 播放器攒满 50 秒缓冲也只有约
+ * 200KB，播过的集地址一过期就被判「没缓存」重新走源取址干等几秒
+ * （2026-12-28 用户「缓存过的也要加载几秒」）。64KB 约 8-16 秒音频，
+ * 远超起播门槛 0.35 秒，旧地址真过期播到区间尾有自愈重试兜底。
+ */
+const val PARTIAL_CACHE_MIN_AHEAD_BYTES = 64L * 1024
 
 /**
  * 部分缓冲是否覆盖起播落点：按时长比例估算落点字节（有声书多为恒定码率，
@@ -561,6 +575,16 @@ class PrefetchManager(private val context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * 启动预热（IO 线程调用）：落盘地址表读入、DownloadManager 与
+     * SimpleCache 初始化都提前做，第一次点缓存集不付这笔初始化等待。
+     */
+    fun warmUp() {
+        ensureResolvedLoaded()
+        runCatching { downloadManager.currentDownloads }
+        runCatching { PrefetchCache.getCache(context) }
     }
 
     /** 用户点集取址前取消排队中的预取调度，给当前集取址让 JS 队列 */

@@ -116,6 +116,7 @@ object YqpParser {
         if (modulesArr == null || modulesArr.length() == 0) {
             throw IllegalArgumentException("$path modules 至少要有一个")
         }
+        val meta = manifestMeta(o)
         return YqpManifest(
             id = id,
             name = name,
@@ -129,8 +130,36 @@ object YqpParser {
             updateManifestUrl = o.optString("updateManifestUrl").ifEmpty { null },
             modules = (0 until modulesArr.length()).map { modulesArr.optString(it) },
             rawJson = text,
+            type = meta.type,
+            downloadAllowed = meta.downloadAllowed,
+            prefetchAllowed = meta.prefetchAllowed,
         )
     }
+
+    /** 清单 type + capabilities（元气约定：download/prefetch 未配置默认 true，互相独立） */
+    data class ManifestMeta(
+        val type: String = "book",
+        val downloadAllowed: Boolean = true,
+        val prefetchAllowed: Boolean = true,
+    )
+
+    fun manifestMeta(o: JSONObject): ManifestMeta {
+        val caps = o.optJSONObject("capabilities")
+        return ManifestMeta(
+            type = if (o.optString("type").trim().equals("radio", ignoreCase = true)) {
+                "radio"
+            } else {
+                "book"
+            },
+            downloadAllowed = caps?.optBoolean("download", true) ?: true,
+            prefetchAllowed = caps?.optBoolean("prefetch", true) ?: true,
+        )
+    }
+
+    /** 占位源恢复用：从落盘的清单原文里找回 type/capabilities，包文件丢了也不丢约束 */
+    fun manifestMetaFromJson(rawJson: String): ManifestMeta = runCatching {
+        manifestMeta(JSONObject(rawJson))
+    }.getOrDefault(ManifestMeta())
 
     private fun parseModule(text: String, path: String): YqpModule {
         val o = JSONObject(text)

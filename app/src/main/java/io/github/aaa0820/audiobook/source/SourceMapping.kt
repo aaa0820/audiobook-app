@@ -266,7 +266,9 @@ object SourceMapping {
         val o = parseJsonValue(json) as? JSONObject
             ?: throw IllegalStateException("源详情返回格式不对（不是对象）")
         val chaptersArr = o.optJSONArray("chapters") ?: o.optJSONArray("episodes") ?: JSONArray()
-        val desc = o.optString("chapterOrder") == "desc" ||
+        // 元气约定：JS 用 chapterOrder，运行时兼容 order；大小写不敏感
+        val desc = o.optString("chapterOrder").trim().equals("desc", ignoreCase = true) ||
+            o.optString("order").trim().equals("desc", ignoreCase = true) ||
             optBooleanFlexible(o, "chapterOrderDesc")
         val chapters = mutableListOf<Chapter>()
         for (i in 0 until chaptersArr.length()) {
@@ -342,8 +344,12 @@ object SourceMapping {
     }
 
     /**
-     * 组装详情：字段为空时回填搜索书目原值；章节按 url 去重、上限 20000、重排 index，
-     * 顺序保持源顺序（倒序只标记 chapterOrderDesc，展示由 UI 决定）。
+     * 组装详情（章节规范化的唯一入口，JS/声明式/MusicFree 全走这里）：
+     * 按元气约定先按章节地址去重（重复只留第一次出现）、上限 20000，
+     * 声明 desc 时整体反转，最后重新生成 0 起连续 index 并按正序位置补
+     * 空标题。产出的 chapters 永远是早集→新集，详情/播放列表/自动下一集/
+     * 预缓存/下载/历史共用同一顺序；[chapterOrderDesc] 只保留源声明，
+     * 供详情页决定初始正/倒序展示，切换展示不改数据顺序。
      */
     fun buildDetail(
         sourceKey: String,
@@ -361,13 +367,19 @@ object SourceMapping {
         complete: Boolean = true,
     ): BookDetail {
         val seen = mutableSetOf<String>()
-        val deduped = mutableListOf<Chapter>()
+        val dedupedRaw = mutableListOf<Chapter>()
         for (chapter in chapters) {
-            if (deduped.size >= MAX_CHAPTERS) break
+            if (dedupedRaw.size >= MAX_CHAPTERS) break
             if (chapter.url.isNotEmpty() && !seen.add(chapter.url)) continue
-            deduped += chapter.copy(
-                index = deduped.size,
-                title = chapter.title.ifEmpty { "第${deduped.size + 1}集" },
+            dedupedRaw += chapter
+        }
+        // 去重后再整体反转（desc=新→早，翻成早→新），最后重编 index/补标题：
+        // 空标题的「第N集」必须按正序位置生成，倒序源不能把集号编反
+        val ordered = if (chapterOrderDesc) dedupedRaw.asReversed() else dedupedRaw
+        val deduped = ordered.mapIndexed { i, chapter ->
+            chapter.copy(
+                index = i,
+                title = chapter.title.ifEmpty { "第${i + 1}集" },
             )
         }
         val resolvedCover = cover.ifEmpty { null }?.let { resolveUrl(it, baseUrl) }

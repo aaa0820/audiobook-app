@@ -42,6 +42,42 @@ data class MusicFreeSubscription(
     val lastSyncAt: Long,
 )
 
+/**
+ * Cookie 头合并（元气约定）：插件默认访客 Cookie 与 WebView 登录 Cookie
+ * 合并发送，同名时登录新值优先，访客独有字段保留。
+ * [base] 为插件/请求自带 Cookie 头，[override] 为登录 Cookie 头；
+ * 任一为空返回另一方，两者皆空返回 null。顺序：base 原序（同名换新值），
+ * override 独有字段按其原序追加。无等号的畸形片段原样保留不丢。
+ */
+internal fun mergeCookieHeaders(base: String?, override: String?): String? {
+    fun parse(header: String?): List<Pair<String, String?>> =
+        header?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }?.map { pair ->
+            val eq = pair.indexOf('=')
+            if (eq > 0) pair.substring(0, eq).trim() to pair.substring(eq + 1).trim()
+            else pair to null
+        } ?: emptyList()
+    val basePairs = parse(base)
+    val overridePairs = parse(override)
+    if (overridePairs.isEmpty()) return base?.trim()?.ifEmpty { null }
+    if (basePairs.isEmpty()) return override?.trim()?.ifEmpty { null }
+    val overrideByName = overridePairs.filter { it.second != null }.toMap()
+    val seen = mutableSetOf<String>()
+    val merged = mutableListOf<String>()
+    for ((name, value) in basePairs) {
+        if (value == null) {
+            merged += name
+            continue
+        }
+        if (!seen.add(name)) continue
+        merged += "$name=${overrideByName[name] ?: value}"
+    }
+    for ((name, value) in overridePairs) {
+        if (value == null || !seen.add(name)) continue
+        merged += "$name=$value"
+    }
+    return merged.joinToString("; ").ifEmpty { null }
+}
+
 object SourceData {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null

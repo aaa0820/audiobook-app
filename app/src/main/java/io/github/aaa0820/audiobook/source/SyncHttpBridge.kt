@@ -1,6 +1,6 @@
 package io.github.aaa0820.audiobook.source
 
-import okhttp3.CookieJar
+import okhttp3.Cookie
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * 规则（与元气格式对齐）：
  *  - HTTPS 始终允许；明文 HTTP 只允许模块 allowedHttpHosts 白名单域名
  *  - 模块 headers 作为默认请求头，单次请求 headers 覆盖同名项
- *  - Cookie 按域保存在内存 CookieJar（网页登录后回填，第二阶段接持久化）
+ *  - Cookie 按域持久化；插件访客 Cookie 与登录 Cookie 合并、同名登录优先
  *  - 返回 status / headers / body / finalUrl，脚本侧再 .json() 解析
  */
 data class SyncHttpResponse(
@@ -112,19 +112,37 @@ class SyncHttpBridge(
             check(!isMain) { "源同步网络不能在主线程执行，调用方须切到 IO 线程" }
         }
 
-        /** 全源共享一个 client：连接池复用，Cookie 按域持久化（SourceData 加密落盘，
-         *  网页登录回填的 Cookie 重启后仍在，源请求自动带） */
+        /**
+         * 全源共享一个 client：连接池复用，Cookie 按域持久化（SourceData
+         * 加密落盘，网页登录回填的 Cookie 重启后仍在，源请求自动带）。
+         * 不用 OkHttp CookieJar：它会整头替换插件自带的访客 Cookie；
+         * 元气约定是合并两组、同名登录新值优先。用网络拦截器在每一跳
+         * （含重定向）合并，并把响应 Set-Cookie 回存 SourceData。
+         */
         val sharedClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
-            .cookieJar(object : CookieJar {
-                override fun saveFromResponse(url: HttpUrl, cookies: List<okhttp3.Cookie>) {
-                    io.github.aaa0820.audiobook.data.SourceData.saveCookies(cookies)
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val loginCookie = io.github.aaa0820.audiobook.data.SourceData
+                    .cookiesFor(request.url)
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString("; ") { "${it.name}=${it.value}" }
+                val merged = io.github.aaa0820.audiobook.data.mergeCookieHeaders(
+                    request.header("Cookie"), loginCookie,
+                )
+                val effective = if (merged == null || merged == request.header("Cookie")) {
+                    request
+                } else {
+                    request.newBuilder().header("Cookie", merged).build()
                 }
-
-                override fun loadForRequest(url: HttpUrl): List<okhttp3.Cookie> =
-                    io.github.aaa0820.audiobook.data.SourceData.cookiesFor(url)
-            })
+                val response = chain.proceed(effective)
+                val setCookies = Cookie.parseAll(request.url, response.headers)
+                if (setCookies.isNotEmpty()) {
+                    io.github.aaa0820.audiobook.data.SourceData.saveCookies(setCookies)
+                }
+                response
+            }
             .build()
     }
 }

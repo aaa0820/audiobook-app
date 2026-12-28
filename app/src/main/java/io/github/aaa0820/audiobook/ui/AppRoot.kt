@@ -132,6 +132,7 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.Level -> LevelScreen(vm, padding)
                 Screen.Achievement -> AchievementScreen(vm, padding)
                 Screen.SourceLogin -> SourceLoginScreen(vm, padding)
+                Screen.DiagLog -> DiagLogScreen(vm, padding)
             }
         }
         if (showChrome) {

@@ -107,12 +107,12 @@ fun outroTriggerReady(
  * 死磕；真出声且位置到落点即守卫完成。用户点暂停/手动 seek/
  * 定时/拔耳机走 cancelPendingIntroSeek 清守卫，不会被顶起来。
  */
-const val INTRO_GUARD_WINDOW_MS = 30_000L
-const val INTRO_GUARD_MAX_RESUMES = 3
+const val INTRO_GUARD_WINDOW_MS = 90_000L
+const val INTRO_GUARD_MAX_RESUMES = 20
 
 /** 守卫完成：真出声且位置已到落点附近 */
 fun introGuardDone(isPlaying: Boolean, positionSec: Float, targetSec: Int): Boolean =
-    isPlaying && positionSec >= targetSec - 2f
+    isPlaying && positionSec >= targetSec + 5f
 
 /** 守卫窗内被打停：该自动恢复播放 */
 fun introGuardShouldResume(

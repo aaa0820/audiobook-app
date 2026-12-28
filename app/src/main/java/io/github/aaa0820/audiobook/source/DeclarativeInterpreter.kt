@@ -355,7 +355,7 @@ object DeclarativeInterpreter {
                 )
                 emitFirstBatch(
                     sourceKey, sourceName, baseUrl, original, chapters,
-                    items.length(), chaptersMapping.optString("order") == "desc", onPartial,
+                    items.length(), chaptersMapping.optString("order").trim().equals("desc", ignoreCase = true), onPartial,
                 )
             }
         }
@@ -374,7 +374,7 @@ object DeclarativeInterpreter {
             },
             description = rootField("description"),
             chapters = chapters,
-            chapterOrderDesc = chaptersMapping.optString("order") == "desc",
+            chapterOrderDesc = chaptersMapping.optString("order").trim().equals("desc", ignoreCase = true),
         )
     }
 
@@ -449,7 +449,7 @@ object DeclarativeInterpreter {
                 )
                 emitFirstBatch(
                     sourceKey, sourceName, baseUrl, original, chapters,
-                    scopes.size, chaptersMapping.optString("order") == "desc", onPartial,
+                    scopes.size, chaptersMapping.optString("order").trim().equals("desc", ignoreCase = true), onPartial,
                 )
             }
         }
@@ -468,7 +468,7 @@ object DeclarativeInterpreter {
             },
             description = rootField("description"),
             chapters = chapters,
-            chapterOrderDesc = chaptersMapping.optString("order") == "desc",
+            chapterOrderDesc = chaptersMapping.optString("order").trim().equals("desc", ignoreCase = true),
         )
     }
 

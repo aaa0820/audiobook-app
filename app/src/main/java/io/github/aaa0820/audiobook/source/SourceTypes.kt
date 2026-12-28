@@ -18,7 +18,15 @@ data class YqpManifest(
     val updateManifestUrl: String?,
     val modules: List<String>,
     val rawJson: String,
-)
+    /** 元气清单 type：book（默认）/ radio。电台插件不进听书搜索/发现/换源链路 */
+    val type: String = "book",
+    /** capabilities.download：false 时用户点下载提示不支持（与 prefetch 独立） */
+    val downloadAllowed: Boolean = true,
+    /** capabilities.prefetch：false 时播放器不得预缓存该源章节（与 download 独立） */
+    val prefetchAllowed: Boolean = true,
+) {
+    val isRadio: Boolean get() = type == "radio"
+}
 
 data class DiscoverCategory(val id: String, val name: String)
 
@@ -148,4 +156,13 @@ data class InstalledSource(
     val paidOverride: Int = -1,
     /** 用户拖动排序（越小越靠前，Room sources.sortOrder 落盘） */
     val sortOrder: Int = 0,
-)
+) {
+    /** 电台插件（type=radio）：本 App 无电台页，不参与听书链路，只在插件管理里可见/可删 */
+    val isRadio: Boolean get() = manifest.isRadio
+
+    /** capabilities.prefetch=false 的源禁止预缓存（默认 true） */
+    val prefetchAllowed: Boolean get() = manifest.prefetchAllowed
+
+    /** capabilities.download=false 的源禁止手动下载（默认 true，与 prefetch 独立） */
+    val downloadAllowed: Boolean get() = manifest.downloadAllowed
+}
