@@ -378,7 +378,7 @@ private fun AggSearchPane(
             }
         }
     val groups = vm.aggGroups
-    // derivedStateOf 读 SnapshotStateList：组数据变才重算；旧 remember(groups.toList())
+    // derivedStateOf 读 SnapshotStateList：组数据变才重算；旧写法把 groups
     // 每重组 toList 一份并逐本 equals 比较，聚合流式回填时整表反复比
     val visibleByKey by remember(exactOnly, kw) {
         derivedStateOf { groups.associate { it.sourceKey to visibleBooks(it) } }
