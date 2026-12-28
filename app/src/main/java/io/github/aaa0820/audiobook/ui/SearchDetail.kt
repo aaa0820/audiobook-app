@@ -1657,7 +1657,7 @@ private fun DetailSwitchSheet(
                             val switching = switchingKey == candidate.sourceKey
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(Palette.Surface2)
                                     .clickable(enabled = switchingKey == null) {
                                         onSelect(candidate)
