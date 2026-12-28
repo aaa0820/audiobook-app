@@ -58,33 +58,6 @@ import kotlinx.coroutines.launch
  * PlayerController 在 MediaItem 的 extras 里传，加载时注入 OkHttp 数据源。
  */
 class PlaybackService : MediaSessionService() {
-    companion object {
-        /**
-         * 跳片头服务侧硬守卫（2026-12-28 v1.0.116 第363集落点00:23
-         * 仍暂停，VM 侧守卫没救回）：VM 经 MediaController 异步 resume，
-         * 链路断/焦点被抢时救不回。服务直连 ExoPlayer：守卫窗内
-         * playWhenReady 被打停（非集尾）立即强制 play() 并记录 reason
-         * （1用户/2焦点丢失/3拔耳机/4远程/5集尾/6抑制过久），
-         * 真出声且位置越过落点+5秒才解除——落点瞬间短暂 isPlaying
-         * 不许提前解除（旧守卫疑似因此失效）。用户主动暂停走 VM
-         * cancelPendingIntroSeek 先 disarm，不会被顶起；通知栏暂停
-         * 在守卫窗内会被恢复一次，出声后暂停正常。
-         */
-        @Volatile var introGuardUntilMs: Long = 0L
-        @Volatile var introGuardTargetSec: Int = 0
-        @Volatile var introGuardResumes: Int = 0
-
-        fun armIntroGuard(targetSec: Int) {
-            introGuardTargetSec = targetSec
-            introGuardResumes = 0
-            introGuardUntilMs = System.currentTimeMillis() + INTRO_GUARD_WINDOW_MS
-        }
-
-        fun disarmIntroGuard() {
-            introGuardUntilMs = 0L
-            introGuardTargetSec = 0
-        }
-    }
 
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
@@ -389,6 +362,31 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        /**
+         * 跳片头服务侧硬守卫（2026-12-28 v1.0.116 第363集落点00:23
+         * 仍暂停，VM 侧守卫没救回）：VM 经 MediaController 异步 resume，
+         * 链路断/焦点被抢时救不回。服务直连 ExoPlayer：守卫窗内
+         * playWhenReady 被打停（非集尾）立即强制 play() 并记录 reason
+         * （1用户/2焦点丢失/3拔耳机/4远程/5集尾/6抑制过久），
+         * 真出声且位置越过落点+5秒才解除——落点瞬间短暂 isPlaying
+         * 不许提前解除（旧守卫疑似因此失效）。用户主动暂停走 VM
+         * cancelPendingIntroSeek 先 disarm，不会被顶起；通知栏暂停
+         * 在守卫窗内会被恢复一次，出声后暂停正常。
+         */
+        @Volatile var introGuardUntilMs: Long = 0L
+        @Volatile var introGuardTargetSec: Int = 0
+        @Volatile var introGuardResumes: Int = 0
+
+        fun armIntroGuard(targetSec: Int) {
+            introGuardTargetSec = targetSec
+            introGuardResumes = 0
+            introGuardUntilMs = System.currentTimeMillis() + INTRO_GUARD_WINDOW_MS
+        }
+
+        fun disarmIntroGuard() {
+            introGuardUntilMs = 0L
+            introGuardTargetSec = 0
+        }
         const val ACTION_PREV_CHAPTER = "io.github.aaa0820.audiobook.PREV_CHAPTER"
         const val ACTION_NEXT_CHAPTER = "io.github.aaa0820.audiobook.NEXT_CHAPTER"
         const val ACTION_SEEK_BACK_15 = "io.github.aaa0820.audiobook.SEEK_BACK_15"
