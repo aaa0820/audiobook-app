@@ -5,15 +5,16 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 详情页手动换源入口已于 2026-12-25 按用户指令删除，
- * 原手动换源断言作废；自动换源保留的断言见 DetailManualSwitchRemovedTest。
- * 本文件保留占位覆盖远程旧版（快照推送不能删文件）。
+ * 详情换源入口位置（2026-12-28 用户）：源名标签上点换源，
+ * 右上胶囊去掉不重复；弹层/保进度断言见 DetailManualSwitchRemovedTest。
  */
 class DetailSwitchTest {
-    @Test fun manualSwitchEntryRemoved() {
+    @Test fun switchEntryOnSourceTagOnly() {
         val detail = File(
             "src/main/java/io/github/aaa0820/audiobook/ui/SearchDetail.kt",
         ).readText()
-        assertTrue(!detail.contains("contentDescription = \"换源\""))
+        assertTrue(detail.contains("SourceSwitchChip(book.sourceName)"))
+        // 全页只有一个换源入口图标（源名标签内），右上胶囊已删
+        assertTrue(detail.split("contentDescription = \"换源\"").size == 2)
     }
 }

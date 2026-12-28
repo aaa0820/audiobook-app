@@ -7,6 +7,12 @@ import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.border
@@ -131,7 +137,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                         ) {
                             Text(
                                 if (all) "$label · ${vm.sources.count { it.enabled && !(vm.settings.pointsSaver && it.paid) }} 个" else label,
-                                color = if (selected) Color.White else Palette.Text2,
+                                color = if (selected) Palette.OnPrimary else Palette.Text2,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             )
@@ -171,7 +177,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                             .clickable { vm.goImportSource() }
                             .padding(horizontal = 26.dp, vertical = 10.dp),
                     ) {
-                        Text("去导入插件", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("去导入插件", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -282,7 +288,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                                             }
                                             .padding(horizontal = 26.dp, vertical = 10.dp),
                                     ) {
-                                        Text("去填 API Key", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("去填 API Key", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     Spacer(Modifier.height(10.dp))
                                 }
@@ -292,7 +298,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                                         .clickable { vm.search(vm.searchedKeyword) }
                                         .padding(horizontal = 26.dp, vertical = 10.dp),
                                 ) {
-                                    Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("重试", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -465,7 +471,7 @@ private fun AggSearchPane(
                                         }
                                         .padding(horizontal = 26.dp, vertical = 10.dp),
                                 ) {
-                                    Text("去填 API Key", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("去填 API Key", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -616,6 +622,40 @@ private fun DetailTagChip(text: String, bg: Color, fg: Color) {
     }
 }
 
+/**
+ * 源名标签兼换源入口：一颗胶囊「源名 ⇄ 换源」，点开换源弹层。
+ * 源名为空时只显「⇄ 换源」，入口不丢；右上不再另放胶囊（不重复）。
+ */
+@Composable
+private fun SourceSwitchChip(sourceName: String, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(7.dp))
+            .background(Palette.DetailSourceChipBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sourceName.isNotBlank()) {
+            Text(
+                sourceName, color = Palette.DetailSourceChipFg, fontSize = 11.sp,
+                maxLines = 1, softWrap = false,
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        Icon(
+            Icons.Rounded.SwapHoriz,
+            contentDescription = "换源",
+            tint = Palette.DetailSourceChipFg,
+            modifier = Modifier.size(13.dp),
+        )
+        Spacer(Modifier.width(2.dp))
+        Text(
+            "换源", color = Palette.DetailSourceChipFg, fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+        )
+    }
+}
+
 // 深色标签照参考图采样：棕底#3E3428+米字#E1CAAA；浅色走米白金色调
 private fun detailChipBg(): Color = Palette.DetailChipBg
 private fun detailChipFg(): Color = Palette.DetailChipFg
@@ -652,7 +692,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         return
     }
-    val shelfItem = vm.shelf.firstOrNull { it.key == book.id }
+    val shelfItem = vm.shelf.firstOrNull { it.key == book.id || it.key == book.coverKey }
     // 喜马源详情才有订阅按钮；进页实时核订阅状态
     val ximalayaAlbumId = vm.ximalayaAlbumId(book)
     LaunchedEffect(book.id, vm.ximalayaAccount.loggedIn) {
@@ -679,7 +719,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         isCurrent = vm.player.bookId == book.id,
         currentPlaying = vm.player.bookId == book.id && vm.player.playing,
         currentChapterIndex = vm.player.chapterIndex,
-        downloadMessage = vm.downloadMessage,
+        downloadMessage = vm.detailSwitchMessage ?: vm.downloadMessage,
         onBack = { vm.goBack() },
         onRetry = { vm.retryDetail() },
         onToggleOrder = { vm.detailDescOrder = !vm.detailDescOrder },
@@ -689,6 +729,13 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         subscribeBusy = ximalayaAlbumId != null && vm.ximalayaSubBusyAlbum == ximalayaAlbumId,
         onSubscribe = { vm.subscribeDetail(book) },
         onUnsubscribe = { vm.unsubscribeDetail(book) },
+        switchCandidates = vm.detailSwitchCandidates,
+        switchLoading = vm.detailSwitchLoading,
+        switchError = vm.detailSwitchError,
+        switchNote = vm.detailSwitchNote,
+        switchingKey = vm.detailSwitchingKey,
+        onOpenSwitch = { vm.openDetailSwitch() },
+        onSelectSwitch = { vm.selectDetailSwitch(it) },
         onPlay = { idx, pos, chs -> vm.playBook(book, idx, pos, chs) },
         onToggleDownload = { ch -> vm.toggleDownload(book, ch) },
         isDownloaded = { idx -> vm.isDownloaded(book.id, idx) },
@@ -733,6 +780,14 @@ fun DetailContent(
     subscribeBusy: Boolean = false,
     onSubscribe: () -> Unit = {},
     onUnsubscribe: () -> Unit = {},
+    /** 详情换源（2026-12-28 用户重新要加）：其他源同名书候选 */
+    switchCandidates: List<DetailSwitchCandidate> = emptyList(),
+    switchLoading: Boolean = false,
+    switchError: String? = null,
+    switchNote: String? = null,
+    switchingKey: String? = null,
+    onOpenSwitch: () -> Unit = {},
+    onSelectSwitch: (DetailSwitchCandidate) -> Unit = {},
     onPlay: (Int, Int, List<Chapter>?) -> Unit = { _, _, _ -> },
     onToggleDownload: (Chapter) -> Unit = {},
     isDownloaded: (Int) -> Boolean = { false },
@@ -741,6 +796,11 @@ fun DetailContent(
 ) {
     var introExpanded by remember(book.id) { mutableStateOf(false) }
     var confirmUnsubscribe by remember(book.id) { mutableStateOf(false) }
+    var showSwitchSheet by remember(book.id) { mutableStateOf(false) }
+    // 选集区间（2026-12-28 参考图）：大目录按 100 集分段快速定位；
+    // 目录还没补全到所选段时先记 pending，补到那集自动滚过去
+    var showRangeSheet by remember(book.id) { mutableStateOf(false) }
+    var pendingRange by remember(book.id) { mutableStateOf<EpisodeRange?>(null) }
     // 大目录首帧性能：shown 只算一次；首批 60 行（约 7 屏）先出，
     // 其后每 16ms +600 补齐，5329 集约 9 批/144ms 全量可滚（旧 200/+400/32ms 约 13 批/416ms）
     val shown = remember(chapters, descOrder) {
@@ -755,7 +815,9 @@ fun DetailContent(
     }
     // 取色只跑一遍派生头图/点缀两色：原来两遍 Coil+Palette+动画每帧重组整页
     val baseColor = rememberCoverBaseColor(book)
-    val accentColor = darkenForContrast(baseColor, 0.18f)
+    // 纯白主题底栏别加深（2026-12-28 用户）：封面深色压暗后近纯黑，纯白下走金色
+    val accentColor = if (Palette.isPureWhite) Palette.HomeGold
+    else darkenForContrast(baseColor, 0.18f)
     // 详情页照 ts-agk 图：标签只拼真数据（源名/分类/付费状态/题材），没有不编造
     val paidTag = when (book.paidState) {
         "paid" -> "付费"; "vip" -> "VIP"; "vipFree" -> "VIP免费"; "free" -> "免费"; else -> null
@@ -798,6 +860,18 @@ fun DetailContent(
             locatedChapter = true
             locatedHeaderItems = headerItems
         }
+    }
+
+    // 选集区间定位：目标段首集已加载就滚到它（倒序时滚到该段在显示序的首行=段尾集），
+    // 还没补全（部分目录）就等 chapters 增长到覆盖目标再滚，不丢定位
+    LaunchedEffect(pendingRange, chapters.size, descOrder, headerItems) {
+        val range = pendingRange ?: return@LaunchedEffect
+        val targetChapter = if (descOrder) range.endIndex else range.startIndex
+        if (targetChapter !in chapters.indices) return@LaunchedEffect
+        val posInShown = if (descOrder) chapters.lastIndex - targetChapter else targetChapter
+        if (revealCount <= posInShown) revealCount = minOf(posInShown + 60, shown.size)
+        listState.scrollToItem(headerItems + posInShown)
+        pendingRange = null
     }
 
     Box(Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg)) {
@@ -853,12 +927,12 @@ fun DetailContent(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (book.sourceName.isNotBlank()) {
-                                    DetailTagChip(
-                                        book.sourceName,
-                                        bg = Palette.DetailSourceChipBg,
-                                        fg = Palette.DetailSourceChipFg,
-                                    )
+                                // 换源入口在源名标签上（2026-12-28 用户：放到源名
+                                // 标签那里，右上胶囊去掉不重复）：点「源名 ⇄ 换源」
+                                // 开弹层列其他源同名书，切换保留集数/秒数进度
+                                SourceSwitchChip(book.sourceName) {
+                                    showSwitchSheet = true
+                                    onOpenSwitch()
                                 }
                                 if (book.category.isNotBlank()) {
                                     DetailTagChip(book.category, detailChipBg(), detailChipFg())
@@ -968,18 +1042,36 @@ fun DetailContent(
                         Text(
                             "章节列表 (${episodeCount}集)",
                             color = Palette.Text,
-                            fontSize = 18.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            "刷新", color = Palette.Text2, fontSize = 13.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                        // 选集区间（2026-12-28 参考图）：>100 集才出，点开按
+                        // 1-100/101-200… 分段快速定位；刷新收成图标给它让位
+                        if (showEpisodeRangeEntry(episodeCount)) {
+                            EpisodeRangeCapsule(
+                                bg = Palette.Surface2,
+                                fg = Palette.HomeGoldText,
+                            ) { showRangeSheet = true }
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(Palette.Surface2)
                                 .clickable { onRetry() }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
+                                .padding(7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "刷新目录",
+                                tint = Palette.Text2,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
                         Row(
                             Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(
@@ -1049,7 +1141,7 @@ fun DetailContent(
                                 .clickable { onRetry() }
                                 .padding(horizontal = 26.dp, vertical = 10.dp),
                         ) {
-                            Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("重试", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1164,7 +1256,7 @@ fun DetailContent(
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (subscribed) Palette.Surface2 else accentColor,
-                            contentColor = if (subscribed) Palette.Text else Color.White,
+                            contentColor = if (subscribed) Palette.Text else Palette.OnPrimary,
                         ),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                     ) {
@@ -1199,7 +1291,10 @@ fun DetailContent(
                     modifier = Modifier.weight(1.12f).height(50.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = Palette.OnPrimary,
+                    ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
@@ -1212,6 +1307,40 @@ fun DetailContent(
                 }
             }
         }
+    }
+
+    if (showSwitchSheet) {
+        DetailSwitchSheet(
+            currentSourceName = book.sourceName,
+            resumeChapterIndex = resumeChapterIndex,
+            candidates = switchCandidates,
+            loading = switchLoading,
+            error = switchError,
+            note = switchNote,
+            switchingKey = switchingKey,
+            onDismiss = { showSwitchSheet = false },
+            onSelect = { candidate ->
+                onSelectSwitch(candidate)
+            },
+        )
+        // 切换成功书 id 变了（remember(book.id) 重置 showSwitchSheet），弹层自动关
+    }
+
+    if (showRangeSheet) {
+        EpisodeRangeSheet(
+            total = episodeCount,
+            currentChapterIndex = when {
+                isCurrent -> currentChapterIndex
+                hasResume -> resumeChapterIndex
+                else -> -1
+            },
+            onDismiss = { showRangeSheet = false },
+            onPick = { range ->
+                showRangeSheet = false
+                // 先记 pending，LaunchedEffect 统一滚（已加载立即滚、未补全等补到）
+                pendingRange = range
+            },
+        )
     }
 
     if (confirmUnsubscribe) {
@@ -1229,6 +1358,61 @@ fun DetailContent(
                 TextButton(onClick = { confirmUnsubscribe = false }) { Text("保留") }
             },
         )
+    }
+}
+
+/**
+ * 选集区间弹层（详情页）：按 100 集分段网格，当前/上次听到所在段高亮，
+ * 点段关弹层并滚动定位到该段首集（见 DetailContent pendingRange）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EpisodeRangeSheet(
+    total: Int,
+    currentChapterIndex: Int,
+    onDismiss: () -> Unit,
+    onPick: (EpisodeRange) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(),
+        containerColor = Palette.Surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = {
+            Box(
+                Modifier.padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Palette.Outline),
+            )
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Text(
+                "选集区间", color = Palette.Text, fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "共 $total 集 · 每 100 集一段，点区间定位到该段首集",
+                color = Palette.Muted, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(14.dp))
+            EpisodeRangeGrid(
+                total = total,
+                currentChapterIndex = currentChapterIndex,
+                chipBg = Palette.Surface2,
+                chipFg = Palette.Text2,
+                activeBg = Palette.Primary,
+                activeFg = Palette.OnPrimary,
+                onPick = onPick,
+                modifier = Modifier.height(340.dp),
+            )
+        }
     }
 }
 
@@ -1394,4 +1578,156 @@ private fun ChapterRow(
 internal fun darken(color: Color, amount: Float): Color {
     val f = 1f - amount.coerceIn(0f, 1f)
     return Color(color.red * f, color.green * f, color.blue * f, color.alpha)
+}
+
+/**
+ * 详情换源弹层（2026-12-28 用户「加个换源」）：列其他源同名书，
+ * 点选切换并保留集数/秒数进度。浅色底（纯白主题不留黑块），
+ * 付费源标「付费源」，省积分跳过数在副文案明示。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailSwitchSheet(
+    currentSourceName: String,
+    resumeChapterIndex: Int,
+    candidates: List<DetailSwitchCandidate>,
+    loading: Boolean,
+    error: String?,
+    note: String?,
+    switchingKey: String?,
+    onDismiss: () -> Unit,
+    onSelect: (DetailSwitchCandidate) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(),
+        containerColor = Palette.Surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = {
+            Box(
+                Modifier.padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Palette.Outline),
+            )
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Text(
+                "换源", color = Palette.Text, fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "当前源「$currentSourceName」· 切换后保留第 ${resumeChapterIndex + 1} 集进度" +
+                    (note?.let { " · $it" } ?: ""),
+                color = Palette.Muted, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(14.dp))
+            when {
+                loading -> Row(
+                    Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        color = Palette.HomeGoldText,
+                        modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("正在找其他源同名书…", color = Palette.Text2, fontSize = 14.sp)
+                }
+                candidates.isEmpty() -> Text(
+                    error ?: "其他源没找到同名书",
+                    color = Palette.Muted, fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                    textAlign = TextAlign.Center,
+                )
+                else -> {
+                    if (error != null) {
+                        Text(error, color = Palette.Danger, fontSize = 13.sp)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
+                        items(candidates, key = { it.sourceKey }) { candidate ->
+                            val switching = switchingKey == candidate.sourceKey
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Palette.Surface2)
+                                    .clickable(enabled = switchingKey == null) {
+                                        onSelect(candidate)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Cover(
+                                    candidate.book, 44.dp, 60.dp,
+                                    titleSize = 11, cornerRadius = 8.dp,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            candidate.sourceName,
+                                            color = Palette.Text, fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (candidate.paid) {
+                                            Spacer(Modifier.width(6.dp))
+                                            DetailTagChip(
+                                                "付费源",
+                                                bg = Palette.BadgeVipBg,
+                                                fg = Palette.HomeBadgeVip,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    val sub = listOf(
+                                        cleanBookTitle(candidate.book.title),
+                                        candidate.book.narrator,
+                                        candidate.book.author,
+                                    ).filter { it.isNotBlank() }
+                                        .distinct().joinToString(" · ")
+                                    Text(
+                                        sub, color = Palette.Text2, fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (candidate.book.chapterCount > 0) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            "${candidate.book.chapterCount}集",
+                                            color = Palette.Muted, fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                                if (switching) {
+                                    CircularProgressIndicator(
+                                        color = Palette.HomeGoldText,
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "切换到${candidate.sourceName}",
+                                        tint = Palette.Muted,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

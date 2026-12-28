@@ -74,6 +74,11 @@ class DarkThemeTest {
             assertTrue(Palette.isPureWhite)
             assertTrue(!Palette.isDark)
             assertTrue("纯白默认文字应为深色", (seen?.red ?: 1f) < 0.3f)
+            // 全部浅色（2026-12-28 用户）：主色/金色浅金，按钮字深金保对比
+            assertTrue("纯白主色应为浅色", Palette.Primary.red > 0.85f)
+            assertTrue("纯白金色应为浅色", Palette.HomeGold.red > 0.85f)
+            assertTrue("纯白按钮字应为深金", Palette.OnPrimary.red < 0.5f)
+            assertTrue("纯白次层应为浅色", Palette.Surface2.red > 0.9f)
         }
         // 播放页纯白接线：白底+深字前景+动态背景关闭；前景走 Palette.Text
         // （纯白档即 0xFF1A1A1A，见 Theme.apply），不写死颜色（StyleConsistencyTest 守卫）
@@ -85,6 +90,12 @@ class DarkThemeTest {
         // 设置入口有纯白档
         val profile = File("src/main/java/io/github/aaa0820/audiobook/ui/ProfileScreen.kt").readText()
         assertTrue(profile.contains("ThemeMode.PureWhite -> \"纯白\""))
+        // 纯白不留黑块：播放页轻提示/选中芯片浅色，换源弹层浅底
+        assertTrue(player.contains("if (Palette.isPureWhite) Palette.Surface2"))
+        assertTrue(player.contains("activeColor: Color = if (Palette.isPureWhite) Palette.Primary"))
+        val detail = File("src/main/java/io/github/aaa0820/audiobook/ui/SearchDetail.kt").readText()
+        assertTrue(detail.contains("containerColor = Palette.Surface"))
+        assertTrue(detail.contains("contentColor = Palette.OnPrimary"))
     }
 
     @Test

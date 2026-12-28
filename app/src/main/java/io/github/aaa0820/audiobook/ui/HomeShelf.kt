@@ -321,7 +321,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                             .padding(horizontal = 26.dp, vertical = 10.dp),
                     ) {
                         Text(
-                            "加载首页", color = Color.White,
+                            "加载首页", color = Palette.OnPrimary,
                             fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -357,7 +357,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                                 .clickable { vm.retryHome() }
                                 .padding(horizontal = 26.dp, vertical = 10.dp),
                         ) {
-                            Text("重试", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("重试", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -461,7 +461,10 @@ private fun SourceSwitchSheet(
         // 全屏变暗背景：点空白关闭，面板贴左浮在源胶囊下方（用户「靠左」）
         Box(
             Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(
+                    if (Palette.isPureWhite) Color.White.copy(alpha = 0.55f)
+                    else Color.Black.copy(alpha = 0.45f),
+                )
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -615,7 +618,7 @@ private fun SourceSwitchRow(
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
                             Text(
-                                "当前", color = Color.White,
+                                "当前", color = Palette.OnPrimary,
                                 fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                                 lineHeight = 13.sp,
                             )
@@ -640,7 +643,7 @@ private fun SourceSwitchRow(
                 ) {
                     Icon(
                         Icons.Rounded.Check, contentDescription = "当前源",
-                        tint = Color.White, modifier = Modifier.size(13.dp),
+                        tint = Palette.OnPrimary, modifier = Modifier.size(13.dp),
                     )
                 }
             } else {
@@ -867,7 +870,7 @@ private fun HomeEmptyState(title: String, desc: String, onImport: () -> Unit) {
                 .clickable(onClick = onImport)
                 .padding(horizontal = 28.dp, vertical = 11.dp),
         ) {
-            Text("去导入插件", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("去导入插件", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

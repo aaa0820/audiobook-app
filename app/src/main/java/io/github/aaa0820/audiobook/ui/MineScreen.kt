@@ -395,7 +395,7 @@ private fun MineAvatar(nickname: String, avatarFile: java.io.File?) {
         ) {
             Icon(
                 Icons.Rounded.PhotoCamera, contentDescription = null,
-                tint = Color.White, modifier = Modifier.size(10.dp),
+                tint = Palette.OnPrimary, modifier = Modifier.size(10.dp),
             )
         }
     }

@@ -53,6 +53,9 @@ object Palette {
         private set
     var Primary by mutableStateOf(Color(0xFFC79A4B))
         private set
+    /** 主色按钮上的字/图标：纯白主题主色改浅金后用深金字保对比，其余白字 */
+    var OnPrimary by mutableStateOf(Color.White)
+        private set
     var PrimaryContainer by mutableStateOf(Color(0xFFF6ECD7))
         private set
     var Outline by mutableStateOf(Color(0xFFE9E0CE))
@@ -139,8 +142,10 @@ object Palette {
             Text = Color(0xFF1A1A1A)
             Text2 = Color(0xFF595959)
             Muted = Color(0xFF8A8A8A)
-            Primary = Color(0xFFC79A4B)
-            PrimaryContainer = Color(0xFFF2F2F2)
+            // 全部浅色（2026-12-28 用户）：主色浅金，不留深色块，字走 OnPrimary 深金
+            Primary = Color(0xFFE6CF9E)
+            OnPrimary = Color(0xFF6B5210)
+            PrimaryContainer = Color(0xFFF7F0DE)
             Outline = Color(0xFFE5E5E5)
             DetailChipBg = Color(0xFFF2F2F2)
             DetailChipFg = Color(0xFF9A7422)
@@ -150,10 +155,10 @@ object Palette {
             BadgeFreeBg = Color(0xFFE2F5EC)
             BadgeFreeFg = Color(0xFF159A6C)
             HomeBg = Color(0xFFFFFFFF)
-            HomeGold = Color(0xFFC79A4B)
-            HomeGoldLight = Color(0xFFDCBE82)
-            HomeGoldText = Color(0xFF9A7422)
-            HomeGoldSoft = Color(0xFFF2F2F2)
+            HomeGold = Color(0xFFE6CF9E)
+            HomeGoldLight = Color(0xFFEFDDB4)
+            HomeGoldText = Color(0xFF8A6414)
+            HomeGoldSoft = Color(0xFFF7F0DE)
             HomeOutline = Color(0xFFE5E5E5)
         } else if (dark) {
             Bg = Color(0xFF161618)
@@ -163,6 +168,7 @@ object Palette {
             Text2 = Color(0xFFA39E96)
             Muted = Color(0xFF94876F)
             Primary = Color(0xFFC79A4B)
+            OnPrimary = Color.White
             PrimaryContainer = Color(0xFF38301D)
             Outline = Color(0xFF38332A)
             DetailChipBg = Color(0xFF3E3428)
@@ -186,6 +192,7 @@ object Palette {
             Text2 = Color(0xFF6B5F4B)
             Muted = Color(0xFFA2937A)
             Primary = Color(0xFFC79A4B)
+            OnPrimary = Color.White
             PrimaryContainer = Color(0xFFF6ECD7)
             Outline = Color(0xFFE9E0CE)
             DetailChipBg = Color(0xFFF6ECD7)
@@ -207,9 +214,9 @@ object Palette {
 
 private fun lightScheme() = lightColorScheme(
     primary = Palette.Primary,
-    onPrimary = Color.White,
+    onPrimary = Palette.OnPrimary,
     primaryContainer = Palette.PrimaryContainer,
-    onPrimaryContainer = Palette.Primary,
+    onPrimaryContainer = Palette.HomeGoldText,
     background = Palette.Bg,
     onBackground = Palette.Text,
     surface = Palette.Surface,

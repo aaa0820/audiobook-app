@@ -2909,6 +2909,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var detailDescOrder by mutableStateOf(false)
     private var detailJob: Job? = null
 
+    // ---- 详情页手动换源（2026-12-28 用户「加个换源」，推翻 12-25 删入口）----
+    /** 其他源同名书候选（详情换源弹层列表） */
+    var detailSwitchCandidates by mutableStateOf<List<DetailSwitchCandidate>>(emptyList())
+        private set
+    var detailSwitchLoading by mutableStateOf(false)
+        private set
+    var detailSwitchError by mutableStateOf<String?>(null)
+        private set
+    /** 省积分跳过付费源等提示（弹层副文案） */
+    var detailSwitchNote by mutableStateOf<String?>(null)
+        private set
+    /** 正在切换到的候选源 key（弹层行转圈、防重复点） */
+    var detailSwitchingKey by mutableStateOf<String?>(null)
+        private set
+    /** 换源结果提示（详情底栏上方短暂显示） */
+    var detailSwitchMessage by mutableStateOf<String?>(null)
+        private set
+    private var detailSwitchJob: Job? = null
+
     /** 章节缓存（bookId -> 正序章节），播放/预缓冲/跳片头按此解析 */
     private val chaptersCache = mutableMapOf<String, List<Chapter>>()
 
@@ -3303,6 +3322,194 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             chaptersCache.remove(it.id)
             viewModelScope.launch(Dispatchers.IO) { detailDiskCache.remove(it.id) }
             loadDetail(it, forceNetwork = true)
+        }
+    }
+
+    /**
+     * 打开详情换源：去其他启用源并发搜同名书，列候选给用户选。
+     * 省积分开时跳过付费源（不自动扣分），跳过数明示在弹层里；
+     * 电台插件不参与。候选按插件排序（sources 顺序）稳定展示。
+     */
+    fun openDetailSwitch() {
+        val book = detailBook ?: return
+        if (detailSwitchLoading || detailSwitchingKey != null) return
+        detailSwitchCandidates = emptyList()
+        detailSwitchError = null
+        detailSwitchNote = null
+        detailSwitchMessage = null
+        val othersAll = sources.filter {
+            it.enabled && !it.isRadio && it.key != book.sourceKey
+        }
+        if (othersAll.isEmpty()) {
+            detailSwitchError = "没有其他启用的源，先去插件管理启用或导入"
+            return
+        }
+        val (others, skippedPaid) = PointsSaver.filterAutoCandidates(
+            settings.pointsSaver, othersAll,
+        ) { it.paid }
+        if (skippedPaid > 0) {
+            detailSwitchNote = "省积分已跳过 $skippedPaid 个付费源"
+        }
+        if (others.isEmpty()) {
+            detailSwitchError = "其他源都是付费源，关省积分后再换"
+            return
+        }
+        detailSwitchLoading = true
+        detailSwitchJob?.cancel()
+        detailSwitchJob = viewModelScope.launch {
+            val found = kotlinx.coroutines.coroutineScope {
+                others.map { source ->
+                    async {
+                        countPaidCall(source)
+                        val books = runCatching {
+                            kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                                engine.search(source, cleanBookTitle(book.title), 1)
+                            }
+                        }.getOrNull().orEmpty()
+                        matchSameBook(books, book)?.let {
+                            DetailSwitchCandidate(source.key, source.name, it, source.paid)
+                        }
+                    }
+                }.mapNotNull { it.await() }
+            }
+            // 搜索期间用户已离开/换了书：迟到结果不串页
+            if (detailBook?.id != book.id) {
+                detailSwitchLoading = false
+                return@launch
+            }
+            detailSwitchCandidates = found
+            detailSwitchLoading = false
+            if (found.isEmpty()) {
+                detailSwitchError = "其他源没找到同名书"
+            }
+        }
+    }
+
+    /**
+     * 选定候选换源：拉新源目录，按集号/标题定位原来听到的那集，
+     * 集数+秒数进度保留；书架/历史断点迁到新源（coverKey 不变，
+     * 封面不换）；正在播这本则同集断点续播（不跳页），暂停中则
+     * 卸掉旧源媒体等用户点播放。失败保留原详情并报错。
+     */
+    fun selectDetailSwitch(candidate: DetailSwitchCandidate) {
+        val original = detailBook ?: return
+        if (detailSwitchingKey != null) return
+        val shelfItem = shelf.firstOrNull {
+            it.key == original.id || it.key == original.coverKey
+        }
+        val histItem = history
+            .filter { it.bookKey == original.id || it.bookKey == original.coverKey }
+            .maxByOrNull { it.updatedAt }
+        val isCurrent = playerBook?.id == original.id
+        val resumeIndex = when {
+            isCurrent -> player.chapterIndex
+            shelfItem != null -> shelfItem.chapterIndex
+            histItem != null -> histItem.chapterIndex
+            else -> 0
+        }
+        val resumePos = when {
+            isCurrent -> player.positionSec.toInt()
+            shelfItem != null -> shelfItem.positionSec
+            histItem != null -> histItem.positionSec
+            else -> 0
+        }
+        val resumeTitle = detailChapters.getOrNull(resumeIndex)?.title
+            ?: shelfItem?.chapterTitle?.takeIf { it.isNotEmpty() }
+            ?: histItem?.chapterTitle ?: ""
+        val originalCount = detailChapters.size.takeIf { it > 0 }
+            ?: original.chapterCount
+        val wasPlaying = isCurrent && player.playing
+        detailSwitchingKey = candidate.sourceKey
+        detailSwitchError = null
+        detailSwitchJob?.cancel()
+        detailSwitchJob = viewModelScope.launch {
+            val result = runCatching {
+                val (fullBook, chapters, desc) = fetchDetail(candidate.book)
+                require(chapters.isNotEmpty()) { "新源这本书还没有章节" }
+                val matched = matchChapterIndex(
+                    chapters, resumeTitle, resumeIndex, originalCount,
+                ).takeIf { it >= 0 }
+                    ?: resumeIndex.coerceIn(0, chapters.lastIndex)
+                Triple(fullBook, chapters, desc) to matched
+            }
+            detailSwitchingKey = null
+            result.onSuccess { (detail, matched) ->
+                val (fullBook, chapters, desc) = detail
+                // 只换音频来源不换封面（同自动换源口径），源名显示新源
+                val switched = keepOriginalDisplay(original, fullBook)
+                bookCache[switched.id] = switched
+                detailBook = switched
+                detailChapters = chapters
+                detailDescOrder = desc
+                detailLoading = false
+                detailPartialLoading = false
+                detailError = null
+                detailSwitchCandidates = emptyList()
+                detailSwitchMessage =
+                    "已换到「${candidate.sourceName}」，保留第 ${matched + 1} 集进度"
+                // 书架/历史断点迁新源：集号对位 matched，秒数不变
+                val chapter = chapters[matched]
+                viewModelScope.launch(Dispatchers.IO) {
+                    db.shelfDao().get(original.coverKey)?.let { row ->
+                        db.shelfDao().upsert(
+                            row.copy(
+                                sourceKey = switched.sourceKey,
+                                bookUrl = switched.bookUrl,
+                                urlAsIs = switched.urlAsIs,
+                                sourceName = switched.sourceName,
+                                chapterCount = chapters.size,
+                                chapterIndex = matched,
+                                chapterTitle = chapter.title,
+                                durationSec = chapter.durationSec,
+                                positionSec = resumePos,
+                                updatedAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                    val histRow = db.historyDao().get(
+                        "${original.coverKey}|${LocalDate.now().toEpochDay()}",
+                    )
+                    if (histRow != null) {
+                        db.historyDao().upsert(
+                            histRow.copy(
+                                sourceKey = switched.sourceKey,
+                                bookUrl = switched.bookUrl,
+                                urlAsIs = switched.urlAsIs,
+                                sourceName = switched.sourceName,
+                                chapterCount = chapters.size,
+                                chapterIndex = matched,
+                                chapterTitle = chapter.title,
+                                durationSec = chapter.durationSec,
+                                positionSec = resumePos,
+                                updatedAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                }
+                if (isCurrent) {
+                    if (wasPlaying) {
+                        // 同集断点续播新源，不跳播放页
+                        launchPlay {
+                            startChapter(switched, chapters, matched, resumePos)
+                        }
+                    } else {
+                        // 暂停中：卸旧源媒体，点播放走新源同集断点
+                        controller.stop()
+                        mediaKeyLoaded = null
+                        playerBook = switched
+                        playerChapters = chapters
+                        playerChapterTitle = chapter.title
+                        player = player.copy(
+                            bookId = switched.id,
+                            chapterIndex = matched,
+                            positionSec = resumePos.toFloat(),
+                            playing = false,
+                        )
+                    }
+                }
+            }.onFailure {
+                detailSwitchError = "换源失败：${friendlyError(it)}"
+            }
         }
     }
 
@@ -5616,6 +5823,14 @@ private data class SwitchCandidate(
     val sourceKey: String,
     val sourceName: String,
     val book: Book,
+)
+
+/** 详情页手动换源候选：某源搜到的同名书（弹层展示） */
+data class DetailSwitchCandidate(
+    val sourceKey: String,
+    val sourceName: String,
+    val book: Book,
+    val paid: Boolean = false,
 )
 
 private data class SwitchSnapshot(

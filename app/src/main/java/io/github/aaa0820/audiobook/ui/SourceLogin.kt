@@ -108,7 +108,7 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
                     .padding(horizontal = 20.dp, vertical = 9.dp),
             ) {
                 Text(
-                    "完成", color = Color.White,
+                    "完成", color = Palette.OnPrimary,
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 )
             }

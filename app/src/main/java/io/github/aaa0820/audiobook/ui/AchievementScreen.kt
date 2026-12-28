@@ -174,7 +174,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "晒我的收听成就", color = Color.White,
+                    "晒我的收听成就", color = Palette.OnPrimary,
                     fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                 )
             }

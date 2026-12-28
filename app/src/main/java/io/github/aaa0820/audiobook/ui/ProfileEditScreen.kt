@@ -143,7 +143,7 @@ fun ProfileEditScreen(vm: AppViewModel, padding: PaddingValues) {
             ) {
                 Icon(
                     Icons.Rounded.PhotoCamera, contentDescription = "换头像",
-                    tint = Color.White, modifier = Modifier.size(15.dp),
+                    tint = Palette.OnPrimary, modifier = Modifier.size(15.dp),
                 )
             }
         }
@@ -195,7 +195,7 @@ fun ProfileEditScreen(vm: AppViewModel, padding: PaddingValues) {
             },
             colors = ButtonDefaults.buttonColors(
                 containerColor = Palette.HomeGold,
-                contentColor = Color.White,
+                contentColor = Palette.OnPrimary,
                 disabledContainerColor = Palette.HomeOutline,
                 disabledContentColor = Palette.Muted,
             ),

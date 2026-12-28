@@ -311,10 +311,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     LaunchedEffect(book.coverKey) { vm.ensureCoverEnhanced(book) }
     val enhancedCover = vm.enhancedCover?.takeIf { it.bookId == book.coverKey }
     var panel by remember { mutableStateOf(Panel.None) }
+    // 选集区间（2026-12-28 与详情页同步）：目录弹层内切换区间网格，
+    // 点段记 pending，列表滚到该段首集；关弹层重置回目录
+    var showChapterRange by remember(book.id) { mutableStateOf(false) }
+    var pendingChapterRange by remember(book.id) { mutableStateOf<EpisodeRange?>(null) }
     // 打开目录时章节还没回来（恢复断点/认领服务媒体）：用户主动打开，
     // 付费源也允许补拉一次，不再只剩标题一片空白
     LaunchedEffect(panel) {
         if (panel == Panel.Chapters) vm.ensurePlayerChapters(allowPaidFetch = true)
+        if (panel == Panel.None) showChapterRange = false
     }
     val sheetState = rememberModalBottomSheetState()
     // 封面动态取色同源派生（用户 2026-12-24 定）：背景压深 0.55；
@@ -628,16 +633,23 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = 108.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(
+                        if (Palette.isPureWhite) Palette.Surface2
+                        else Color.Black.copy(alpha = 0.55f),
+                    )
                     .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(notice, color = Color.White, fontSize = 12.sp)
+                Text(
+                    notice,
+                    color = if (Palette.isPureWhite) Palette.Text else Color.White,
+                    fontSize = 12.sp,
+                )
                 if (vm.skipNoticeUndoable) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "撤销",
-                    color = Palette.HomeGoldLight,
+                    color = if (Palette.isPureWhite) Palette.HomeGoldText else Palette.HomeGoldLight,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
@@ -688,7 +700,20 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             ) {
                 when (panel) {
                     Panel.Chapters -> {
-                        SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = if (simpleStyle) playerFg(0.75f) else sheetAccent, textColor = playerFg())
+                        val chapterTotal = vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                SheetTitle("章节 · 共 $chapterTotal 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = if (simpleStyle) playerFg(0.75f) else sheetAccent, textColor = playerFg())
+                            }
+                            // 选集区间胶囊（与详情页同一入口）：>100 集才出，
+                            // 点开在弹层内切区间网格，再点/选段回目录
+                            if (showEpisodeRangeEntry(chapterTotal)) {
+                                EpisodeRangeCapsule(
+                                    bg = playerFg(0.12f),
+                                    fg = if (showChapterRange) playerAccent() else playerFg(0.85f),
+                                ) { showChapterRange = !showChapterRange }
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
                         vm.downloadMessage?.let { msg ->
                             Text(msg, color = playerAccent(), fontSize = 12.sp)
@@ -705,6 +730,22 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                 modifier = Modifier.padding(vertical = 24.dp),
                             )
                         }
+                        if (showChapterRange) {
+                            // 区间网格占目录同高，点段回目录并滚动定位该段首集
+                            EpisodeRangeGrid(
+                                total = chapterTotal,
+                                currentChapterIndex = vm.player.chapterIndex,
+                                chipBg = playerFg(0.12f),
+                                chipFg = playerFg(0.85f),
+                                activeBg = if (Palette.isPureWhite) Palette.Primary else sheetAccent,
+                                activeFg = if (Palette.isPureWhite) Palette.OnPrimary else Color.White,
+                                onPick = { range ->
+                                    pendingChapterRange = range
+                                    showChapterRange = false
+                                },
+                                modifier = Modifier.height(380.dp),
+                            )
+                        }
                         val currentPos = vm.currentChapters.indexOfFirst {
                             it.index == vm.player.chapterIndex
                         }
@@ -717,7 +758,20 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                             initialFirstVisibleItemScrollOffset =
                                 with(density) { initialOffsetDp.dp.roundToPx() },
                         )
-                        LazyColumn(Modifier.height(380.dp), state = chapterListState) {
+                        // 选集区间定位：段首集已在目录里就滚到它（目录未补全到该段
+                        // 时等 currentChapters 增长再滚，pending 不丢）
+                        LaunchedEffect(pendingChapterRange, vm.currentChapters.size, showChapterRange) {
+                            if (showChapterRange) return@LaunchedEffect
+                            val range = pendingChapterRange ?: return@LaunchedEffect
+                            val pos = vm.currentChapters.indexOfFirst {
+                                it.index >= range.startIndex
+                            }
+                            if (pos >= 0) {
+                                chapterListState.scrollToItem(pos)
+                                pendingChapterRange = null
+                            }
+                        }
+                        if (!showChapterRange) LazyColumn(Modifier.height(380.dp), state = chapterListState) {
                             items(vm.currentChapters, key = { it.index }, contentType = { "chapter" }) { ch ->
                                 val current = ch.index == vm.player.chapterIndex
                                 Row(
@@ -1691,7 +1745,7 @@ private fun SkipSettingRow(
             checked = auto,
             onCheckedChange = onAuto,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = if (Palette.isPureWhite) Palette.OnPrimary else Color.White,
                 checkedTrackColor = accent,
                 uncheckedThumbColor = playerFg(0.85f),
                 uncheckedTrackColor = playerFg(0.22f),
@@ -1758,20 +1812,27 @@ private fun SheetTitle(
 private fun Chip(
     text: String,
     active: Boolean,
-    activeColor: Color = Palette.Text,
+    activeColor: Color = if (Palette.isPureWhite) Palette.Primary else Palette.Text,
     inactiveColor: Color = Palette.Surface2,
     inactiveTextColor: Color = Palette.Text2,
     onClick: () -> Unit,
 ) {
     Box(
         Modifier.clip(RoundedCornerShape(999.dp))
-            .background(if (active) activeColor else inactiveColor)
+            .background(
+                if (active) {
+                    // 纯白全部浅色：选中芯片浅金底，不用深金/黑块
+                    if (Palette.isPureWhite) Palette.Primary else activeColor
+                } else inactiveColor,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 17.dp, vertical = 9.dp),
     ) {
         Text(
             text,
-            color = if (active) Color.White else inactiveTextColor,
+            color = if (active) {
+                if (Palette.isPureWhite) Palette.OnPrimary else Color.White
+            } else inactiveTextColor,
             fontSize = 13.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )

@@ -114,6 +114,29 @@ class XimalayaAccountTest {
         assertTrue("collect 缺失", collect >= 0)
         assertTrue("collect 必须在字段声明之后", decl < collect && accountDecl < collect)
     }
-}
 
-// 登录页守卫：桌面扫码页必须整页缩放+自动检测（v1.0.126 真机横幅溢出）
+    /**
+     * 登录二维码守卫（v1.0.127 真机：桌面 UA 整页缩放没生效，二维码在屏外）。
+     * 必须注入 JS 按文案定位卡片居中缩放，且页面完成+轮询反复注入校正异步 DOM。
+     */
+    @Test
+    fun loginQrCardFitInjected() {
+        val src = java.io.File(
+            "src/main/java/io/github/aaa0820/audiobook/ui/XimalayaScreens.kt",
+        ).readText()
+        assertTrue(src.contains("XIMALAYA_LOGIN_FIT_JS"))
+        assertTrue(src.contains("扫码登录"))
+        assertTrue(src.contains("'position','fixed'"))
+        assertTrue(src.contains("translateX(-50%) scale("))
+        assertTrue(
+            "onPageFinished 注入缺失",
+            src.contains("override fun onPageFinished") &&
+                src.indexOf("evaluateJavascript(XIMALAYA_LOGIN_FIT_JS") >
+                src.indexOf("override fun onPageFinished"),
+        )
+        assertTrue(
+            "轮询反复注入缺失",
+            src.split("evaluateJavascript(XIMALAYA_LOGIN_FIT_JS").size >= 3,
+        )
+    }
+}

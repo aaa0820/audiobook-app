@@ -172,7 +172,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                         ) {
                             Text(
                                 preset.name, fontSize = 13.sp,
-                                color = if (active) Color.White else Palette.Text2,
+                                color = if (active) Palette.OnPrimary else Palette.Text2,
                             )
                         }
                     }
@@ -597,7 +597,7 @@ internal fun SourceLoginAndSettings(
                             .padding(horizontal = 18.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            "登录", color = Color.White,
+                            "登录", color = Palette.OnPrimary,
                             fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -678,7 +678,7 @@ internal fun SourceLoginAndSettings(
                             ) {
                                 Text(
                                     optionTitle,
-                                    color = if (active) Color.White else Palette.Text,
+                                    color = if (active) Palette.OnPrimary else Palette.Text,
                                     fontSize = 13.sp,
                                     fontWeight = if (active) {
                                         FontWeight.SemiBold

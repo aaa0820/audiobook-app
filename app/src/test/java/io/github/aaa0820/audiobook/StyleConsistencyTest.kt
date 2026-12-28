@@ -71,11 +71,10 @@ class StyleConsistencyTest {
         assertFalse("首页不显示播放量", home.contains("detailPlaysText"))
         assertTrue("详情简介金竖条可展开", detail.contains("\"简介\"") &&
             detail.contains("Palette.HomeGold") && detail.contains("\"收起\""))
-        // 2026-12-25 用户「把换源去了」：详情顶栏只留返回，手动换源弹层一并删；
-        // 播放失败自动换源在 VM 里保留（DetailManualSwitchRemovedTest 另行断言）
-        assertFalse("详情无手动换源入口", detail.contains("onOpenSwitch") ||
-            detail.contains("contentDescription = \"换源\"") ||
-            detail.contains("DetailSwitchSheet"))
+        // 换源入口沿革：12-25 删、12-28 用户重新要加并定在源名标签上，
+        // 右上胶囊去掉不重复（DetailManualSwitchRemovedTest 另行断言弹层/保进度）
+        assertTrue("换源在源名标签", detail.contains("SourceSwitchChip(book.sourceName)"))
+        assertFalse("右上无换源胶囊", detail.contains("右上浅色胶囊"))
         // 2026-12-25 详情目录区照 ts-agk 图：简介收起3行、金竖条「章节列表 (N集)」+
         // 正序/倒序胶囊、集行序号+免费/VIP徽章+时长+播放三角、无白卡同底；
         // 用户更正「片头片尾不要」：详情不加秒数框/保存（播放器跳片头设置保留）；
@@ -291,6 +290,10 @@ class StyleConsistencyTest {
         assertTrue(
             "三按钮文字单行不换行",
             detail.split("softWrap = false").size - 1 >= 3,
+        )
+        assertTrue(
+            "纯白主题详情底栏走金色不加深",
+            detail.contains("if (Palette.isPureWhite) Palette.HomeGold"),
         )
     }
 }

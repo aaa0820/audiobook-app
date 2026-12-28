@@ -53,7 +53,72 @@ import io.github.aaa0820.audiobook.data.XimalayaSubscription
 import io.github.aaa0820.audiobook.data.fmtTime
 
 /**
- * 喜马拉雅官方登录页：短信验证码在官方页面里输，
+ * 登录卡片居中缩放注入脚本（v1.0.127 真机：桌面 UA + 整页缩放没生效，
+ * 页面按桌面宽布局溢出，二维码在屏外）。不依赖页面 class 名：
+ * 按「扫码登录」文案找最小元素，向上找登录卡片，固定居中并按屏宽缩放，
+ * 卡片内方形二维码图放大到可扫尺寸；找不到卡片时整页缩放兜底。
+ * 幂等：已适配且在屏内只补二维码尺寸，页面异步渲染/二维码刷新后反复注入校正。
+ */
+internal const val XIMALAYA_LOGIN_FIT_JS = """
+(function(){try{
+var W=window.innerWidth;
+function txt(e){return e.innerText||e.textContent||'';}
+function fitQr(card){
+  var els=card.querySelectorAll('canvas,img,svg');
+  for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();
+    if(r.width>=50&&r.height>=50&&r.width/r.height>0.75&&r.width/r.height<1.33){
+      els[i].style.setProperty('width','220px','important');
+      els[i].style.setProperty('height','220px','important');
+      els[i].style.setProperty('max-width','72vw','important');
+    }}
+}
+var seed=null,seedArea=1e18;
+var all=document.querySelectorAll('div,section,main,form,p,span');
+for(var i=0;i<all.length;i++){var t=txt(all[i]);
+  if(t.indexOf('扫码登录')>=0&&t.length<300){
+    var r=all[i].getBoundingClientRect(),a=r.width*r.height;
+    if(a>0&&a<seedArea){seed=all[i];seedArea=a;}}}
+if(!seed){
+  var sw=document.documentElement.scrollWidth;
+  if(sw>W+8){document.body.style.setProperty('transform-origin','0 0','important');
+    document.body.style.setProperty('transform','scale('+(W/sw)+')','important');}
+  return 'page';}
+var card=seed,node=seed.parentElement;
+while(node&&node!==document.body){
+  var nr=node.getBoundingClientRect();
+  if(nr.width>=260&&nr.width<=680&&nr.height>=280&&nr.height<=980)card=node;
+  if(nr.width>900)break;
+  node=node.parentElement;}
+var cr=card.getBoundingClientRect();
+if(card.dataset.rumiFit===String(W)&&cr.left>=-2&&cr.right<=W+2&&cr.top>=-2){
+  fitQr(card);return 'ok';}
+var anc=card.parentElement;
+while(anc&&anc!==document.documentElement){
+  anc.style.setProperty('transform','none','important');
+  anc.style.setProperty('filter','none','important');
+  anc.style.setProperty('overflow','visible','important');
+  anc=anc.parentElement;}
+document.documentElement.style.setProperty('overflow','hidden','important');
+document.body.style.setProperty('background','#ffffff','important');
+document.body.style.setProperty('overflow','hidden','important');
+var cw=card.offsetWidth||cr.width||360;
+var s=Math.min(1,(W-20)/cw);
+card.style.setProperty('position','fixed','important');
+card.style.setProperty('left','50%','important');
+card.style.setProperty('top','10px','important');
+card.style.setProperty('margin','0','important');
+card.style.setProperty('z-index','99999','important');
+card.style.setProperty('background','#ffffff','important');
+card.style.setProperty('transform-origin','top center','important');
+card.style.setProperty('transform','translateX(-50%) scale('+s+')','important');
+card.dataset.rumiFit=String(W);
+fitQr(card);
+return 'card';
+}catch(e){return 'err';}})()
+"""
+
+/**
+ * 喜马拉雅官方登录页：扫码在官方页面里完成，
  * 宿主不接触手机号/验证码/密码，点「完成」提取 Cookie 校验落盘。
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -73,7 +138,12 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
             settings.userAgentString =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                     "Chrome/131.0.0.0 Safari/537.36"
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    // 整页缩放被桌面布局顶掉，注入 JS 把登录卡片居中缩放
+                    view.evaluateJavascript(XIMALAYA_LOGIN_FIT_JS, null)
+                }
+            }
             webChromeClient = WebChromeClient()
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -83,6 +153,8 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         // 扫码成功自动校验，不用手动点完成
         while (true) {
             kotlinx.coroutines.delay(2000)
+            // 卡片/二维码异步渲染、过期刷新都会换 DOM，反复注入校正（幂等）
+            webView.evaluateJavascript(XIMALAYA_LOGIN_FIT_JS, null)
             val c = CookieManager.getInstance()
                 .getCookie("https://www.ximalaya.com/").orEmpty()
             if (c.contains("1&_token=") && !vm.ximalayaBusy) {
@@ -134,7 +206,7 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
             ) {
                 Text(
                     if (vm.ximalayaBusy) "校验中" else "完成",
-                    color = Color.White,
+                    color = Palette.OnPrimary,
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -200,7 +272,7 @@ fun XimalayaAccountCard(vm: AppViewModel) {
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        "登录", color = Color.White,
+                        "登录", color = Palette.OnPrimary,
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -573,7 +645,7 @@ private fun XimalayaConfirm(text: String, onDismiss: () -> Unit, onConfirm: () -
                         .padding(horizontal = 20.dp, vertical = 9.dp),
                 ) {
                     Text(
-                        "确定", color = Color.White,
+                        "确定", color = Palette.OnPrimary,
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }

@@ -741,6 +741,7 @@ private fun PluginRow(
                     onCheckedChange = { onRowClick() },
                     colors = CheckboxDefaults.colors(
                         checkedColor = Palette.HomeGold,
+                        checkmarkColor = Palette.OnPrimary,
                     ),
                     modifier = Modifier.size(36.dp),
                 )
@@ -775,7 +776,7 @@ private fun PluginRow(
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
                             Text(
-                                "当前", color = Color.White,
+                                "当前", color = Palette.OnPrimary,
                                 fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                                 lineHeight = 13.sp,
                             )
@@ -817,7 +818,7 @@ private fun PluginRow(
                 ) {
                     Icon(
                         Icons.Rounded.Check, contentDescription = "当前源",
-                        tint = Color.White, modifier = Modifier.size(13.dp),
+                        tint = Palette.OnPrimary, modifier = Modifier.size(13.dp),
                     )
                 }
             }
