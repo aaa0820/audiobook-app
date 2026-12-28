@@ -30,6 +30,7 @@ object BackLogic {
             tab.takeIf { it == Screen.Home || it == Screen.Shelf || it == Screen.Profile }
                 ?: Screen.Home
         Screen.ProfileEdit -> Screen.Profile
+        Screen.DiagLog -> Screen.Profile
         Screen.Shelf, Screen.Profile -> Screen.Home
         Screen.Home -> null
     }
