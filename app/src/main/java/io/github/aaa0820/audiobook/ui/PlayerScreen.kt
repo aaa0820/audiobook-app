@@ -124,11 +124,11 @@ private enum class Panel { None, Chapters, Sleep, Speed, Skip, AudioFx, Quality,
 
 /** 播放页前景色：纯白主题白底深字，其余主题封面取色深底白字（2026-12-28 用户「播放界面也白色」） */
 private fun playerFg(alpha: Float = 1f): Color =
-    (if (Palette.isPureWhite) Color(0xFF1A1A1A) else Color.White).copy(alpha = alpha)
+    (if (Palette.isPureWhite) Palette.Text else Color.White).copy(alpha = alpha)
 
 /** 播放页强调色：纯白底用深金保对比，深底用提亮金 */
 private fun playerAccent(): Color =
-    if (Palette.isPureWhite) Color(0xFF9A7422) else Palette.HomeGoldLight
+    if (Palette.isPureWhite) Palette.HomeGoldText else Palette.HomeGoldLight
 
 /**
  * 简洁页控键图标（2026-12-26 照原图放大图量：播放三角 26×26dp 圆角宽三角、
@@ -332,7 +332,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     // 当前集卡片同色系略亮；只简洁页目录跟随，经典页目录与其余弹层原样不动
     val simpleStyle = vm.settings.playerStyle == PlayerStyle.Simple
     val directoryColor = if (pureWhite) Color.White else dynamicDirectoryColor(baseColor)
-    val directoryCardColor = if (pureWhite) Color(0xFFF2F2F2) else dynamicDirectoryCardColor(directoryColor)
+    val directoryCardColor = if (pureWhite) Palette.Surface2 else dynamicDirectoryCardColor(directoryColor)
 
     Box(Modifier.fillMaxSize().background(bgColor)) {
         // 第二套「简洁」播放页（2026-12-26 参考图）：只换布局，状态/弹层/功能全共用；
@@ -1193,7 +1193,7 @@ private fun SimplePlayerContent(
                         )
                         .border(1.dp, playerFg(0.10f), RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (pureWhite) Color(0xFFF2F2F2) else Color(targetBook.coverColor)),
+                        .background(if (pureWhite) Palette.Surface2 else Color(targetBook.coverColor)),
                 ) {
                     if (coverFailed) {
                         Text(

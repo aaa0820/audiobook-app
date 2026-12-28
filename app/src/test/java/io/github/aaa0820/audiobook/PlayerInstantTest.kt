@@ -94,8 +94,8 @@ class PlayerInstantTest {
         // 往下 14dp、字大、强调金色（同日「往下点，字大点，强调色」）：
         // 书名 28sp 浅金、章节 17sp 同色系稍浅
         assertTrue(player.contains("Spacer(Modifier.height(14.dp))"))
-        assertTrue(player.contains("color = Palette.HomeGoldLight, fontSize = 28.sp"))
-        assertTrue(player.contains("Palette.HomeGoldLight.copy(alpha = 0.78f), fontSize = 17.sp"))
+        assertTrue(player.contains("color = playerAccent(), fontSize = 28.sp"))
+        assertTrue(player.contains("playerAccent().copy(alpha = 0.85f), fontSize = 17.sp"))
     }
 
     /** 第二套简洁播放页（2026-12-26 参考图）：经典默认保留，设置切换，功能全真 */
@@ -122,7 +122,7 @@ class PlayerInstantTest {
         assertTrue(player.contains("padding(top = 30.dp, bottom = 16.dp)"))
         assertTrue(player.contains("RoundedCornerShape(8.dp)"))
         assertTrue(player.contains("fontSize = 21.sp, fontWeight = FontWeight.Normal"))
-        assertTrue(player.contains("Color.White.copy(alpha = 0.48f)"))
+        assertTrue(player.contains("playerFg(0.65f)"))
         assertTrue(player.contains("Brush.linearGradient("))
         assertTrue(player.contains("alpha = 0.18f"))
         assertTrue(player.contains("SimpleGradientBackground(coverColors"))
@@ -153,7 +153,7 @@ class PlayerInstantTest {
         // 2026-12-26 进度条参考图：6dp粗圆角轨+16dp大白圆拖动点，拖动放大到20dp，经典页默认不变
         assertTrue(player.contains("thumbBaseSize = 16f"))
         assertTrue(player.contains("thumbDragGrow = 4f"))
-        assertTrue(player.contains("thumbColor = Color.White"))
+        assertTrue(player.contains("thumbColor = playerFg()"))
         assertTrue(player.contains("showThumb = true"))
         assertTrue(player.contains("thumbDragGrow: Float = 6f"))
         // 控键照放大图量：播放圆角宽三角字形26dp（图标27dp触控60dp）、上下集圆角竖线+三角字形19.2dp（图标20dp）、
