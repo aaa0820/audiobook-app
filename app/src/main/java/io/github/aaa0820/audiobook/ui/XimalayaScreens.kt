@@ -439,9 +439,9 @@ private fun XimalayaEmpty(text: String) {
 @Composable
 private fun XimalayaLoadMore(vm: AppViewModel) {
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(Palette.Surface)
-            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(14.dp))
+            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(16.dp))
             .clickable(enabled = !vm.ximalayaBusy) { vm.loadXimalayaList(reset = false) }
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center,

@@ -86,7 +86,8 @@ class DynamicColorTest {
         assertTrue(cover.contains("v.coerceIn(0.18f, 0.34f)"))
         assertTrue(cover.contains("(s * 0.55f).coerceIn(0.18f, 0.38f)"))
         val player = File("src/main/java/io/github/aaa0820/audiobook/ui/PlayerScreen.kt").readText()
-        assertTrue(player.contains("val animatedBg = dynamicBackgroundColor(baseColor)"))
+        // 纯白主题关动态取色走白底，其余主题才走 dynamicBackgroundColor
+        assertTrue(player.contains("val animatedBg = if (pureWhite) Color.White else dynamicBackgroundColor(baseColor)"))
         assertTrue(player.contains("alpha = 0.26f"))
         // 多色渐变+漂移守卫：3色提取、14秒来回、色标±0.06、暂停停漂
         assertTrue(cover.contains("按面积权重取色"))

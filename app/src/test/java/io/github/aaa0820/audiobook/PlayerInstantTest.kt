@@ -175,9 +175,10 @@ class PlayerInstantTest {
         assertTrue(player.contains("SimpleMoreIcon"))
         assertTrue(player.contains("active = skipOn, fg = fg,"))
         // 底部功能行不用金色（2026-12-26 用户「下面的金色去掉」）：
-        // 经典选中纯白+加粗，简洁徽标白色，两页均无开启态小点，无金色 activeColor
+        // 经典选中前景满色+加粗（非纯白白字、纯白深字，走 playerFg），未选中 65%，
+        // 简洁徽标同前景色，两页均无开启态小点，无金色 activeColor
         assertTrue(!player.contains("activeColor = Palette.HomeGoldLight"))
-        assertTrue(player.contains("if (active) Color.White else Color.White.copy(alpha = 0.65f)"))
+        assertTrue(player.contains("if (active) playerFg() else playerFg(0.65f)"))
         assertTrue(player.contains("badge, color = fg, fontSize = 10.sp"))
         assertTrue(!player.contains("Modifier.fillMaxWidth().padding(horizontal = 33.dp)"))
         assertTrue(player.contains("Modifier.width(40.dp)"))
@@ -185,10 +186,11 @@ class PlayerInstantTest {
         assertTrue(!player.contains("Modifier.size(4.dp).clip(CircleShape).background(fg)"))
         assertTrue(!player.contains("Modifier.size(4.dp).clip(CircleShape).background(Color.White)"))
         // 克制动态取色（2026-12-26 用户点醒听书几百章不变、要耐看）：
-        // 背景深neutral低饱和晕染，强调色只用进度，控键图标白色
-        assertTrue(player.contains("val animatedBg = dynamicBackgroundColor(baseColor)"))
-        assertTrue(player.contains("val fg = Color.White"))
-        assertTrue(player.contains("val accent = dynamicAccentColor(baseColor, animatedBg)"))
+        // 背景深neutral低饱和晕染，强调色只用进度，控键图标走 playerFg
+        // （非纯白白字、纯白深字）；纯白主题关动态取色：白底+深金强调
+        assertTrue(player.contains("val animatedBg = if (pureWhite) Color.White else dynamicBackgroundColor(baseColor)"))
+        assertTrue(player.contains("val fg = playerFg()"))
+        assertTrue(player.contains("val accent = if (pureWhite) playerAccent() else dynamicAccentColor(baseColor, animatedBg)"))
         assertTrue(player.contains("activeColor = accent"))
         assertTrue(player.contains("val tint = if (active) fg"))
         assertTrue(player.contains("spotColor = accent.copy(alpha = 0.18f)"))

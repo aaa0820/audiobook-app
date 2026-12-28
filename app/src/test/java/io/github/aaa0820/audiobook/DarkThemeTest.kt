@@ -75,11 +75,13 @@ class DarkThemeTest {
             assertTrue(!Palette.isDark)
             assertTrue("纯白默认文字应为深色", (seen?.red ?: 1f) < 0.3f)
         }
-        // 播放页纯白接线：白底+深字前景+动态背景关闭
+        // 播放页纯白接线：白底+深字前景+动态背景关闭；前景走 Palette.Text
+        // （纯白档即 0xFF1A1A1A，见 Theme.apply），不写死颜色（StyleConsistencyTest 守卫）
         val player = File("src/main/java/io/github/aaa0820/audiobook/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (pureWhite) Color.White else darkenForContrast"))
         assertTrue(player.contains("if (!pureWhite) SimpleGradientBackground"))
-        assertTrue(player.contains("Palette.isPureWhite) Color(0xFF1A1A1A) else Color.White"))
+        assertTrue(player.contains("(if (Palette.isPureWhite) Palette.Text else Color.White)"))
+        assertTrue(player.contains("if (Palette.isPureWhite) Palette.HomeGoldText else Palette.HomeGoldLight"))
         // 设置入口有纯白档
         val profile = File("src/main/java/io/github/aaa0820/audiobook/ui/ProfileScreen.kt").readText()
         assertTrue(profile.contains("ThemeMode.PureWhite -> \"纯白\""))
