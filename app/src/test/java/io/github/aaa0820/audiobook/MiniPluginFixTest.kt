@@ -30,6 +30,16 @@ class MiniPluginFixTest {
         assertTrue(close.indexOf("miniClosedByUser = true") in 0 until
             close.indexOf("flushProgress()"))
         assertTrue(vm.contains("miniClosedByUser = false"))
+        // 服务媒体认领也查防复活标记：tick 每秒兜底认领，
+        // 关胶囊后服务残留媒体不许把胶囊顶回（2026-12-28 录屏）
+        val reconcile = vm.substringAfter("private fun reconcileServicePlayback()")
+            .substringBefore("val mediaId = controller.currentMediaId")
+        assertTrue(reconcile.contains("if (miniClosedByUser) return"))
+        // stop 卸媒体：只 stop 保留 MediaItem，currentMediaId 还在
+        val pc = read(
+            "src/main/java/io/github/aaa0820/audiobook/player/PlayerController.kt",
+        )
+        assertTrue(pc.contains("controller?.clearMediaItems()"))
         // 胶囊压在磨砂/Haze 层之上，不被内容层盖住闪烁
         val root = read(
             "src/main/java/io/github/aaa0820/audiobook/ui/AppRoot.kt",

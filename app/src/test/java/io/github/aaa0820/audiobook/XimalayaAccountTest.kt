@@ -19,6 +19,7 @@ class XimalayaAccountTest {
     @Test
     fun uidFromCookie() {
         assertEquals(390845313L, ximalayaUidFromCookie("a=1; 1&_token=390845313&abc; b=2"))
+        assertEquals(390845313L, ximalayaUidFromCookie("1&_token=390845313%26abc"))
         assertEquals(0L, ximalayaUidFromCookie("a=1; b=2"))
         assertEquals(0L, ximalayaUidFromCookie(""))
     }
@@ -114,3 +115,5 @@ class XimalayaAccountTest {
         assertTrue("collect 必须在字段声明之后", decl < collect && accountDecl < collect)
     }
 }
+
+// 登录页守卫：桌面扫码页必须整页缩放+自动检测（v1.0.126 真机横幅溢出）

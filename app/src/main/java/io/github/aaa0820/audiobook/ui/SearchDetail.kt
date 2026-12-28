@@ -1129,7 +1129,9 @@ fun DetailContent(
             ) {
                 Button(
                     onClick = onToggleShelf,
-                    modifier = Modifier.weight(if (showSubscribe) 0.8f else 0.92f).height(50.dp),
+                    modifier = Modifier.weight(if (showSubscribe) 1.0f else 0.92f).height(50.dp),
+                    // 默认 contentPadding 横向 24dp×2，三按钮时把文字挤成竖排，必须收窄
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Palette.Surface2,
@@ -1142,11 +1144,13 @@ fun DetailContent(
                         contentDescription = null,
                         modifier = Modifier.size(19.dp),
                     )
-                    Spacer(Modifier.width(7.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         if (shelfAdded) "已加入" else "加入书架",
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 if (showSubscribe) {
@@ -1155,7 +1159,8 @@ fun DetailContent(
                             if (subscribed) confirmUnsubscribe = true else onSubscribe()
                         },
                         enabled = !subscribeBusy,
-                        modifier = Modifier.weight(0.8f).height(50.dp),
+                        modifier = Modifier.weight(0.78f).height(50.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (subscribed) Palette.Surface2 else accentColor,
@@ -1169,16 +1174,17 @@ fun DetailContent(
                             contentDescription = null,
                             modifier = Modifier.size(19.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             when {
                                 subscribeBusy -> "处理中"
                                 subscribed -> "已订阅"
                                 else -> "订阅"
                             },
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1190,16 +1196,18 @@ fun DetailContent(
                             chapters.ifEmpty { null },
                         )
                     },
-                    modifier = Modifier.weight(1.08f).height(50.dp),
+                    modifier = Modifier.weight(1.12f).height(50.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         if (hasResume) "继续播放" else "立即播放",
-                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, softWrap = false,
                     )
                 }
             }

@@ -65,7 +65,10 @@ fun ximalayaUidFromCookie(cookie: String): Long {
         .map { it.trim() }
         .firstOrNull { it.startsWith("1&_token=") }
         ?.substringAfter('=') ?: return 0
-    return token.substringBefore('&').toLongOrNull() ?: 0
+    val decoded = runCatching {
+        java.net.URLDecoder.decode(token, "UTF-8")
+    }.getOrDefault(token)
+    return decoded.substringBefore('&').toLongOrNull() ?: 0
 }
 
 /** 相对封面路径补域名；已是 http(s) 原样返回 */

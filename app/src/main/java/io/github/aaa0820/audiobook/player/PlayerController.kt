@@ -168,7 +168,12 @@ class PlayerController(private val context: Context) {
     fun setVolume(volume: Float) {
         controller?.volume = volume.coerceIn(0f, 1f)
     }
-    fun stop() = controller?.stop()
+    /** 停播并卸掉媒体：只 stop() 时 ExoPlayer 保留 MediaItem，
+     *  currentMediaId 还在，UI 认领逻辑会把关掉的胶囊顶回来 */
+    fun stop() {
+        controller?.stop()
+        controller?.clearMediaItems()
+    }
 
     val isPlaying: Boolean get() = controller?.isPlaying == true
     val playWhenReady: Boolean get() = controller?.playWhenReady == true

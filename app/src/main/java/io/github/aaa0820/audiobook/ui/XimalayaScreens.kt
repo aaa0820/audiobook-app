@@ -64,13 +64,31 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // 官方页是桌面扫码登录页（无短信表单），必须整页缩放适配，
+            // 否则横幅溢出、二维码被裁到屏外（v1.0.126 真机）
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
             settings.userAgentString =
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
-                    "Chrome/131.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                    "Chrome/131.0.0.0 Safari/537.36"
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        }
+    }
+    LaunchedEffect(Unit) {
+        // 扫码成功自动校验，不用手动点完成
+        while (true) {
+            kotlinx.coroutines.delay(2000)
+            val c = CookieManager.getInstance()
+                .getCookie("https://www.ximalaya.com/").orEmpty()
+            if (c.contains("1&_token=") && !vm.ximalayaBusy) {
+                vm.finishXimalayaLogin()
+                break
+            }
         }
     }
     DisposableEffect(Unit) {
@@ -104,7 +122,7 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
                     fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Palette.Text,
                 )
                 Text(
-                    "在官方页面用短信验证码登录，登录态只存本机",
+                    "用喜马拉雅App扫码登录（可截图后从相册扫），登录态只存本机",
                     color = Palette.Muted, fontSize = 12.sp,
                 )
             }

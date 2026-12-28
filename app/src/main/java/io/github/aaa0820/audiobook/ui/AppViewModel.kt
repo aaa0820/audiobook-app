@@ -426,7 +426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (pairs.isEmpty()) {
-            ximalayaMessage = "还没检测到登录状态，在页面里用短信验证码登录后再点完成"
+            ximalayaMessage = "还没检测到登录状态，用喜马拉雅App扫码登录后再点完成"
             return
         }
         val cookie = pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
@@ -436,6 +436,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val profile = withContext(Dispatchers.IO) {
                 XimalayaApi.fetchProfile(cookie, uidFromCookie)
+                    ?: uidFromCookie.takeIf { it > 0 }
+                        ?.takeIf { XimalayaApi.fetchCounts(cookie, it) != null }
+                        ?.let { XimalayaAccount(uid = it) }
             }
             ximalayaBusy = false
             if (profile == null || profile.uid <= 0) {
@@ -3850,6 +3853,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 对得上当前书（或能从书架/历史找回书）就接管状态同步并补目录。
      */
     private fun reconcileServicePlayback() {
+        // 用户点 × 关过胶囊：服务里残留的媒体不许认领回来，
+        // 否则 tick 每秒兜底认领把刚关的胶囊顶回（2026-12-28 录屏）
+        if (miniClosedByUser) return
         if (mediaKeyLoaded != null || playerLoading) return
         val mediaId = controller.currentMediaId ?: return
         val (bookId, chapterIndex) = parseMediaKey(mediaId) ?: return

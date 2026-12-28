@@ -279,4 +279,18 @@ class StyleConsistencyTest {
         assertTrue("历史时间 13sp", history.contains("fmtRelativeTime(item.updatedAt), color = Palette.Muted, fontSize = 13.sp"))
         assertTrue("章节剥书名前缀", history.contains("stripChapterBookPrefix(book.title, item.chapterTitle)"))
     }
+
+    @Test
+    fun detailBottomBarButtonsDoNotWrapVertically() {
+        // 三按钮时默认 contentPadding 横向 24dp×2 把文字挤成竖排（真机大奉详情）
+        val detail = File(ui, "SearchDetail.kt").readText()
+        assertTrue(
+            "三按钮 contentPadding 收窄到 6dp",
+            detail.split("contentPadding = PaddingValues(horizontal = 6.dp").size - 1 >= 3,
+        )
+        assertTrue(
+            "三按钮文字单行不换行",
+            detail.split("softWrap = false").size - 1 >= 3,
+        )
+    }
 }
