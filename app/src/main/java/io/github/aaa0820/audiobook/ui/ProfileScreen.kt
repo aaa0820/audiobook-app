@@ -76,7 +76,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("默认倍速") {
                 Segmented(
                     options = listOf(1f, 1.25f, 1.5f, 2f),
-                    selected = vm.settings.defaultSpeed,
+                    selectedOpt = vm.settings.defaultSpeed,
                     label = { "${trim(it)}x" },
                 ) { v ->
                     vm.updateSettings { it.copy(defaultSpeed = v) }
@@ -86,7 +86,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("续播回退") {
                 Segmented(
                     options = listOf(0, 3, 5, 10),
-                    selected = vm.settings.resumeRewindSec,
+                    selectedOpt = vm.settings.resumeRewindSec,
                     label = { if (it == 0) "关" else "${it}秒" },
                 ) { v -> vm.updateSettings { it.copy(resumeRewindSec = v) } }
             }
@@ -94,7 +94,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("跳过片头（手动）") {
                 Segmented(
                     options = listOf(0, 15, 30, 60),
-                    selected = vm.settings.skipIntroSec,
+                    selectedOpt = vm.settings.skipIntroSec,
                     label = { "${it}s" },
                 ) { v -> vm.setManualSkipIntro(v) }
             }
@@ -214,7 +214,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("音质") {
                 Segmented(
                     options = AudioQuality.entries,
-                    selected = vm.settings.audioQuality,
+                    selectedOpt = vm.settings.audioQuality,
                     label = { it.label },
                 ) { q -> vm.setAudioQuality(q) }
             }
@@ -260,13 +260,13 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 SegmentedRow("夜间暂停时刻") {
                     Segmented(
                         options = listOf(23, 0, 1, 2, 3),
-                        selected = vm.settings.nightPauseHour,
+                        selectedOpt = vm.settings.nightPauseHour,
                         label = { "${it}点" },
                     ) { v -> vm.updateSettings { it.copy(nightPauseHour = v) } }
                     Spacer(Modifier.height(6.dp))
                     Segmented(
                         options = listOf(0, 30),
-                        selected = vm.settings.nightPauseMinute,
+                        selectedOpt = vm.settings.nightPauseMinute,
                         label = { if (it == 0) "整点" else "半点" },
                     ) { v -> vm.updateSettings { it.copy(nightPauseMinute = v) } }
                 }
@@ -284,26 +284,26 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 SegmentedRow("儿童锁开始") {
                     Segmented(
                         options = listOf(20, 21, 22, 23),
-                        selected = vm.settings.childLockStartHour,
+                        selectedOpt = vm.settings.childLockStartHour,
                         label = { "${it}点" },
                     ) { v -> vm.updateSettings { it.copy(childLockStartHour = v) } }
                     Spacer(Modifier.height(6.dp))
                     Segmented(
                         options = listOf(0, 30),
-                        selected = vm.settings.childLockStartMinute,
+                        selectedOpt = vm.settings.childLockStartMinute,
                         label = { if (it == 0) "整点" else "半点" },
                     ) { v -> vm.updateSettings { it.copy(childLockStartMinute = v) } }
                 }
                 SegmentedRow("儿童锁结束") {
                     Segmented(
                         options = listOf(5, 6, 7, 8),
-                        selected = vm.settings.childLockEndHour,
+                        selectedOpt = vm.settings.childLockEndHour,
                         label = { "${it}点" },
                     ) { v -> vm.updateSettings { it.copy(childLockEndHour = v) } }
                     Spacer(Modifier.height(6.dp))
                     Segmented(
                         options = listOf(0, 30),
-                        selected = vm.settings.childLockEndMinute,
+                        selectedOpt = vm.settings.childLockEndMinute,
                         label = { if (it == 0) "整点" else "半点" },
                     ) { v -> vm.updateSettings { it.copy(childLockEndMinute = v) } }
                 }
@@ -315,7 +315,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("预缓冲后面集数") {
                 Segmented(
                     options = listOf(0, 1, 3, 5, 9),
-                    selected = vm.settings.prefetchCount,
+                    selectedOpt = vm.settings.prefetchCount,
                     label = { if (it == 0) "关" else "$it 集" },
                 ) { v -> vm.setPrefetchCount(v) }
             }
@@ -331,7 +331,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("缓存上限") {
                 Segmented(
                     options = listOf(200, 500, 1024, 2048),
-                    selected = vm.settings.cacheLimitMb,
+                    selectedOpt = vm.settings.cacheLimitMb,
                     label = { if (it >= 1024) "${it / 1024}GB" else "${it}MB" },
                 ) { v -> vm.setCacheLimitMb(v) }
             }
@@ -339,7 +339,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("追更数量") {
                 Segmented(
                     options = listOf(0, 2, 5, 10),
-                    selected = vm.settings.followUpdateCount,
+                    selectedOpt = vm.settings.followUpdateCount,
                     label = { if (it == 0) "关" else "前 $it 本" },
                 ) { v -> vm.setFollowUpdateCount(v) }
             }
@@ -368,7 +368,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("主题背景") {
                 Segmented(
                     options = ThemeMode.entries,
-                    selected = vm.settings.themeMode,
+                    selectedOpt = vm.settings.themeMode,
                     label = {
                         when (it) {
                             ThemeMode.System -> "跟随系统"
@@ -383,7 +383,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SegmentedRow("播放页样式") {
                 Segmented(
                     options = PlayerStyle.entries,
-                    selected = vm.settings.playerStyle,
+                    selectedOpt = vm.settings.playerStyle,
                     label = {
                         when (it) {
                             PlayerStyle.Classic -> "经典"
@@ -569,7 +569,7 @@ private fun <T> Segmented(options: List<T>, selectedOpt: T, label: (T) -> String
                     .background(if (active) Palette.Surface else Color.Transparent)
                     .semantics {
                         role = Role.RadioButton
-                        selected = active
+                        selectedOpt = active
                     }
                     .clickable { onSelect(opt) }
                     .padding(vertical = 6.dp),
