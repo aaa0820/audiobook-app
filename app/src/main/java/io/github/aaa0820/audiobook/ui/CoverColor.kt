@@ -210,17 +210,21 @@ internal fun dynamicGradientColor(base: Color, index: Int): Color {
 /**
  * 渐变三色标整组生成（2026-12-28 用户问「颜色对吗」实测：蓝封面色相
  * 213°跟对了，但第三色标取到封面黑色区、饱和度仅 0.03，渐变中段
- * 一条灰带）。主色有彩（饱和度≥0.25）时，中性次色（<0.18）染主色相、
+ * 一条灰带）。主色有彩（饱和度≥0.40）时，中性次色（<0.18）染主色相、
  * 按主色饱和度 55% 给色，不再出灰带；整封面中性（白封面）不硬造色相。
  */
 internal fun dynamicGradientColors(bases: List<Color>): List<Color> {
     val anchor = bases.maxByOrNull { rgbToHsv(it).second } ?: return emptyList()
     val (anchorHue, anchorSat, _) = rgbToHsv(anchor)
     return bases.mapIndexed { index, base ->
-        val (_, s, v) = rgbToHsv(base)
-        val effective = if (s < 0.18f && anchorSat >= 0.25f) {
-            hsvToRgb(anchorHue, anchorSat * 0.55f, v.coerceAtLeast(0.30f))
-        } else base
+        val (h, s, v) = rgbToHsv(base)
+        val effective = when {
+            // 整封面近中性（白封面，锚点饱和度<0.40）：不硬造色相，
+            // 整组压饱和保持灰调（深蓝灰色标也不冒色）
+            anchorSat < 0.40f -> hsvToRgb(h, minOf(s, 0.25f), v)
+            s < 0.18f -> hsvToRgb(anchorHue, anchorSat * 0.55f, v.coerceAtLeast(0.30f))
+            else -> base
+        }
         dynamicGradientColor(effective, index)
     }
 }

@@ -74,8 +74,11 @@ class SourceOrderTest {
         assert(!plugin.contains("dragOffsetY = if (draggingKey")) {
             "偏移不能以 Float 传参（每帧全表重组）"
         }
-        assert(plugin.contains("placementSpec = if (draggingKey == source.key)")) {
-            "被拖行应关位置动画跟手"
+        assert(
+            plugin.contains("placementSpec = if (draggingKey == null ||") &&
+                plugin.contains("draggingKey == source.key"),
+        ) {
+            "被拖行应关位置动画跟手，平时整表也不做位置动画"
         }
         assert(plugin.contains("withFrameNanos")) { "边缘滚动应帧同步" }
         assert(!plugin.contains("delay(16)")) { "边缘滚动不能定速步进" }
