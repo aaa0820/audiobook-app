@@ -75,7 +75,7 @@ fun parseXimalayaAlbumAnchor(json: String): Pair<Long, String>? {
 
 /** 计数文案：1158521 -> 115.9万；123456789 -> 1.2亿；不足一万原样 */
 fun fmtXimalayaCount(count: Int): String = when {
-    count >= 100_000_000 -> "%.1f亿".format(count / 100_000_000.0).removeSuffix(".0亿") + "亿"
-    count >= 10_000 -> "%.1f万".format(count / 10_000.0).removeSuffix(".0万") + "万"
+    count >= 100_000_000 -> "%.1f".format(count / 100_000_000.0).removeSuffix(".0") + "亿"
+    count >= 10_000 -> "%.1f".format(count / 10_000.0).removeSuffix(".0") + "万"
     else -> count.toString()
 }
