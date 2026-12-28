@@ -557,13 +557,13 @@ private fun fmtBytes(bytes: Long): String = when {
 }
 
 @Composable
-private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+private fun <T> Segmented(options: List<T>, selectedOpt: T, label: (T) -> String, onSelect: (T) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
             .background(Palette.Surface2).padding(3.dp),
     ) {
         options.forEach { opt ->
-            val active = opt == selected
+            val active = opt == selectedOpt
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
                     .background(if (active) Palette.Surface else Color.Transparent)

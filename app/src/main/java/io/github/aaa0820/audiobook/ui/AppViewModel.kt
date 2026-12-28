@@ -5178,13 +5178,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val idx = matchChapterIndex(
                         chapters, failedTitle, failedIndex, failedCount,
                     )
-                    if (idx < 0) return@runCatching false
-                    // 只换音频来源：封面/书名保留原书，借封面/超分缓存不重置
-                    startChapter(
-                        keepOriginalDisplay(original.book, fullBook),
-                        chapters, idx, resumePos,
-                    )
-                    true
+                    if (idx < 0) {
+                        false
+                    } else {
+                        // 只换音频来源：封面/书名保留原书，借封面/超分缓存不重置
+                        startChapter(
+                            keepOriginalDisplay(original.book, fullBook),
+                            chapters, idx, resumePos,
+                        )
+                        true
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (t: Throwable) {
