@@ -5,6 +5,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.animation.core.Spring
@@ -45,8 +50,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -114,11 +117,14 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
     var lastDragEndAt by remember { mutableStateOf(0L) }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    LaunchedEffect(vm.sources.map { it.key }) {
-        if (draggingKey == null) orderedKeys = vm.sources.map { it.key }
+    val sourceKeys by remember {
+        derivedStateOf { vm.sources.map { it.key } }
+    }
+    LaunchedEffect(sourceKeys) {
+        if (draggingKey == null) orderedKeys = sourceKeys
     }
     // 缺 API Key 从搜索报错直达：展开该插件的设置表单并滚到它
-    LaunchedEffect(vm.pluginFocusKey, vm.sources.map { it.key }) {
+    LaunchedEffect(vm.pluginFocusKey, sourceKeys) {
         val focus = vm.pluginFocusKey ?: return@LaunchedEffect
         val index = vm.sources.indexOfFirst { it.key == focus }
         if (index >= 0) {
@@ -421,7 +427,11 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
                         fadeOutSpec = null,
                         // 被拖行不做位置动画（跟手平移，动画会与手指打架显粘）；
                         // 其余行弹簧让位
-                        placementSpec = if (draggingKey == source.key) {
+                        // 只在拖动排序时弹簧让位；平时点开关/列表更新
+                        // 不做位置动画，防整表动画卡顿吞点击
+                        placementSpec = if (draggingKey == null ||
+                            draggingKey == source.key
+                        ) {
                             null
                         } else {
                             spring(
@@ -806,13 +816,9 @@ private fun PluginRow(
                     )
                 }
             }
-            Switch(
+            CompactSwitch(
                 checked = source.enabled,
                 onCheckedChange = { vm.setSourceEnabled(source.key, it) },
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = Palette.HomeGold,
-                    checkedThumbColor = Color.White,
-                ),
             )
             Icon(
                 if (expanded) {
@@ -892,13 +898,9 @@ private fun PluginRow(
                             color = Palette.Muted, fontSize = 12.sp,
                         )
                     }
-                    Switch(
+                    CompactSwitch(
                         checked = source.paid,
                         onCheckedChange = { vm.setSourcePaid(source, it) },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = Palette.HomeGold,
-                            checkedThumbColor = Color.White,
-                        ),
                     )
                 }
                 Text(
@@ -954,4 +956,50 @@ private fun DetailAction(
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     )
+}
+
+/**
+ * 紧凑开关：轨道 42x24dp、滑块 18dp（Material 默认 52x32 在 60dp 行里
+ * 显巨大，用户 2026-12-28「开关巨大，点不了关闭」）。触区 48x36dp 不缩，
+ * toggleable 子节点直接消费点按，不被整行长按拖拽/点击手势吞。
+ */
+@Composable
+private fun CompactSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 20.dp else 2.dp,
+        label = "compactSwitchThumb",
+    )
+    Box(
+        Modifier.size(width = 48.dp, height = 36.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(width = 42.dp, height = 24.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (checked) Palette.HomeGold else Palette.Surface2,
+                )
+                .border(
+                    0.7.dp,
+                    if (checked) Palette.HomeGold else Palette.Outline,
+                    RoundedCornerShape(999.dp),
+                ),
+        ) {
+            Box(
+                Modifier.offset(x = thumbOffset, y = 2.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(0.5.dp, Palette.Outline, CircleShape),
+            )
+        }
+    }
 }

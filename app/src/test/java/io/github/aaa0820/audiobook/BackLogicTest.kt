@@ -43,6 +43,20 @@ class BackLogicTest {
     }
 
     @Test
+    fun detailFromPlayerFallbackNeverLoops() {
+        // 2026-12-28 录屏：详情↔播放互跳退不出去。栈退空后详情来处=播放页，
+        // 兜底必须回底栏页，绝不回播放页（否则与播放来处=详情互指无限循环）
+        assertEquals(
+            Screen.Home,
+            BackLogic.target(Screen.Detail, Screen.Home, Screen.Player, Screen.Detail),
+        )
+        assertEquals(
+            Screen.Shelf,
+            BackLogic.target(Screen.Detail, Screen.Shelf, Screen.Player, Screen.Detail),
+        )
+    }
+
+    @Test
     fun searchAndSubPages() {
         assertEquals(
             Screen.Home,

@@ -295,7 +295,8 @@ class PlaybackService : MediaSessionService() {
                     KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -1
                     else -> 0
                 }
-                if (delta != 0 && chapterJumpHandler != null) {
+                if (delta != 0) {
+                    // handler 未注册同样吞掉，不落默认 seek 本集末尾/重播
                     chapterJumpHandler?.invoke(delta)
                     return true
                 }
@@ -373,14 +374,16 @@ private class ChapterForwardingPlayer(
             )
             .build()
 
-    override fun seekToNext() = jump(1) { super.seekToNext() }
-    override fun seekToNextMediaItem() = jump(1) { super.seekToNextMediaItem() }
-    override fun seekToPrevious() = jump(-1) { super.seekToPrevious() }
-    override fun seekToPreviousMediaItem() = jump(-1) { super.seekToPreviousMediaItem() }
+    override fun seekToNext() = jump(1)
+    override fun seekToNextMediaItem() = jump(1)
+    override fun seekToPrevious() = jump(-1)
+    override fun seekToPreviousMediaItem() = jump(-1)
 
-    private inline fun jump(delta: Int, fallback: () -> Unit) {
-        val h = handler()
-        if (h != null) h(delta) else fallback()
+    private fun jump(delta: Int) {
+        // handler 未注册（Activity/VM 已销毁、服务后台续播）时宁可不动：
+        // 回退 super 在单集队列下 seekToNext=跳本集末尾、Previous=重播本集，
+        // 耳机/锁屏按上下集反而把正在听的集毁掉；重开 App 后 handler 恢复
+        handler()?.invoke(delta)
     }
 }
 
@@ -438,14 +441,24 @@ private class ArtworkBitmapLoader : BitmapLoader {
                     lastError = e
                 }
             }
+            // 只回退同一封面（同书切集/参数变体）：换书后新封面全拉失败时
+            // 回退上一张会跨书串图，宁可报错显占位
             val cached = lastGoodBitmap
-            if (cached != null && !cached.isRecycled) {
+            if (cached != null && !cached.isRecycled &&
+                lastGoodUri != null && sameCoverUri(lastGoodUri!!, raw)
+            ) {
                 future.set(cached)
             } else {
                 future.setException(lastError ?: IllegalStateException("封面加载失败"))
             }
         }.start()
         return future
+    }
+
+    /** 同一封面判定：原址相等或剥尺寸后缀/查询串后相等（同书参数变体） */
+    private fun sameCoverUri(a: String, b: String): Boolean {
+        fun base(u: String) = u.substringBefore('!').substringBefore('?')
+        return a == b || base(a) == base(b)
     }
 
     private fun fetchBitmap(url: String): Bitmap {

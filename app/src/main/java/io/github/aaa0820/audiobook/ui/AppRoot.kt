@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -176,7 +178,11 @@ fun AppRoot(vm: AppViewModel) {
         if (showChrome && vm.currentBook != null) {
             MiniCapsule(
                 vm,
+                // zIndex+独立图层：压在磨砂底栏/Haze 内容层之上，
+                // 防每秒 tick 重组时被内容层盖住闪烁（2026-12-28 录屏）
                 Modifier.align(Alignment.BottomStart)
+                    .zIndex(2f)
+                    .graphicsLayer { }
                     .navigationBarsPadding()
                     .padding(start = 12.dp, bottom = 84.dp),
             )

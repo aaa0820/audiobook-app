@@ -41,6 +41,26 @@ class AudioEnhanceTest {
         // 平滑：变大慢、变小快，不抽吸
         assertTrue(LoudnessMath.smooth(1f, 2f) < 1.1f)
         assertTrue(LoudnessMath.smooth(2f, 1f) < 1.8f)
+        // 2026-12-28 杂音修复：23ms 块的时间常数 alpha 很小，
+        // 增益单步变化 ≤0.01（原固定 alpha 单步最高跳 0.14 抽吸咔哒）
+        val blockSec = 1024f / 44100f
+        assertTrue(LoudnessMath.alphaFor(blockSec, LoudnessMath.GAIN_TAU_DOWN_SEC) < 0.03f)
+        assertTrue(LoudnessMath.alphaFor(blockSec, LoudnessMath.GAIN_TAU_UP_SEC) < 0.02f)
+        assertEquals(1f, LoudnessMath.alphaFor(0f, 1f), 0.001f)
+    }
+
+    @Test fun loudnessNoZipperWiring() {
+        val enhance = src("player/AudioEnhance.kt")
+        val fx = src("player/AudioFx.kt")
+        // 长窗估计 + 逐帧增益斜坡 + 软限幅 + 四舍五入，flush 不清增益
+        assertTrue(enhance.contains("meanSquareEstimate"))
+        assertTrue(enhance.contains("prevGain + (gain - prevGain)"))
+        assertTrue(enhance.contains("AudioFxMath.softLimit(sample * g)"))
+        assertTrue(enhance.contains("roundToInt()"))
+        assertTrue(enhance.contains("override fun onFlush() = Unit"))
+        assertFalse(enhance.contains("(sample * gain).toInt()"))
+        assertTrue(fx.contains("roundToInt()"))
+        assertFalse(fx.contains("(scratch[n++] * 32768f).toInt()"))
     }
 
     @Test fun wiringIsReal() {

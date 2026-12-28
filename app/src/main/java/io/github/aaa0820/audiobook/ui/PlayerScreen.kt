@@ -297,7 +297,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
         return
     }
     val chapter = vm.currentChapter
-    val nextChapter = vm.currentChapters.getOrNull(vm.player.chapterIndex + 1)
+    // 下一集放行按已知总集数：旧目录/部分前缀末尾不灰死（2026-12-28 连播停集尾）
+    val hasNextChapter = vm.hasNextChapter()
     // 封面增强（借封面/超分）：进播放页后台跑，先显原图，好了覆盖层换上
     LaunchedEffect(book.coverKey) { vm.ensureCoverEnhanced(book) }
     val enhancedCover = vm.enhancedCover?.takeIf { it.bookId == book.coverKey }
@@ -328,7 +329,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
         // 经典为默认，设置-外观-播放页样式切换
         if (simpleStyle) {
             SimplePlayerContent(
-                vm = vm, book = book, chapter = chapter, nextChapter = nextChapter,
+                vm = vm, book = book, chapter = chapter, hasNextChapter = hasNextChapter,
                 baseColor = baseColor, coverColors = coverColors, onPanel = { panel = it },
             )
         } else Column(Modifier.fillMaxSize()) {
@@ -595,7 +596,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                     SkipButton(
                         icon = Icons.Rounded.SkipNext, contentDescription = "下一集",
-                        enabled = nextChapter != null,
+                        enabled = hasNextChapter,
                     ) { vm.jumpChapter(1) }
                     Seek15Button(forward = true) {
                         vm.seek(
@@ -1056,13 +1057,13 @@ private fun SimplePlayerContent(
     vm: AppViewModel,
     book: Book,
     chapter: Chapter?,
-    nextChapter: Chapter?,
+    hasNextChapter: Boolean,
     baseColor: Color,
     coverColors: List<Color>,
     onPanel: (Panel) -> Unit,
 ) {
     // 简洁页克制动态取色（2026-12-26 用户点醒：听音乐每首歌都变，听书几百章
-    // 都不变，要耐看）：背景深 neutral 为主、封面色晕染（饱和度≤0.32、
+    // 都不变，要耐看）：背景深 neutral 为主、封面色晕染（饱和度≤0.36、
     // 明度0.18–0.34，色相跟随不灰），强调色只用进度已播/倍速角标（饱和度≤0.38），
     // 播放键/图标保持白色；baseColor 已在取色层 450ms 动画，换书平滑过渡。
     val animatedBg = dynamicBackgroundColor(baseColor)
@@ -1299,7 +1300,7 @@ private fun SimplePlayerContent(
                 Spacer(Modifier.width(18.dp))
                 SkipButton(
                     icon = SimpleSkipNextIcon, contentDescription = "下一集",
-                    enabled = nextChapter != null, tint = fg,
+                    enabled = hasNextChapter, tint = fg,
                     touchSize = 48.dp, iconSize = 23.dp,
                 ) { vm.jumpChapter(1) }
             }
@@ -1929,7 +1930,7 @@ private fun SimpleGradientBackground(coverColors: List<Color>, playing: Boolean)
             phase = next
         }
     }
-    val stops = remember(coverColors) { coverColors.mapIndexed { i, c -> dynamicGradientColor(c, i) } }
+    val stops = remember(coverColors) { dynamicGradientColors(coverColors) }
     Box(
         Modifier.fillMaxSize().drawBehind {
             // phase 只在绘制阶段读：逐帧只重绘背景，不重组

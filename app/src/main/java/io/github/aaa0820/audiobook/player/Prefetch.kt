@@ -451,6 +451,11 @@ class PrefetchManager(private val context: Context) {
                             download.percentDownloaded,
                         )
                     }
+                    // 下载完成/失败即摘 activeKeys：留着的话切集 schedule 会把
+                    // 刚预缓冲好的那集当无关预取 removeDownload 删掉重下
+                    if (download.state == Download.STATE_COMPLETED ||
+                        download.state == Download.STATE_FAILED
+                    ) activeKeys.remove(key)
                     onStateChanged?.invoke(key, state)
                 }
 
@@ -492,11 +497,19 @@ class PrefetchManager(private val context: Context) {
             .filter { it <= lastChapterIndex }
             .map { PrefetchCache.cacheKey(bookId, it, quality) }
             .toSet()
-        // 取消无关预取（换书/跳集/关预缓冲），已完成的留缓存待 LRU
+        // 取消无关预取（换书/跳集/关预缓冲），已完成的留缓存待 LRU：
+        // removeDownload 会删已下数据，已完成的一律不删（只摘登记），
+        // 否则切到刚预缓冲好的那集反而把它的缓存删掉白白重下流量
         activeKeys.filter { it !in wanted }.forEach { key ->
-            runCatching { downloadManager.removeDownload(key) }
+            val completed = runCatching {
+                downloadManager.downloadIndex.getDownload(key)?.state ==
+                    Download.STATE_COMPLETED
+            }.getOrDefault(false)
+            if (!completed) {
+                runCatching { downloadManager.removeDownload(key) }
+                onStateChanged?.invoke(key, null)
+            }
             activeKeys.remove(key)
-            onStateChanged?.invoke(key, null)
         }
         if (count <= 0 || provider == null || wanted.isEmpty()) return
         scheduleJob = scope.launch {

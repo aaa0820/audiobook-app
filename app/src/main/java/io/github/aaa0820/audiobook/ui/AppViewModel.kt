@@ -46,6 +46,7 @@ import io.github.aaa0820.audiobook.data.PointsCallCodec
 import io.github.aaa0820.audiobook.data.PointsSaver
 import io.github.aaa0820.audiobook.data.FollowCodec
 import io.github.aaa0820.audiobook.data.FollowState
+import io.github.aaa0820.audiobook.data.AdvanceLogic
 import io.github.aaa0820.audiobook.data.PlaybackGuard
 import io.github.aaa0820.audiobook.data.MusicFreeSubscription
 import io.github.aaa0820.audiobook.data.SettingsStore
@@ -212,10 +213,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         suppressBackPush = false
     }
 
+    /**
+     * 栈折叠：目标页已在返回栈顶（详情↔播放来回跳）时直接弹回它，
+     * 不再压一层——否则来回点封面/章节栈越堆越深，返回要逐层重演互跳。
+     */
+    private fun collapseTo(target: Screen): Boolean {
+        if (screen == target || backStack.lastOrNull() != target) return false
+        backStack.removeLast()
+        suppressBackPush = true
+        screen = target
+        suppressBackPush = false
+        return true
+    }
+
     /** 迷你播放器进播放器：记来处，返回回当时页面 */
     fun openPlayer() {
         if (screen != Screen.Player) playerOrigin = screen
-        screen = Screen.Player
+        if (!collapseTo(Screen.Player)) screen = Screen.Player
     }
 
     /**
@@ -226,6 +240,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openPlayerBookDetail() {
         val book = playerBook ?: return
         if (screen == Screen.Detail && detailBook?.id == book.id) return
+        // 本来就是从这本书详情进的播放页：弹回原详情，不新压一层（防互跳堆栈）
+        if (detailBook?.id == book.id && collapseTo(Screen.Detail)) return
         openDetail(book)
     }
 
@@ -239,6 +255,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (target == null) {
             target = BackLogic.target(screen, tab, detailOrigin, playerOrigin)
                 ?: return false
+            // 兜底来处只用一次，用完清掉，防详情↔播放来处互指反复互跳
+            detailOrigin = null
+            playerOrigin = null
         }
         suppressBackPush = true
         screen = target
@@ -400,6 +419,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 省积分开关变化：首页自动/手动加载形态随之切换
             maybeReloadHomeForce()
         }
+        if (before.coverBorrow != settings.coverBorrow ||
+            before.coverSuperRes != settings.coverSuperRes
+        ) {
+            // 借封面/超分开关即时生效：关了立即撤增强图，开了立即触发，
+            // 不等下次进播放页 LaunchedEffect(coverKey) 才撞上
+            playerBook?.let { ensureCoverEnhanced(it) }
+        }
         PrefetchCache.setMaxCacheBytes(settings.cacheLimitMb * 1024L * 1024L)
         val snapshot = settings
         viewModelScope.launch { settingsStore.save(snapshot) }
@@ -436,6 +462,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun isOnWifi(): Boolean = isWifi()
 
     private var settingsLoaded = false
+    /** 夜间暂停已触发日期（落盘恢复，声明须在 init 收集之前） */
+    private var nightPauseFiredDate: String? = null
 
     init {
         viewModelScope.launch {
@@ -467,6 +495,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pointsCallsLoaded = false
 
     init {
+        viewModelScope.launch {
+            settingsStore.nightPauseFiredDate.collect { date ->
+                if (date != null) nightPauseFiredDate = date
+            }
+        }
         viewModelScope.launch {
             settingsStore.pointsCallsRaw.collect { raw ->
                 if (pointsCallsLoaded) return@collect
@@ -579,7 +612,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- 夜间暂停 / 儿童锁守卫 ----
-    private var nightPauseFiredDate: String? = null
 
     private fun nowMinuteOfDay(): Int {
         val t = LocalTime.now()
@@ -619,6 +651,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 PlaybackGuard.isNightPauseMinute(nowMinuteOfDay(), target)
             ) {
                 nightPauseFiredDate = today
+                viewModelScope.launch { settingsStore.saveNightPauseFiredDate(today) }
                 pausedAtMs = System.currentTimeMillis()
                 player = player.copy(playing = false)
                 controller.pause(); flushProgress()
@@ -856,6 +889,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             db.sourceDao().observeSources().collect { entities ->
+                // 快路径：只是启停/当前源/排序/付费标记变了（插件页点开关
+                // 就走这条），原地补丁现有源，不全量恢复+clear/addAll
+                // 整表重组——此前每点一次开关全表重建，插件页卡、开关
+                // 像点不动（2026-12-28 用户「卡，点不了关闭」）。
+                if (sourcesLoaded && sources.size == entities.size &&
+                    sources.map { it.key }.toSet() == entities.map { it.key }.toSet() &&
+                    entities.all { e ->
+                        val cur = sources.first { it.key == e.key }
+                        cur.version == e.version && cur.packagePath == e.packagePath &&
+                            cur.name == e.name && cur.format == e.format &&
+                            cur.srcUrl == e.srcUrl
+                    }
+                ) {
+                    entities.forEach { e ->
+                        val i = sources.indexOfFirst { it.key == e.key }
+                        val cur = sources[i]
+                        val patched = cur.copy(
+                            enabled = e.enabled,
+                            sortOrder = e.sortOrder,
+                            autoPaid = e.autoPaid,
+                            paidOverride = e.paidOverride,
+                            paid = PointsSaver.effectivePaid(e.autoPaid, e.paidOverride),
+                        )
+                        if (patched != cur) sources[i] = patched
+                    }
+                    // 排序变化才重排顺序（拖动落盘），启停不动列表结构
+                    val ordered = entities.sortedBy { it.sortOrder }.map { it.key }
+                    if (ordered != sources.map { it.key }) {
+                        val byKey = sources.associateBy { it.key }
+                        sources.clear()
+                        sources.addAll(ordered.mapNotNull { byKey[it] })
+                    }
+                    currentSourceKey = entities.firstOrNull { it.isCurrent }?.key
+                        ?: currentSourceKey
+                    maybeReloadHome()
+                    return@collect
+                }
                 // 单源恢复失败只退占位源；先赋值源列表再找回用户变量，
                 // 找回整体兜底——任何一步异常都不许杀进程/清空源列表
                 // （v1.0.78：找回在赋值前抛错，首页空源后闪退）。
@@ -2800,6 +2870,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         .getOrNull()?.let { (full, chapters, _) ->
                             if (detailBook?.id == book.id && chapters.isNotEmpty()) {
                                 detailBook = full; detailChapters = chapters
+                                // 正在听这本书：播放列表同步新目录，
+                                // 防旧目录末尾误认最后一集、连播停下
+                                if (playerBook?.id == book.id &&
+                                    playerChapters.size < chapters.size
+                                ) {
+                                    playerChapters = chapters
+                                }
                             }
                         }
                 }
@@ -2944,6 +3021,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     detailBook = fullBook
                     detailChapters = chapters
                     detailDescOrder = desc
+                    if (playerBook?.id == book.id &&
+                        playerChapters.size < chapters.size
+                    ) {
+                        playerChapters = chapters
+                    }
                 }
             }
         }
@@ -3176,10 +3258,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
+    private var advancingSinceMs = 0L
+    /** 本集播完已处理（连播/定时停/真末尾停）：tick ENDED 兜底不重复推进，
+     *  防定时停下后 tick 又把下一集顶起来。装载新集/重点本集时清掉 */
+    private var endedHandledKey: String? = null
+    /** 已在列表末尾刷新过目录的集 key：同集只刷新一次，仍末尾就真停 */
+    private var endRefreshKey: String? = null
     private var lastFinishedKey: String? = null
     private var suppressOutroKey: String? = null
     private var pausedAtMs: Long = 0L
     private var restoredOnce = false
+    /** 用户点 × 关过胶囊：本次会话内历史流再发射也不许把胶囊复活，
+     *  直到用户显式点播放（playBook 清除）。此前关闭落盘历史 ->
+     *  observeHistory 发射 -> restoreLastPlayed 把刚关的胶囊又顶回来，
+     *  首页左下消失又出现反复闪（2026-12-28 录屏）。 */
+    private var miniClosedByUser = false
     /** 待落盘的实际收听秒数（每秒 tick 累加，flush 时写历史） */
     private var pendingListenedSec = 0
     private var ticksSinceFlush = 0
@@ -3325,7 +3418,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 重启恢复上次收听（暂停态进迷你播放器，点播放再拉章节+直链续播） */
     private fun restoreLastPlayed(rows: List<HistoryEntity>) {
-        if (restoredOnce || playerBook != null) return
+        if (restoredOnce || miniClosedByUser || playerBook != null) return
         val latest = rows.maxByOrNull { it.updatedAt } ?: return
         restoredOnce = true
         val book = latest.toBook()
@@ -3412,17 +3505,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         positionSec: Int,
         chapters: List<Chapter>? = null,
     ) {
+        miniClosedByUser = false
         bookCache[book.id] = book
         if (childLockedNow()) {
             playerBook = book
             playerLoading = false
             playerError = childLockText()
             if (screen != Screen.Player) playerOrigin = screen
-            screen = Screen.Player
+            if (!collapseTo(Screen.Player)) screen = Screen.Player
             return
         }
         if (screen != Screen.Player) playerOrigin = screen
-        screen = Screen.Player
+        if (!collapseTo(Screen.Player)) screen = Screen.Player
         playerBook = book
         // 同一集已装在播放器里（暂停/播完后重点）：直接 seek+resume，
         // 不重走取址+setMediaItem+prepare 把已缓冲的内存缓冲全丢掉重攒
@@ -3436,6 +3530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 positionSec.coerceAtLeast(0)
             }
             clearBufferingSpinner()
+            endedHandledKey = null
             // 快路径也要补目录：认领服务媒体后章节可能还没回来
             if (!chapters.isNullOrEmpty() && playerChapters.size < chapters.size) {
                 playerChapters = chapters
@@ -3570,6 +3665,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         scheduleBufferingSpinner()
         playerError = null
         mediaKeyLoaded = null
+        endedHandledKey = null
         val addressTtlMs = if (pointsSaverApplies(sourceByKey(book.sourceKey))) {
             PointsSaver.PAID_ADDRESS_TTL_MS
         } else {
@@ -3656,6 +3752,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 胶囊 ×：停止播放并关闭迷你播放器（进度已落盘，历史里可续播） */
     fun closeMiniPlayer() {
+        // 先立防复活标记再落盘：flushProgress 写历史会触发历史流发射，
+        // 恢复逻辑必须先看到已关闭，否则胶囊关掉又弹回来闪烁
+        miniClosedByUser = true
+        restoredOnce = true
         cancelPendingIntroSeek()
         flushProgress()
         playJob?.cancel()
@@ -3883,10 +3983,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         flushProgress()
     }
 
+    /** 下一集按钮放行：已加载列表有下一集，或已知总集数还没听完
+     *  （旧目录缓存/部分前缀时列表末尾不是真末尾，按钮不许灰死） */
+    fun hasNextChapter(): Boolean = AdvanceLogic.hasNext(
+        player.chapterIndex, playerChapters.size, playerBook?.chapterCount ?: 0,
+    )
+
     fun jumpChapter(delta: Int) {
         val book = playerBook ?: return
         val next = player.chapterIndex + delta
-        if (next !in playerChapters.indices) return
+        if (next !in playerChapters.indices) {
+            // 列表末尾再点下一集：先刷新目录确认有没有新集，有就直接播
+            if (delta > 0 && next == playerChapters.size) {
+                refreshChaptersThenPlay(book, next)
+            }
+            return
+        }
         prefetchManager.cancelSchedule()
         skipJob?.cancel()
         switchJob?.cancel(); switchingSource = false
@@ -3921,11 +4033,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         controller.setVolume(1f)
     }
 
+    /**
+     * 列表末尾刷新目录再播目标集：旧缓存/部分前缀把当前集误认成
+     * 最后一集时（下一集灰色、播完暂停），拉完整目录，目标集存在
+     * 就连播；刷新完仍没有才停。返回是否已发起刷新。
+     */
+    private fun refreshChaptersThenPlay(book: Book, targetIndex: Int): Boolean {
+        val key = "${book.id}:${player.chapterIndex}"
+        val cacheAgeMs = System.currentTimeMillis() - (chaptersCacheAt[book.id] ?: 0L)
+        val should = AdvanceLogic.shouldRefreshAtEnd(
+            loadedCount = playerChapters.size,
+            knownTotal = book.chapterCount,
+            cacheAgeMs = cacheAgeMs,
+            paidSource = pointsSaverApplies(sourceByKey(book.sourceKey)),
+            alreadyRefreshed = endRefreshKey == key,
+        )
+        if (!should) return false
+        endRefreshKey = key
+        playerLoading = true
+        scheduleBufferingSpinner()
+        launchPlay {
+            val chapters = runCatching {
+                fetchDetail(book, forceNetwork = true).second
+            }.getOrNull()
+            if (!chapters.isNullOrEmpty() && playerBook?.id == book.id) {
+                playerChapters = chapters
+            }
+            if (!chapters.isNullOrEmpty() && targetIndex in chapters.indices &&
+                playerBook?.id == book.id
+            ) {
+                startChapter(
+                    book, chapters, targetIndex, effectiveIntroSec(),
+                    introSkip = true,
+                )
+            } else {
+                // 刷新完仍是真末尾（或拉目录失败）：已播完才停下；
+                // 片尾触发/手动点下一集时本集还在播，让它播到真结尾
+                // 再由 ENDED 停，不直接掐断
+                advancing = false
+                playerLoading = false
+                clearBufferingSpinner()
+                if (controller.playbackState == Player.STATE_ENDED) {
+                    player = player.copy(playing = false, sleepEpisodes = 0)
+                    controller.pause()
+                } else {
+                    player = player.copy(playing = controller.playWhenReady)
+                }
+                flushProgress()
+            }
+        }
+        return true
+    }
+
     /** 播完/到片尾：默认顺序连播下一集并跳片头；最后一集播完停止 */
     private fun advanceToNext(fromOutro: Boolean) {
         val book = playerBook ?: return
         if (advancing) return
         advancing = true
+        advancingSinceMs = System.currentTimeMillis()
+        endedHandledKey = mediaKeyLoaded
         countEpisodeFinished()
         // 定时按集数：播完这一集后计数，剩 0 集就停下不连播
         val (episodesLeft, stopAfterThis) =
@@ -3965,7 +4131,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-        } else {
+        } else if (!refreshChaptersThenPlay(book, fromIndex + 1)) {
             advancing = false
             player = player.copy(playing = false, sleepEpisodes = 0)
             controller.pause()
@@ -4135,6 +4301,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 bufferingStuckPosSec = -1f
             }
             checkPlaybackGuards()
+            // 连播兜底（2026-12-28 播完一集暂停在集尾）：ENDED 事件那一刻
+            // 若 playerLoading/advancing 挡住推进，事件不重发就永久停在集尾；
+            // advancing 若被旧集迟到结果卡住也先自愈。tick 里状态仍 ENDED、
+            // 位置在集尾、本集未处理、用户没暂停才补推进（定时停/真末尾
+            // 已标记 handled，不会被顶起来）
+            if (advancing && !playerLoading &&
+                System.currentTimeMillis() - advancingSinceMs > 20_000
+            ) {
+                advancing = false
+            }
+            if (!advancing && !playerLoading && mediaKeyLoaded != null &&
+                controller.currentMediaId == mediaKeyLoaded &&
+                controller.playbackState == Player.STATE_ENDED &&
+                AdvanceLogic.endedWatchdogReady(
+                    positionMs = controller.positionMs,
+                    durationMs = controller.durationMs,
+                    sinceStartMs = System.currentTimeMillis() - lastStartAtMs,
+                    playWhenReady = controller.playWhenReady,
+                    alreadyHandled = endedHandledKey == mediaKeyLoaded,
+                )
+            ) {
+                advanceToNext(fromOutro = false)
+                continue
+            }
             if (!player.playing) continue
             pendingListenedSec++
             ticksSinceFlush++

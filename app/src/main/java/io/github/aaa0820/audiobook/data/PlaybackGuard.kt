@@ -22,6 +22,59 @@ object PlaybackGuard {
         "%d:%02d".format(((hour % 24) + 24) % 24, ((minute % 60) + 60) % 60)
 }
 
+/**
+ * 连播推进判定（2026-12-28「播放了一集又暂停了」：第353集播到集尾
+ * 停下、下一集灰色）。播放列表是旧目录缓存/部分前缀时，当前集在
+ * 列表里是「最后一集」但书其实还有下一集——到末尾先刷新目录再决定
+ * 停不停，下一集按钮按已知总集数放行，ENDED 事件被吞时 tick 兜底。
+ */
+object AdvanceLogic {
+    /** 目录缓存超过这个年龄，到列表末尾先刷新确认有没有新集 */
+    const val END_REFRESH_STALE_MS = 30 * 60_000L
+
+    /** 下一集是否存在：已加载列表里有，或已知总集数还没听完 */
+    fun hasNext(chapterIndex: Int, loadedCount: Int, knownTotal: Int): Boolean =
+        chapterIndex + 1 < loadedCount || chapterIndex + 1 < knownTotal
+
+    /**
+     * 已在已加载列表末尾、播完要不要先刷新目录：
+     * 已知总集数比已加载多（部分前缀/旧缓存）必刷新；
+     * 免费源目录缓存过期也刷新（连载书可能刚更新）；
+     * 付费源只在确定有更多集时刷新，不白扣积分；
+     * 同一集只刷新一次，刷新完仍是末尾就真停。
+     */
+    fun shouldRefreshAtEnd(
+        loadedCount: Int,
+        knownTotal: Int,
+        cacheAgeMs: Long,
+        paidSource: Boolean,
+        alreadyRefreshed: Boolean,
+    ): Boolean {
+        if (alreadyRefreshed) return false
+        if (knownTotal > loadedCount) return true
+        if (paidSource) return false
+        return cacheAgeMs > END_REFRESH_STALE_MS
+    }
+
+    /**
+     * ENDED tick 兜底：事件那一刻 playerLoading/advancing 挡住推进时，
+     * 事件不会重发、集尾就永久暂停。tick 里状态仍 ENDED、位置在集尾、
+     * 本集还没处理过播完、用户没暂停（playWhenReady）才补推进；
+     * 刚装载 2.5 秒内的迟到 ENDED（旧集事件）不补。
+     */
+    fun endedWatchdogReady(
+        positionMs: Long,
+        durationMs: Long,
+        sinceStartMs: Long,
+        playWhenReady: Boolean,
+        alreadyHandled: Boolean,
+    ): Boolean {
+        if (!playWhenReady || alreadyHandled) return false
+        if (sinceStartMs < 2_500) return false
+        return durationMs <= 0 || positionMs >= durationMs - 3_000
+    }
+}
+
 /** 追更状态一行：上次已知总集数 + 本次新增集数 */
 data class FollowState(val knownCount: Int, val newCount: Int)
 

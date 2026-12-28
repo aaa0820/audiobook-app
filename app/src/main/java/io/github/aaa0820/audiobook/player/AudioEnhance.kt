@@ -4,6 +4,8 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.exoplayer.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
+import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -53,6 +55,23 @@ object LoudnessMath {
         val alpha = if (target < current) 0.25f else 0.05f
         return current + (target - current) * alpha
     }
+
+    /**
+     * 按块时长的时间常数平滑（2026-12-28 杂音排查）：
+     * 原来每块固定 alpha（降 0.25/升 0.05）且目标由单块 RMS/峰值算，
+     * 语音块间峰值乱跳，增益 std 0.17、单步最高跳 0.14（23ms 块），
+     * 听感是音量抽吸+块边界咔哒。改长窗估计（见处理器）+
+     * 时间常数平滑：降 tau 0.8s、升 tau 1.5s，单步 ≤0.01。
+     */
+    fun alphaFor(blockSec: Float, tauSec: Float): Float =
+        if (blockSec <= 0f || tauSec <= 0f) 1f else 1f - exp(-blockSec / tauSec)
+
+    const val GAIN_TAU_DOWN_SEC = 0.8f
+    const val GAIN_TAU_UP_SEC = 1.5f
+    /** 响度估计窗：均方 EMA 时间常数，估整段节目响度而非单块 */
+    const val ESTIMATE_TAU_SEC = 3f
+    /** 峰值估计衰减时间常数（快攻慢放） */
+    const val PEAK_DECAY_TAU_SEC = 2f
 }
 
 /**
@@ -67,9 +86,17 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
     var enabled: Boolean = false
 
     private var gain: Float = 1f
+    private var sampleRate: Int = 44100
+    private var channels: Int = 2
+    /** 长窗均方估计（-1=未建立）；目标增益由它算，不随单块峰值乱跳 */
+    private var meanSquareEstimate: Double = -1.0
+    private var peakEstimate: Float = 0f
+    private var wasEnabled: Boolean = false
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+            sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
+            channels = inputAudioFormat.channelCount.coerceAtLeast(1)
             inputAudioFormat
         } else {
             AudioProcessor.AudioFormat.NOT_SET
@@ -80,9 +107,17 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
         if (remaining == 0) return
         val output = replaceOutputBuffer(remaining)
         if (!enabled) {
+            wasEnabled = false
             output.put(inputBuffer)
             output.flip()
             return
+        }
+        if (!wasEnabled) {
+            // 刚打开均衡：从 1 倍增益斜坡爬升，不一步跳到旧增益爆音
+            wasEnabled = true
+            gain = 1f
+            meanSquareEstimate = -1.0
+            peakEstimate = 0f
         }
         // 先测 RMS/峰值（不移动 position，用绝对读）
         val start = inputBuffer.position()
@@ -98,28 +133,60 @@ class LoudnessAudioProcessor : BaseAudioProcessor() {
             i += 2
             samples++
         }
+        val prevGain = gain
         if (samples > 0) {
+            val frames = (samples / channels).coerceAtLeast(1)
+            val blockSec = frames.toFloat() / sampleRate
             val rms = sqrt(sumSquares / samples).toFloat()
-            gain = LoudnessMath.smooth(gain, LoudnessMath.targetGain(rms, peak))
+            if (rms >= LoudnessMath.SILENCE_RMS) {
+                val ms = sumSquares / samples
+                meanSquareEstimate = if (meanSquareEstimate < 0) {
+                    ms
+                } else {
+                    val a = LoudnessMath.alphaFor(blockSec, LoudnessMath.ESTIMATE_TAU_SEC)
+                    meanSquareEstimate + (ms - meanSquareEstimate) * a
+                }
+                val decay = exp(-blockSec / LoudnessMath.PEAK_DECAY_TAU_SEC)
+                peakEstimate = maxOf(peak, peakEstimate * decay)
+                val estRms = sqrt(meanSquareEstimate).toFloat()
+                val target = LoudnessMath.targetGain(estRms, peakEstimate)
+                if (!target.isNaN()) {
+                    val tau = if (target < gain) {
+                        LoudnessMath.GAIN_TAU_DOWN_SEC
+                    } else {
+                        LoudnessMath.GAIN_TAU_UP_SEC
+                    }
+                    gain += (target - gain) * LoudnessMath.alphaFor(blockSec, tau)
+                }
+            }
         }
-        // 按当前增益逐采样放大并限幅写出；奇数字节尾原样拷贝不丢数据
+        // 增益在块内逐帧线性斜坡（原块常量增益在边界阶跃出咔哒声）；
+        // 软限幅兜住慢增益下的瞬态峰值，永不硬削波；
+        // 四舍五入量化（原截断在低电平有死区失真，误差 RMS 0.58→0.30 LSB）
+        val totalFrames = (samples / channels).coerceAtLeast(1)
         var j = start
+        var frameIndex = 0
         while (j + 1 < start + remaining) {
-            val sample = inputBuffer.getShort(j)
-            val scaled = (sample * gain).toInt().coerceIn(-32768, 32767)
-            output.putShort(scaled.toShort())
-            j += 2
+            val t = if (totalFrames > 1) frameIndex.toFloat() / (totalFrames - 1) else 1f
+            val g = prevGain + (gain - prevGain) * t
+            for (c in 0 until channels) {
+                if (j + 1 >= start + remaining) break
+                val sample = inputBuffer.getShort(j) / 32768f
+                val limited = AudioFxMath.softLimit(sample * g)
+                val scaled = (limited * 32768f).roundToInt().coerceIn(-32768, 32767)
+                output.putShort(scaled.toShort())
+                j += 2
+            }
+            frameIndex++
         }
         if (j < start + remaining) output.put(inputBuffer.get(j))
         inputBuffer.position(start + remaining)
         output.flip()
     }
 
-    override fun onFlush() {
-        gain = 1f
-    }
+    // flush（seek/切集）不清增益与估计：原来清回 1 倍再爬升，
+    // 每次 seek 音量先掉后涨还带咔哒；同书节目响度没变，保留更稳。
+    override fun onFlush() = Unit
 
-    override fun onReset() {
-        gain = 1f
-    }
+    override fun onReset() = Unit
 }

@@ -20,7 +20,9 @@ object BackLogic {
         playerOrigin: Screen?,
     ): Screen? = when (screen) {
         Screen.Player -> playerOrigin?.takeIf { it != Screen.Player } ?: tab
-        Screen.Detail -> detailOrigin?.takeIf { it != Screen.Detail } ?: tab
+        // 详情来处是播放页时兜底绝不回播放页：栈退空后详情↔播放来处互指会无限互跳
+        // （2026-12-28 录屏：详情目录与播放页反复来回、退不出去）；正常栈路径仍可回播放页
+        Screen.Detail -> detailOrigin?.takeIf { it != Screen.Detail && it != Screen.Player } ?: tab
         Screen.Search -> Screen.Home
         Screen.SourceLogin -> Screen.Sources
         Screen.Achievement -> Screen.Level

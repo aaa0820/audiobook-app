@@ -9,6 +9,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -600,7 +601,8 @@ class AudioFxProcessor : BaseAudioProcessor() {
         val output = replaceOutputBuffer(remaining)
         n = 0
         while (n < frames * channels) {
-            val q = (scratch[n++] * 32768f).toInt().coerceIn(-32768, 32767)
+            // 四舍五入量化：截断在低电平有死区失真（误差 RMS 0.58→0.30 LSB）
+            val q = (scratch[n++] * 32768f).roundToInt().coerceIn(-32768, 32767)
             output.putShort(q.toShort())
         }
         // 不足一帧的尾字节原样拷贝不丢数据

@@ -1,5 +1,6 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.data.AdvanceLogic
 import io.github.aaa0820.audiobook.data.FollowCodec
 import io.github.aaa0820.audiobook.data.FollowState
 import io.github.aaa0820.audiobook.data.PlaybackGuard
@@ -164,5 +165,82 @@ class PlaybackGuardTest {
         assert(vm.contains("cancelPendingIntroSeek()")) {
             "用户暂停/seek 未取消延迟跳片头，音量可能不恢复"
         }
+    }
+
+    @Test
+    fun externalReviewSixIssuesFixed() {
+        // 2026-12-27 外部审查6条核实后修复的接线守卫
+        val root = File("src/main/java/io/github/aaa0820/audiobook")
+        val prefetch = File(root, "player/Prefetch.kt").readText()
+        // 1 切集不删已预缓冲完成的那集
+        assert(prefetch.contains("downloadIndex.getDownload(key)")) { "schedule 未查完成态就删" }
+        assert(prefetch.contains("STATE_COMPLETED ||")) { "下载完成未摘 activeKeys" }
+        val detail = File(root, "ui/SearchDetail.kt").readText()
+        // 2 目录定位 header 变化/倒序部分加载重定位
+        assert(detail.contains("locatedHeaderItems != headerItems")) { "header 变化未重定位" }
+        assert(detail.contains("descOrder && partialLoading")) { "倒序部分加载仍提前定位" }
+        val vm = File(root, "ui/AppViewModel.kt").readText()
+        // 3 夜间暂停触发日期落盘
+        assert(vm.contains("saveNightPauseFiredDate(today)")) { "夜间暂停日期未落盘" }
+        // 4 借封面/超分开关即时生效
+        assert(vm.contains("before.coverBorrow != settings.coverBorrow")) { "封面开关未即时触发" }
+        val service = File(root, "player/PlaybackService.kt").readText()
+        // 5 handler 未注册不回退 seek 本集末尾
+        assert(!service.contains("super.seekToNext()")) { "上下集仍回退 super.seekToNext" }
+        // 6 通知封面只回退同一封面，不跨书串图
+        assert(service.contains("sameCoverUri(lastGoodUri!!, raw)")) { "封面回退未校验同图" }
+    }
+
+    @Test
+    fun detailPlayerNavNeverLoops() {
+        // 2026-12-28 录屏：详情目录↔播放页反复互跳退不出去
+        val root = File("src/main/java/io/github/aaa0820/audiobook")
+        val vm = File(root, "ui/AppViewModel.kt").readText()
+        assert(vm.contains("private fun collapseTo(target: Screen)")) { "详情↔播放未做栈折叠" }
+        assert(vm.contains("collapseTo(Screen.Detail)")) { "封面回详情仍新压一层" }
+        assert(vm.contains("detailOrigin = null")) { "兜底来处未清，互指循环" }
+        val detail = File(root, "ui/SearchDetail.kt").readText()
+        assert(detail.contains("已暂停")) { "暂停时目录仍标正在播放" }
+    }
+
+    @Test
+    fun advanceAtStaleListEndRefreshesAndWatchdog() {
+        // 2026-12-28 第353集播到集尾暂停、下一集灰色：旧目录/部分前缀
+        // 把当前集误认最后一集。已知总集数没听完，下一集必须放行
+        assertTrue(AdvanceLogic.hasNext(352, 353, 900))
+        assertTrue(AdvanceLogic.hasNext(352, 900, 900))
+        assertFalse(AdvanceLogic.hasNext(899, 900, 900))
+        // 末尾刷新：已知更多集必刷；免费源缓存过期刷；付费源不白刷；
+        // 同集只刷一次
+        assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 900, 0, false, false))
+        assertTrue(
+            AdvanceLogic.shouldRefreshAtEnd(
+                353, 353, AdvanceLogic.END_REFRESH_STALE_MS + 1, false, false,
+            ),
+        )
+        assertFalse(
+            AdvanceLogic.shouldRefreshAtEnd(
+                353, 353, AdvanceLogic.END_REFRESH_STALE_MS + 1, true, false,
+            ),
+        )
+        assertFalse(AdvanceLogic.shouldRefreshAtEnd(353, 900, 0, false, true))
+        assertFalse(AdvanceLogic.shouldRefreshAtEnd(353, 353, 60_000, false, false))
+        // ENDED tick 兜底：集尾+未处理+没暂停才补推进
+        assertTrue(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, true, false))
+        assertFalse(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, false, false))
+        assertFalse(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, true, true))
+        assertFalse(AdvanceLogic.endedWatchdogReady(20_000, 505_000, 60_000, true, false))
+        assertFalse(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 1_000, true, false))
+        // 接线：末尾刷新、tick 兜底、按钮放行、目录刷新同步播放列表
+        val root = File("src/main/java/io/github/aaa0820/audiobook")
+        val vm = File(root, "ui/AppViewModel.kt").readText()
+        assert(vm.contains("refreshChaptersThenPlay(book, fromIndex + 1)")) {
+            "播完在列表末尾未刷新目录就停"
+        }
+        assert(vm.contains("AdvanceLogic.endedWatchdogReady")) { "ENDED 无 tick 兜底" }
+        assert(vm.contains("fun hasNextChapter()")) { "下一集放行未按已知总集数" }
+        val player = File(root, "ui/PlayerScreen.kt").readText()
+        assert(player.contains("enabled = hasNextChapter")) { "下一集按钮仍按已加载列表灰死" }
+        assert(!player.contains("enabled = nextChapter != null")) { "下一集旧禁用条件残留" }
     }
 }

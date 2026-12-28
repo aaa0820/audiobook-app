@@ -141,6 +141,7 @@ class SettingsStore(private val context: Context) {
         val audioQuality = stringPreferencesKey("audio_quality")
         val coverBorrow = booleanPreferencesKey("cover_borrow")
         val coverSuperRes = booleanPreferencesKey("cover_super_res")
+        val nightPauseFiredDate = stringPreferencesKey("night_pause_fired_date")
     }
 
     private fun Preferences.toSettings(): PlaybackSettings {
@@ -274,5 +275,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveHomeCache(raw: String) {
         context.dataStore.edit { it[Keys.homeCache] = raw }
+    }
+
+    // ---- 夜间暂停已触发日期（单独 key 不进备份）：进程重启后同一分钟
+    // 不重复触发；用户到点后手动复播视为自主决定，当晚不再强制暂停 ----
+    val nightPauseFiredDate: Flow<String?> =
+        context.dataStore.data.map { it[Keys.nightPauseFiredDate] }
+
+    suspend fun saveNightPauseFiredDate(date: String) {
+        context.dataStore.edit { it[Keys.nightPauseFiredDate] = date }
     }
 }

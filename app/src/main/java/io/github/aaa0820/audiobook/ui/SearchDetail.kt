@@ -668,6 +668,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         resumeChapterIndex = resumeIndex,
         hasResume = resumeIndex > 0 || resumePos > 0,
         isCurrent = vm.player.bookId == book.id,
+        currentPlaying = vm.player.bookId == book.id && vm.player.playing,
         currentChapterIndex = vm.player.chapterIndex,
         downloadMessage = vm.downloadMessage,
         onBack = { vm.goBack() },
@@ -701,6 +702,8 @@ fun DetailContent(
     shelfChapterIndex: Int = 0,
     shelfPositionSec: Int = 0,
     isCurrent: Boolean = false,
+    /** 当前集真在出声才标「正在播放」，暂停标「已暂停」（2026-12-28 录屏对不上） */
+    currentPlaying: Boolean = false,
     currentChapterIndex: Int = -1,
     downloadMessage: String? = null,
     /** 书架/正在播保留的集（目录标「上次听到」，底部按钮继续播放） */
@@ -754,19 +757,25 @@ fun DetailContent(
     val listState = rememberLazyListState()
     // 目录定位：打开详情定位到正在播/上次听到那集（只定位一次，用户切换正倒序不抢滚动）
     var locatedChapter by remember(book.id) { mutableStateOf(false) }
+    var locatedHeaderItems by remember(book.id) { mutableStateOf(-1) }
     val locateIndex = when {
         isCurrent && currentChapterIndex in chapters.indices -> currentChapterIndex
         hasResume && resumeChapterIndex in chapters.indices -> resumeChapterIndex
         else -> -1
     }
-    LaunchedEffect(chapters.size, locateIndex) {
-        if (!locatedChapter && locateIndex >= 0) {
+    // item 序号：头图 + 简介(有才占) + 章节列表标题，再加集行位置
+    val headerItems = 2 + if (introText.isNotEmpty() || loading) 1 else 0
+    LaunchedEffect(chapters.size, locateIndex, headerItems, partialLoading, descOrder) {
+        // 倒序+部分加载时 lastIndex 还不是全集末尾，定位必偏，等补全再定位；
+        // 简介 item 异步出现/消失改变 header 数时重新定位，不偏一行
+        if (locateIndex >= 0 && !(descOrder && partialLoading) &&
+            (!locatedChapter || locatedHeaderItems != headerItems)
+        ) {
             val posInShown = if (descOrder) chapters.lastIndex - locateIndex else locateIndex
             if (revealCount <= posInShown) revealCount = posInShown + 1
-            // item 序号：头图 + 简介(有才占) + 章节列表标题，再加集行位置
-            val headerItems = 2 + if (introText.isNotEmpty() || loading) 1 else 0
             listState.scrollToItem(headerItems + posInShown)
             locatedChapter = true
+            locatedHeaderItems = headerItems
         }
     }
 
@@ -1030,6 +1039,7 @@ fun DetailContent(
                     chapter = ch,
                     bookTitle = book.title,
                     current = isCurrent && currentChapterIndex == ch.index,
+                    currentPlaying = currentPlaying,
                     resume = hasResume && resumeChapterIndex == ch.index &&
                         !(isCurrent && currentChapterIndex == ch.index),
                     downloaded = isDownloaded(ch.index),
@@ -1155,6 +1165,7 @@ private fun ChapterRow(
     chapter: Chapter,
     bookTitle: String,
     current: Boolean,
+    currentPlaying: Boolean = false,
     resume: Boolean = false,
     downloaded: Boolean,
     downloadState: PrefetchState?,
@@ -1242,7 +1253,7 @@ private fun ChapterRow(
                     }
                     if (current) {
                         Spacer(Modifier.width(10.dp))
-                        Text("正在播放", color = Palette.HomeGoldText, fontSize = 12.sp)
+                        Text(if (currentPlaying) "正在播放" else "已暂停", color = Palette.HomeGoldText, fontSize = 12.sp)
                     }
                     if (resume) {
                         Spacer(Modifier.width(10.dp))

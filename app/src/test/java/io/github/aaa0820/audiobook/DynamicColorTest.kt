@@ -11,6 +11,7 @@ import io.github.aaa0820.audiobook.ui.dynamicBackgroundColor
 import io.github.aaa0820.audiobook.ui.dynamicDirectoryCardColor
 import io.github.aaa0820.audiobook.ui.dynamicDirectoryColor
 import io.github.aaa0820.audiobook.ui.dynamicGradientColor
+import io.github.aaa0820.audiobook.ui.dynamicGradientColors
 import io.github.aaa0820.audiobook.ui.pickCoverColors
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,8 +32,8 @@ class DynamicColorTest {
             val accent = dynamicAccentColor(base, bg)
             assertTrue("色相跟随封面 $base -> $accent", hueOk(accent))
             assertTrue("强调色对比度≥3.2", contrastRatio(accent, bg) >= 3.2f)
-            // 耐看钳制：背景饱和度≤0.32、明度0.18–0.34；强调色饱和度≤0.38
-            assertTrue("背景饱和克制", saturation(bg) <= 0.33f)
+            // 耐看钳制：背景饱和度≤0.36、明度0.18–0.34；强调色饱和度≤0.38
+            assertTrue("背景饱和克制", saturation(bg) <= 0.37f)
             assertTrue("背景明度钳制", value(bg) in 0.17f..0.35f)
             assertTrue("强调色饱和度克制", saturation(accent) <= 0.39f)
             assertTrue("背景够深保白字", bg.luminance() <= 0.07f)
@@ -81,7 +82,7 @@ class DynamicColorTest {
         assertTrue(cover.contains("extractFailed"))
         assertTrue(cover.contains("DynamicColorFallback"))
         // 耐看钳制数值写死守卫，防以后又调回音乐式鲜艳
-        assertTrue(cover.contains("minOf(s * 0.65f, 0.32f)"))
+        assertTrue(cover.contains("minOf(s * 0.70f, 0.36f)"))
         assertTrue(cover.contains("v.coerceIn(0.18f, 0.34f)"))
         assertTrue(cover.contains("(s * 0.55f).coerceIn(0.18f, 0.38f)"))
         val player = File("src/main/java/io/github/aaa0820/audiobook/ui/PlayerScreen.kt").readText()
@@ -103,7 +104,7 @@ class DynamicColorTest {
         val bases = listOf(Color(0xFF2E8B7A), Color(0xFFD96A85), Color(0xFF7A5A8B))
         val stops = bases.mapIndexed { i, c -> dynamicGradientColor(c, i) }
         for (stop in stops) {
-            assertTrue("渐变饱和克制", saturation(stop) <= 0.33f)
+            assertTrue("渐变饱和克制", saturation(stop) <= 0.37f)
             assertTrue("渐变明度钳制", value(stop) in 0.20f..0.47f)
             assertTrue("白字对比≥4.5", contrastRatio(Color.White, stop) >= 4.5f)
         }
@@ -179,6 +180,21 @@ class DynamicColorTest {
             "目录深红跟随",
             dynamicDirectoryColor(picked.first()).red > dynamicDirectoryColor(picked.first()).green,
         )
+    }
+
+    @Test fun neutralGradientStopTintedByChromaticCover() {
+        // 2026-12-28 我的治愈系游戏：蓝封面第三色标取黑色区出灰带。
+        // 主色有彩时中性次色染主色相；白封面整组中性不硬造色相
+        val stops = dynamicGradientColors(
+            listOf(Color(0xFF6D9DD9), Color(0xFF18365E), Color(0xFF050505)),
+        )
+        assertTrue("中性色标不再灰", saturation(stops[2]) > 0.18f)
+        assertTrue("中性色标跟蓝", stops[2].blue > stops[2].red)
+        assertTrue(stops.all { contrastRatio(Color.White, it) >= 4.5f })
+        val grayStops = dynamicGradientColors(
+            listOf(Color(0xFFDACDCD), Color(0xFF766F76), Color(0xFF242834)),
+        )
+        assertTrue("白封面不硬造色相", grayStops.all { saturation(it) < 0.20f })
     }
 
     private fun saturation(c: Color): Float {
