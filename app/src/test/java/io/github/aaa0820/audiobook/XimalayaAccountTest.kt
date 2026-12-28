@@ -128,6 +128,9 @@ class XimalayaAccountTest {
         assertTrue(src.contains("扫码登录"))
         assertTrue(src.contains("'position','fixed'"))
         assertTrue(src.contains("translateX(-50%) scale("))
+        // v1.0.129 二维码在卡片右列被裁：必须直接定位二维码元素居中+实测校正
+        assertTrue("二维码直定位缺失", src.contains("querySelectorAll('canvas,img,svg')"))
+        assertTrue("二维码居中校正缺失", src.contains("wantLeft+(wantLeft-mr.left)"))
         assertTrue(
             "onPageFinished 注入缺失",
             src.contains("override fun onPageFinished") &&

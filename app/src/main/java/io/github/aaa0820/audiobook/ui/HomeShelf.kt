@@ -164,6 +164,22 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
 @Composable
 fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     var showSourceSheet by remember { mutableStateOf(false) }
+    // 内置喜马首页（默认）：发现/分类/订阅更新走内置接口，源只播放；
+    // 源胶囊选其他源切回源首页（下方原逻辑不变）
+    if (vm.homeBuiltinXimalaya) {
+        BuiltinXimalayaHome(vm, padding) { showSourceSheet = true }
+        if (showSourceSheet) {
+            SourceSwitchSheet(
+                vm = vm,
+                onClose = { showSourceSheet = false },
+                onManage = {
+                    showSourceSheet = false
+                    vm.screen = Screen.Sources
+                },
+            )
+        }
+        return
+    }
     val source = vm.currentSource
     val categories = vm.homeCategories
     val list = vm.homeBooks
@@ -426,6 +442,226 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
 }
 
 /**
+ * 内置喜马首页（2026-12-28 用户定：首页喜马发现、其他源保留切换，源只播放）：
+ * 顶行源胶囊显「喜马」点开切源、搜索、设置；分类胶囊两排横滑
+ * （热门推荐/排行榜/男频女频/题材/频道，官网真分类）；登录后顶部
+ * 「订阅更新」横滑（未听徽章真数据），未登录不显示不冒充；
+ * 下方 3 列网格同源首页样式，点书走已装喜马源详情/播放。
+ */
+@Composable
+private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSourceSheet: () -> Unit) {
+    LaunchedEffect(Unit) { vm.ensureXmHomeLoaded() }
+    LaunchedEffect(vm.ximalayaAccount.loggedIn) {
+        if (vm.ximalayaAccount.loggedIn) vm.refreshXmHomeUpdates()
+    }
+    var revealRows by remember(vm.xmHomeCategory.id) { mutableStateOf(HOME_REVEAL_ROWS) }
+    LaunchedEffect(vm.homeListState, vm.xmHomeCategory.id) {
+        snapshotFlow {
+            vm.homeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }.collect { lastVisible ->
+            val lastRow = lastVisible - 1
+            val totalRows = (vm.xmHomeBooks.size + 2) / 3
+            if (lastRow >= revealRows - 2 && revealRows < totalRows) {
+                revealRows = minOf(revealRows + HOME_REVEAL_ROWS, totalRows)
+            } else if (revealRows >= totalRows && totalRows > 0 &&
+                lastRow >= totalRows - 2 && !vm.xmHomeEndReached
+            ) {
+                vm.loadMoreXmHome()
+            }
+        }
+    }
+    LazyColumn(
+        state = vm.homeListState,
+        modifier = Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg),
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 10.dp, bottom = UiTokens.BottomContentPadding),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.widthIn(min = 76.dp).height(34.dp).clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Surface)
+                        .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
+                        .clickable { onSourceSheet() }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        "喜马", color = Palette.HomeGoldText, fontSize = 12.sp,
+                        lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.SwapHoriz, contentDescription = "切换站源",
+                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                SearchCapsule(Modifier.weight(1f)) { vm.screen = Screen.Search }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.size(34.dp).clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Surface)
+                        .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
+                        .clickable { vm.screen = Screen.PlaybackSettings },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Settings, contentDescription = "设置",
+                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            val cats = vm.xmHomeCategories
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                cats.take(9).forEach { cat ->
+                    HomeCategoryPill(cat.name, active = cat.id == vm.xmHomeCategory.id) {
+                        vm.selectXmHomeCategory(cat)
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                cats.drop(9).forEach { cat ->
+                    HomeCategoryPill(cat.name, active = cat.id == vm.xmHomeCategory.id) {
+                        vm.selectXmHomeCategory(cat)
+                    }
+                }
+            }
+            if (vm.ximalayaAccount.loggedIn && vm.xmHomeUpdates.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+                HomeSectionHead("订阅更新") { vm.openXimalayaList(0) }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    vm.xmHomeUpdates.take(12).forEach { sub ->
+                        Box(Modifier.width(104.dp)) {
+                            HomeBookCard(
+                                sub.toBook("builtin-ximalaya", "喜马拉雅"),
+                            ) {
+                                vm.openXimalayaAlbum(
+                                    sub.albumId, sub.title, sub.narrator,
+                                    sub.coverUrl, sub.intro,
+                                )
+                            }
+                            if (sub.unreadNum > 0) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Palette.HomeGold)
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        "${sub.unreadNum}集未听", color = Palette.OnPrimary,
+                                        fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                        lineHeight = 13.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            HomeSectionHead(vm.xmHomeCategory.name)
+            Spacer(Modifier.height(24.dp))
+        }
+        when {
+            vm.xmHomeLoading && vm.xmHomeBooks.isEmpty() -> item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = Palette.HomeGold)
+                    Spacer(Modifier.height(12.dp))
+                    Text("正在从喜马拉雅取书…", color = Palette.Muted, fontSize = 13.sp)
+                }
+            }
+            vm.xmHomeError != null && vm.xmHomeBooks.isEmpty() -> item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        vm.xmHomeError ?: "取书失败",
+                        color = Palette.Muted, fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Palette.HomeGold)
+                            .clickable { vm.retryXmHome() }
+                            .padding(horizontal = 26.dp, vertical = 10.dp),
+                    ) {
+                        Text("重试", color = Palette.OnPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            vm.xmHomeBooks.isEmpty() && !vm.xmHomeLoading -> item {
+                Text(
+                    "这个分类暂时没有书，换个分类看看",
+                    color = Palette.Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 40.dp),
+                )
+            }
+        }
+        items(
+            vm.xmHomeBooks.chunked(3).take(revealRows),
+            key = { row -> "xm" + row.first().albumId },
+            contentType = { "xmBookRow" },
+        ) { rowAlbums ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rowAlbums.forEach { album ->
+                    HomeBookCard(
+                        album.toBook("builtin-ximalaya", "喜马拉雅"),
+                        Modifier.weight(1f),
+                    ) { vm.openXmHomeAlbum(album) }
+                }
+                repeat(3 - rowAlbums.size) { Spacer(Modifier.weight(1f)) }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        if (vm.xmHomeBooks.isNotEmpty()) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when {
+                        vm.xmHomeLoadingMore -> {
+                            CircularProgressIndicator(
+                                color = Palette.HomeGold,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text("加载中…", color = Palette.Muted, fontSize = 12.sp)
+                        }
+                        vm.xmHomeError != null -> Text(
+                            "加载更多失败：${vm.xmHomeError}",
+                            color = Palette.Muted, fontSize = 12.sp,
+                        )
+                        vm.xmHomeEndReached -> Text(
+                            "已经到底了",
+                            color = Palette.Muted, fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 选择站源浮层（2026-12-25 用户照 ts-agk 弹窗图：「我想这里直接换源」，
  * 后又强调「和我上面发的一样」）：不是底部抽屉，是左源胶囊下方贴左浮出的
  * 大圆角面板（2026-12-25 用户「靠左」：左边缘与源胶囊对齐 15dp、面板宽约屏宽 82%、
@@ -450,7 +686,7 @@ private fun SourceSwitchSheet(
     // 启用的在前（稳定排序，组内保持插件管理页的拖动顺序）
     // 电台插件不进听书切源列表（插件管理里仍可见/可删）
     val ordered = vm.sources.filter { !it.isRadio }.sortedByDescending { it.enabled }
-    val currentKey = vm.currentSource?.key
+    val currentKey = if (vm.homeBuiltinXimalaya) null else vm.currentSource?.key
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(
@@ -495,6 +731,60 @@ private fun SourceSwitchSheet(
                     modifier = Modifier.padding(start = 9.dp),
                 )
                 Spacer(Modifier.height(10.dp))
+                // 内置喜马行（首页发现内置，源只播放）：置顶，选中态同源行
+                Row(
+                    Modifier.fillMaxWidth().height(64.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (vm.homeBuiltinXimalaya) Palette.HomeGoldSoft else Color.Transparent)
+                        .then(
+                            if (vm.homeBuiltinXimalaya) Modifier.border(
+                                1.dp, Palette.HomeGold.copy(alpha = 0.55f),
+                                RoundedCornerShape(16.dp),
+                            ) else Modifier,
+                        )
+                        .clickable {
+                            vm.selectBuiltinHome()
+                            onClose()
+                        }
+                        .padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Palette.HomeGold),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "喜马", color = Palette.OnPrimary, fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold, lineHeight = 15.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "喜马拉雅（内置）", fontSize = 15.sp, lineHeight = 19.sp,
+                            fontWeight = FontWeight.Medium, color = Palette.Text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "发现/分类/订阅更新内置，源只播放",
+                            color = Palette.Muted, fontSize = 12.sp, lineHeight = 16.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (vm.homeBuiltinXimalaya) {
+                        Box(
+                            Modifier.size(20.dp).clip(RoundedCornerShape(999.dp))
+                                .background(Palette.HomeGold),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Check, contentDescription = "当前",
+                                tint = Palette.OnPrimary, modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
                 if (ordered.isEmpty()) {
                     Text(
                         if (vm.sourcesLoaded) {

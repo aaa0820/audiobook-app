@@ -135,6 +135,7 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.DiagLog -> DiagLogScreen(vm, padding)
                 Screen.XimalayaLogin -> XimalayaLoginScreen(vm, padding)
                 Screen.XimalayaList -> XimalayaListScreen(vm, padding)
+                Screen.XimalayaAuthor -> XimalayaAuthorScreen(vm, padding)
             }
         }
         if (showChrome) {

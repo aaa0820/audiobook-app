@@ -54,8 +54,12 @@ import io.github.aaa0820.audiobook.data.SettingsStore
 import io.github.aaa0820.audiobook.data.XimalayaAccount
 import io.github.aaa0820.audiobook.data.XimalayaAccountStore
 import io.github.aaa0820.audiobook.data.XimalayaApi
+import io.github.aaa0820.audiobook.data.XimalayaAlbum
+import io.github.aaa0820.audiobook.data.XimalayaAuthor
+import io.github.aaa0820.audiobook.data.XimalayaCategory
 import io.github.aaa0820.audiobook.data.XimalayaFavorite
 import io.github.aaa0820.audiobook.data.XimalayaSubscription
+import io.github.aaa0820.audiobook.data.XIMALAYA_HOME_CATEGORIES
 import io.github.aaa0820.audiobook.data.ximalayaAlbumIdFromUrl
 import io.github.aaa0820.audiobook.data.ximalayaUidFromCookie
 import io.github.aaa0820.audiobook.data.SourceData
@@ -141,7 +145,7 @@ import java.time.LocalTime
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog, XimalayaLogin, XimalayaList }
+enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog, XimalayaLogin, XimalayaList, XimalayaAuthor }
 
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
@@ -380,6 +384,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var ximalayaSubBusyAlbum by mutableStateOf<Long?>(null)
         private set
     private var ximalayaSubCheckedAlbum = 0L
+    /** 作者页（详情点演播进）：数据/加载/失败态 */
+    var ximalayaAuthor by mutableStateOf<XimalayaAuthor?>(null)
+        private set
+    var ximalayaAuthorLoading by mutableStateOf(false)
+        private set
+    var ximalayaAuthorError by mutableStateOf<String?>(null)
+        private set
     private var ximalayaFavsPage = 0
     private var ximalayaFavsMaxPage = 0
 
@@ -695,7 +706,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 点订阅/收藏书进详情：优先已装喜马源，没装提示先导入源 */
-    fun openXimalayaAlbum(albumId: Long, title: String, narrator: String, coverUrl: String, intro: String) {
+    fun openXimalayaAlbum(
+        albumId: Long, title: String, narrator: String, coverUrl: String, intro: String,
+        narratorUid: Long = 0,
+    ) {
         val source = sources.firstOrNull {
             it.pluginId == "com.rumi.ximalaya" || it.name.contains("喜马")
         }
@@ -707,7 +721,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             XimalayaSubscription(
                 albumId = albumId, title = title, intro = intro,
                 narrator = narrator, coverUrl = coverUrl,
-            ).toBook(source.key, source.name),
+            ).toBook(source.key, source.name).copy(narratorUid = narratorUid),
+        )
+    }
+
+    /**
+     * 详情点演播进作者页（2026-12-28 参考图）：书带 uid 直接拉作者页；
+     * 没带（源搜索进的详情）先按专辑反查 uid。非喜马书不进（界面不给入口）。
+     */
+    fun openXimalayaAuthor(book: Book) {
+        val albumId = ximalayaAlbumId(book) ?: return
+        ximalayaAuthor = null
+        ximalayaAuthorError = null
+        ximalayaAuthorLoading = true
+        screen = Screen.XimalayaAuthor
+        val cookie = ximalayaAccount.cookie
+        viewModelScope.launch {
+            val uid = book.narratorUid.takeIf { it > 0 }
+                ?: withContext(Dispatchers.IO) { XimalayaApi.fetchAlbumAnchor(albumId) }?.first
+                ?: 0
+            val author = if (uid > 0) {
+                withContext(Dispatchers.IO) { XimalayaApi.fetchAuthor(cookie, uid) }
+            } else null
+            ximalayaAuthorLoading = false
+            if (author == null) {
+                ximalayaAuthorError = "作者页拉取失败，检查网络再试"
+            } else {
+                ximalayaAuthor = author.copy(
+                    nickname = author.nickname.ifEmpty { book.narrator },
+                    avatarUrl = author.avatarUrl.ifEmpty { book.coverUrl ?: "" },
+                )
+            }
+        }
+    }
+
+    /** 作者页点专辑进详情（走喜马源播放，带作者 uid 详情可再点演播回来） */
+    fun openAuthorAlbum(album: XimalayaAlbum) {
+        openXimalayaAlbum(
+            album.albumId, album.title, album.narrator, album.coverUrl, album.intro,
+            narratorUid = album.anchorId,
         )
     }
 
@@ -1674,6 +1726,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setCurrentSource(key: String) {
         // 电台插件不进听书链路，不能设为当前听书源
         if (sources.firstOrNull { it.key == key }?.isRadio == true) return
+        // 选了其他源：首页切回该源发现（内置喜马让位，源胶囊可切回）
+        homeBuiltinXimalaya = false
         val i = sources.indexOfFirst { it.key == key }
         if (i >= 0 && !sources[i].enabled) setSourceEnabled(key, true)
         currentSourceKey = key
@@ -2696,6 +2750,142 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (result.isSuccess) stashHomeCategoryCache()
             if (result.isSuccess && reset) saveHomeCache()
         }
+    }
+
+    // ---- 内置喜马首页（2026-12-28 用户定：首页喜马发现、其他源保留切换，源只播放）----
+    /** true=首页显内置喜马发现（默认）；选其他源切回源首页，源胶囊可切回内置 */
+    var homeBuiltinXimalaya by mutableStateOf(true)
+        private set
+    val xmHomeCategories: List<XimalayaCategory> = XIMALAYA_HOME_CATEGORIES
+    var xmHomeCategory by mutableStateOf(XIMALAYA_HOME_CATEGORIES.first())
+        private set
+    val xmHomeBooks = mutableStateListOf<XimalayaAlbum>()
+    var xmHomeLoading by mutableStateOf(false)
+        private set
+    var xmHomeLoadingMore by mutableStateOf(false)
+        private set
+    var xmHomeError by mutableStateOf<String?>(null)
+        private set
+    var xmHomeEndReached by mutableStateOf(false)
+        private set
+    private var xmHomePage = 0
+    private var xmHomeJob: Job? = null
+    private val xmHomeCache = mutableMapOf<String, Pair<List<XimalayaAlbum>, Long>>()
+    /** 订阅更新（登录后真数据，未听数>0 在前）；未登录为空不冒充 */
+    val xmHomeUpdates = mutableStateListOf<XimalayaSubscription>()
+    private var xmHomeUpdatesAt = 0L
+
+    fun selectBuiltinHome() {
+        homeBuiltinXimalaya = true
+        ensureXmHomeLoaded()
+    }
+
+    /** 首页首显/切回内置时懒加载（不在构造期发请求，避开初始化顺序坑） */
+    fun ensureXmHomeLoaded() {
+        if (xmHomeBooks.isEmpty() && !xmHomeLoading) loadXmHomePage(reset = true)
+        refreshXmHomeUpdates()
+    }
+
+    fun selectXmHomeCategory(category: XimalayaCategory) {
+        if (category.id == xmHomeCategory.id && xmHomeBooks.isNotEmpty()) return
+        xmHomeCategory = category
+        viewModelScope.launch { runCatching { homeListState.scrollToItem(0) } }
+        val cached = xmHomeCache[category.id]
+        if (cached != null && cached.first.isNotEmpty()) {
+            xmHomeJob?.cancel()
+            xmHomeBooks.clear(); xmHomeBooks.addAll(cached.first)
+            xmHomePage = 1
+            xmHomeEndReached = false
+            xmHomeLoading = false; xmHomeLoadingMore = false; xmHomeError = null
+            if (System.currentTimeMillis() - cached.second >= HOME_CATEGORY_CACHE_MS) {
+                loadXmHomePage(reset = true, silent = true)
+            }
+            return
+        }
+        loadXmHomePage(reset = true)
+    }
+
+    fun retryXmHome() = loadXmHomePage(reset = true)
+
+    fun loadMoreXmHome() {
+        if (xmHomeLoading || xmHomeLoadingMore || xmHomeEndReached) return
+        loadXmHomePage(reset = false)
+    }
+
+    private fun loadXmHomePage(reset: Boolean, silent: Boolean = false) {
+        val category = xmHomeCategory
+        val cookie = ximalayaAccount.cookie
+        xmHomeJob?.cancel()
+        if (reset) {
+            xmHomeLoading = !silent
+            if (!silent) xmHomePage = 0
+            xmHomeEndReached = false
+        } else {
+            xmHomeLoadingMore = true
+        }
+        xmHomeError = null
+        val page = if (reset) 1 else xmHomePage + 1
+        xmHomeJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                XimalayaApi.fetchDiscover(cookie, category, page)
+            }
+            if (xmHomeCategory.id != category.id) {
+                xmHomeLoading = false; xmHomeLoadingMore = false
+                return@launch
+            }
+            if (result == null) {
+                if (xmHomeBooks.isEmpty()) xmHomeError = "喜马拉雅发现加载失败，稍后重试"
+                if (!reset) xmHomeEndReached = true
+            } else {
+                if (reset) {
+                    xmHomeBooks.clear(); xmHomeBooks.addAll(result)
+                    xmHomeCache[category.id] = result to System.currentTimeMillis()
+                } else {
+                    val known = xmHomeBooks.map { it.albumId }.toSet()
+                    val fresh = result.filter { it.albumId !in known }
+                    xmHomeBooks.addAll(fresh)
+                    if (fresh.isEmpty()) xmHomeEndReached = true
+                }
+                if (result.isEmpty()) xmHomeEndReached = true
+                xmHomePage = page
+            }
+            xmHomeLoading = false
+            xmHomeLoadingMore = false
+        }
+    }
+
+    /** 订阅更新：登录后拉第一页订阅，未听在前；10 分钟内不重复拉 */
+    fun refreshXmHomeUpdates(force: Boolean = false) {
+        val current = ximalayaAccount
+        if (!current.loggedIn) {
+            xmHomeUpdates.clear()
+            return
+        }
+        if (!force && System.currentTimeMillis() - xmHomeUpdatesAt < HOME_CATEGORY_CACHE_MS &&
+            xmHomeUpdates.isNotEmpty()
+        ) return
+        xmHomeUpdatesAt = System.currentTimeMillis()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                XimalayaApi.fetchSubscriptions(current.cookie, 1)
+            } ?: return@launch
+            val sorted = result.first.sortedWith(
+                compareByDescending<XimalayaSubscription> { it.unreadNum > 0 }
+                    .thenByDescending { it.lastUpdateAt },
+            )
+            xmHomeUpdates.clear(); xmHomeUpdates.addAll(sorted)
+            // 与订阅列表共用一份数据，详情订阅状态判定不重复拉
+            val known = ximalayaSubscriptions.map { it.albumId }.toSet()
+            ximalayaSubscriptions.addAll(sorted.filter { it.albumId !in known })
+        }
+    }
+
+    /** 内置发现点书：走已装喜马源详情/播放（源只播放），没装提示导入 */
+    fun openXmHomeAlbum(album: XimalayaAlbum) {
+        openXimalayaAlbum(
+            album.albumId, album.title, album.narrator, album.coverUrl, album.intro,
+            narratorUid = album.anchorId,
+        )
     }
 
     // ---- 搜索（当前源 search 分页）----

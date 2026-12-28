@@ -72,6 +72,45 @@ function fitQr(card){
       els[i].style.setProperty('max-width','72vw','important');
     }}
 }
+// v1.0.129 真机：卡片居中了但二维码在卡片右列，右半被裁识别不到。
+// 直接定位二维码元素本身居中，不再只居中卡片。
+var qr=null,qrArea=0;
+var qels=document.querySelectorAll('canvas,img,svg');
+for(var qi=0;qi<qels.length;qi++){var qrct=qels[qi].getBoundingClientRect();
+  if(qrct.width>=80&&qrct.height>=80&&qrct.width/qrct.height>0.8&&qrct.width/qrct.height<1.25){
+    var qa=qrct.width*qrct.height;
+    if(qa>qrArea){qr=qels[qi];qrArea=qa;}}}
+if(qr){
+  var qanc=qr.parentElement;
+  while(qanc&&qanc!==document.documentElement){
+    qanc.style.setProperty('transform','none','important');
+    qanc.style.setProperty('filter','none','important');
+    qanc.style.setProperty('overflow','visible','important');
+    qanc=qanc.parentElement;}
+  document.documentElement.style.setProperty('overflow','hidden','important');
+  document.body.style.setProperty('background','#ffffff','important');
+  document.body.style.setProperty('overflow','hidden','important');
+  var size=Math.min(260,W-48);
+  qr.style.setProperty('position','fixed','important');
+  qr.style.setProperty('box-sizing','border-box','important');
+  qr.style.setProperty('width',size+'px','important');
+  qr.style.setProperty('height',size+'px','important');
+  qr.style.setProperty('max-width','none','important');
+  qr.style.setProperty('margin','0','important');
+  qr.style.setProperty('padding','12px','important');
+  qr.style.setProperty('background','#ffffff','important');
+  qr.style.setProperty('z-index','99999','important');
+  qr.style.setProperty('transform','none','important');
+  var wantLeft=(W-size)/2,wantTop=70;
+  qr.style.setProperty('left',wantLeft+'px','important');
+  qr.style.setProperty('top',wantTop+'px','important');
+  // 祖先若是 fixed 的包含块，实测位置会偏移，按实测差值二次校正
+  var mr=qr.getBoundingClientRect();
+  qr.style.setProperty('left',(wantLeft+(wantLeft-mr.left))+'px','important');
+  qr.style.setProperty('top',(wantTop+(wantTop-mr.top))+'px','important');
+  qr.dataset.rumiQr=String(W);
+  return 'qr';
+}
 var seed=null,seedArea=1e18;
 var all=document.querySelectorAll('div,section,main,form,p,span');
 for(var i=0;i<all.length;i++){var t=txt(all[i]);
@@ -651,5 +690,191 @@ private fun XimalayaConfirm(text: String, onDismiss: () -> Unit, onConfirm: () -
                 }
             }
         }
+    }
+}
+
+/**
+ * 作者（主播）页（2026-12-28 参考图）：头像/昵称/UID + 关注/粉丝/专辑
+ * 三计数卡 + 专辑列表（封面/书名/集数·简介），点专辑进详情播放。
+ * 接口不给个人简介，没有真数据不编造，故不显示简介行。
+ */
+@Composable
+fun XimalayaAuthorScreen(vm: AppViewModel, padding: PaddingValues) {
+    val author = vm.ximalayaAuthor
+    Column(Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).clickable { vm.goBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Palette.Text,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                author?.nickname?.ifEmpty { "作者" } ?: "作者",
+                fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.Text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        when {
+            vm.ximalayaAuthorLoading -> Box(
+                Modifier.fillMaxSize(), contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = Palette.Primary, strokeWidth = 2.dp)
+            }
+            author == null -> XimalayaEmpty(vm.ximalayaAuthorError ?: "作者页拉取失败")
+            else -> LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
+                ),
+            ) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                            .background(Palette.Surface).padding(18.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (author.avatarUrl.isNotEmpty()) {
+                                AsyncImage(
+                                    model = author.avatarUrl,
+                                    contentDescription = author.nickname,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(72.dp).clip(CircleShape),
+                                )
+                            } else {
+                                Box(
+                                    Modifier.size(72.dp).clip(CircleShape)
+                                        .background(Palette.HomeGoldSoft),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        author.nickname.take(1).ifEmpty { "喜" },
+                                        fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                                        color = Palette.HomeGoldText,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    author.nickname.ifEmpty { "喜马拉雅主播" },
+                                    fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    color = Palette.Text, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "UID ${author.uid}",
+                                    fontSize = 13.sp, color = Palette.Muted,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(Palette.Surface2).padding(vertical = 14.dp),
+                        ) {
+                            AuthorCount(
+                                io.github.aaa0820.audiobook.data.fmtXimalayaCount(
+                                    author.followingCount,
+                                ),
+                                "关注", Modifier.weight(1f),
+                            )
+                            AuthorCount(
+                                io.github.aaa0820.audiobook.data.fmtXimalayaCount(
+                                    author.fansCount,
+                                ),
+                                "粉丝", Modifier.weight(1f),
+                            )
+                            AuthorCount(
+                                io.github.aaa0820.audiobook.data.fmtXimalayaCount(
+                                    author.albumCount,
+                                ),
+                                "专辑", Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.width(4.dp).height(16.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Palette.HomeGold),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "专辑", fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                            color = Palette.Text,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "共 ${author.albumCount} 张",
+                            fontSize = 13.sp, color = Palette.Muted,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (author.albums.isEmpty()) XimalayaEmpty("还没有专辑")
+                }
+                items(author.albums, key = { it.albumId }) { album ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(Palette.Surface)
+                            .clickable { vm.openAuthorAlbum(album) }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AsyncImage(
+                            model = album.coverUrl.ifEmpty { null },
+                            contentDescription = album.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(64.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Palette.Surface2),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                album.title, fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold, color = Palette.Text,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                lineHeight = 21.sp,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                listOf(
+                                    if (album.chapterCount > 0) {
+                                        "${album.chapterCount} 集"
+                                    } else "",
+                                    album.intro,
+                                ).filter { it.isNotBlank() }.joinToString(" · "),
+                                fontSize = 12.sp, color = Palette.Muted,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthorCount(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.Text,
+            maxLines = 1, softWrap = false,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 12.sp, color = Palette.Muted)
     }
 }

@@ -34,6 +34,8 @@ data class Book(
      * 空=用自身 id（未换源的正常书）。
      */
     val coverBookId: String = "",
+    /** 喜马主播 uid（内置发现/作者页带入，详情点演播进作者页；0=未知，点时按专辑反查） */
+    val narratorUid: Long = 0,
 ) {
     val finished: Boolean get() = updated == "已完结"
 

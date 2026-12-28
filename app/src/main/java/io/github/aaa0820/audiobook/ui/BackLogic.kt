@@ -32,6 +32,7 @@ object BackLogic {
         Screen.ProfileEdit -> Screen.Profile
         Screen.DiagLog -> Screen.Profile
         Screen.XimalayaLogin, Screen.XimalayaList -> Screen.Profile
+        Screen.XimalayaAuthor -> Screen.Detail
         Screen.Shelf, Screen.Profile -> Screen.Home
         Screen.Home -> null
     }

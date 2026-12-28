@@ -19,11 +19,17 @@ object XimalayaApi {
         .build()
 
     private fun get(cookie: String, url: String): String? {
-        val req = Request.Builder().url(url)
+        val builder = Request.Builder().url(url)
             .header("Accept", "application/json")
-            .header("Cookie", cookie)
             .header("Referer", "https://www.ximalaya.com/")
-            .build()
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+            )
+        // 未登录发现页不带空 Cookie 头；登录后带上（订阅/已购状态随接口返回）
+        if (cookie.isNotBlank()) builder.header("Cookie", cookie)
+        val req = builder.build()
         return runCatching {
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string() else null
@@ -49,6 +55,45 @@ object XimalayaApi {
         if (json == null) return false
         val ret = runCatching { JSONObject(json).optInt("ret", -1) }.getOrNull() ?: return false
         return ret in ok
+    }
+
+    /**
+     * 内置首页发现一页（每页 30）：官网 category/v2/albums，
+     * 未登录也能取（cookie 传空），登录后带 Cookie。失败返回 null。
+     */
+    fun fetchDiscover(
+        cookie: String,
+        category: XimalayaCategory,
+        page: Int,
+    ): List<XimalayaAlbum>? {
+        val query = StringBuilder(
+            "categoryId=${category.categoryId}&pageNum=$page&pageSize=30&sort=${category.sort}",
+        )
+        if (category.tag.isNotEmpty()) {
+            query.append("&metadataValues=")
+                .append(java.net.URLEncoder.encode(category.tag, "UTF-8"))
+        }
+        val json = get(cookie, "https://www.ximalaya.com/revision/category/v2/albums?$query")
+            ?: return null
+        return parseXimalayaDiscover(json)
+    }
+
+    /** 作者（主播）页：公开接口无需登录，登录后带 Cookie */
+    fun fetchAuthor(cookie: String, uid: Long): XimalayaAuthor? {
+        if (uid <= 0) return null
+        val json = get(cookie, "https://www.ximalaya.com/revision/user?uid=$uid")
+            ?: return null
+        return parseXimalayaAuthor(json, uid)
+    }
+
+    /** 按专辑反查主播 uid/昵称（详情书没带 uid 时点演播用，公开接口） */
+    fun fetchAlbumAnchor(albumId: Long): Pair<Long, String>? {
+        if (albumId <= 0) return null
+        val json = get(
+            "",
+            "https://mobile.ximalaya.com/mobile/others/ca/album/track/$albumId/true/1/1",
+        ) ?: return null
+        return parseXimalayaAlbumAnchor(json)
     }
 
     /** 本人资料：昵称/头像/uid，登录态失效返回 null */

@@ -728,6 +728,7 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         subscribed = ximalayaAlbumId != null && vm.isXimalayaSubscribed(ximalayaAlbumId),
         subscribeBusy = ximalayaAlbumId != null && vm.ximalayaSubBusyAlbum == ximalayaAlbumId,
         onSubscribe = { vm.subscribeDetail(book) },
+        onOpenAuthor = if (ximalayaAlbumId != null) ({ vm.openXimalayaAuthor(book) }) else null,
         onUnsubscribe = { vm.unsubscribeDetail(book) },
         switchCandidates = vm.detailSwitchCandidates,
         switchLoading = vm.detailSwitchLoading,
@@ -779,6 +780,8 @@ fun DetailContent(
     subscribed: Boolean = false,
     subscribeBusy: Boolean = false,
     onSubscribe: () -> Unit = {},
+    /** 点演播进作者页（喜马书才给入口，非喜马 null 不可点） */
+    onOpenAuthor: (() -> Unit)? = null,
     onUnsubscribe: () -> Unit = {},
     /** 详情换源（2026-12-28 用户重新要加）：其他源同名书候选 */
     switchCandidates: List<DetailSwitchCandidate> = emptyList(),
@@ -911,16 +914,42 @@ fun DetailContent(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val authorLine = bookSubLine(book.author, book.narrator)
-                            if (authorLine.isNotEmpty()) {
+                            val authorName = cleanPersonName(book.author)
+                            val narratorName = cleanPersonName(book.narrator)
+                            if (authorName.isNotEmpty() || narratorName.isNotEmpty()) {
                                 Spacer(Modifier.height(5.dp))
-                                Text(
-                                    authorLine,
-                                    color = Palette.Muted,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (authorName.isNotEmpty() && authorName != narratorName) {
+                                        Text(
+                                            "$authorName 著 · ",
+                                            color = Palette.Muted, fontSize = 14.sp,
+                                            maxLines = 1, softWrap = false,
+                                        )
+                                    }
+                                    if (narratorName.isNotEmpty()) {
+                                        // 点演播进作者页（2026-12-28 参考图），喜马书才可点
+                                        Text(
+                                            if (onOpenAuthor != null) "$narratorName 演播 ›"
+                                            else "$narratorName 演播",
+                                            color = if (onOpenAuthor != null) {
+                                                Palette.HomeGoldText
+                                            } else Palette.Muted,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = if (onOpenAuthor != null) {
+                                                Modifier.clickable { onOpenAuthor() }
+                                                    .padding(vertical = 2.dp)
+                                            } else Modifier,
+                                        )
+                                    } else if (authorName.isNotEmpty()) {
+                                        Text(
+                                            "$authorName 著",
+                                            color = Palette.Muted, fontSize = 14.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(8.dp))
                             FlowRow(
