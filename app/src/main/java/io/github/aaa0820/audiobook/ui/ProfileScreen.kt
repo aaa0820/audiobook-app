@@ -569,7 +569,7 @@ private fun <T> Segmented(options: List<T>, selectedOpt: T, label: (T) -> String
                     .background(if (active) Palette.Surface else Color.Transparent)
                     .semantics {
                         role = Role.RadioButton
-                        selectedOpt = active
+                        selected = active
                     }
                     .clickable { onSelect(opt) }
                     .padding(vertical = 6.dp),
