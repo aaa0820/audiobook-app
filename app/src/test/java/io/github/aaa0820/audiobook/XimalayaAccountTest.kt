@@ -93,4 +93,24 @@ class XimalayaAccountTest {
         assertNull(ximalayaAlbumIdFromUrl("https://example.com/book/123"))
         assertNull(ximalayaAlbumIdFromUrl("0"))
     }
+
+    /**
+     * 启动闪退守卫（v1.0.125 真机）：viewModelScope 是 Main.immediate，
+     * init 里 launch 在构造期立即执行，collect 的接收者字段必须已声明赋值。
+     * 当时 ximalayaStore 声明在 init 之后，字段还是 null，启动即 NPE，
+     * 桌面单测不构造 ViewModel 测不出。断言声明顺序防回归。
+     */
+    @Test
+    fun ximalayaStoreDeclaredBeforeCollectInit() {
+        val vm = java.io.File(
+            "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
+        ).readText()
+        val decl = vm.indexOf("private val ximalayaStore = XimalayaAccountStore(app)")
+        val accountDecl = vm.indexOf("var ximalayaAccount by mutableStateOf")
+        val collect = vm.indexOf("ximalayaStore.account.collect")
+        assertTrue("ximalayaStore 声明缺失", decl >= 0)
+        assertTrue("ximalayaAccount 声明缺失", accountDecl >= 0)
+        assertTrue("collect 缺失", collect >= 0)
+        assertTrue("collect 必须在字段声明之后", decl < collect && accountDecl < collect)
+    }
 }

@@ -359,11 +359,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             accountStore.account.collect { account = it }
         }
-        viewModelScope.launch {
-            ximalayaStore.account.collect { saved ->
-                if (ximalayaAccount.cookie.isEmpty()) ximalayaAccount = saved
-            }
-        }
     }
 
     // ---- 喜马拉雅账号（官方页短信登录，登录态只存本地不进备份）----
@@ -387,6 +382,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var ximalayaSubCheckedAlbum = 0L
     private var ximalayaFavsPage = 0
     private var ximalayaFavsMaxPage = 0
+
+    // 必须在上面字段声明之后再订阅：viewModelScope 是 Main.immediate，
+    // init 里 launch 会在构造期立即执行，字段还没赋值就是 null，
+    // v1.0.125 真机启动闪退就是 collect 写在了声明之前（桌面单测测不出）。
+    init {
+        viewModelScope.launch {
+            ximalayaStore.account.collect { saved ->
+                if (ximalayaAccount.cookie.isEmpty()) ximalayaAccount = saved
+            }
+        }
+    }
 
     private fun toast(text: String) {
         android.widget.Toast.makeText(
