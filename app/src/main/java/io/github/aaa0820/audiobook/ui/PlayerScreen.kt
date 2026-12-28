@@ -122,6 +122,14 @@ import kotlinx.coroutines.delay
 
 private enum class Panel { None, Chapters, Sleep, Speed, Skip, AudioFx, Quality, More }
 
+/** 播放页前景色：纯白主题白底深字，其余主题封面取色深底白字（2026-12-28 用户「播放界面也白色」） */
+private fun playerFg(alpha: Float = 1f): Color =
+    (if (Palette.isPureWhite) Color(0xFF1A1A1A) else Color.White).copy(alpha = alpha)
+
+/** 播放页强调色：纯白底用深金保对比，深底用提亮金 */
+private fun playerAccent(): Color =
+    if (Palette.isPureWhite) Color(0xFF9A7422) else Palette.HomeGoldLight
+
 /**
  * 简洁页控键图标（2026-12-26 照原图放大图量：播放三角 26×26dp 圆角宽三角、
  * 上下集 19.2×19.2dp 圆角竖线+三角；Material 图标字形尖且留白多，故自绘满框字形）。
@@ -315,14 +323,16 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     // 都从已动画的主色算，换书平滑过渡，底色够深保白字对比，不用固定白底蓝开关。
     val coverColors = rememberCoverColors(book)
     val baseColor = coverColors.first()
-    val bgColor = darkenForContrast(baseColor, 0.55f)
-    val sheetColor = darkenForContrast(baseColor, 0.38f)
-    val sheetAccent = lighten(darkenForContrast(baseColor, 0.18f), 0.28f)
+    // 纯白主题：播放页白底、弹层白底，动态取色关闭，只留深金强调（2026-12-28）
+    val pureWhite = Palette.isPureWhite
+    val bgColor = if (pureWhite) Color.White else darkenForContrast(baseColor, 0.55f)
+    val sheetColor = if (pureWhite) Color.White else darkenForContrast(baseColor, 0.38f)
+    val sheetAccent = if (pureWhite) playerAccent() else lighten(darkenForContrast(baseColor, 0.18f), 0.28f)
     // 简洁页目录跟随封面（2026-12-26 用户图深红底）：目录弹层专用压深低饱和取色，
     // 当前集卡片同色系略亮；只简洁页目录跟随，经典页目录与其余弹层原样不动
     val simpleStyle = vm.settings.playerStyle == PlayerStyle.Simple
-    val directoryColor = dynamicDirectoryColor(baseColor)
-    val directoryCardColor = dynamicDirectoryCardColor(directoryColor)
+    val directoryColor = if (pureWhite) Color.White else dynamicDirectoryColor(baseColor)
+    val directoryCardColor = if (pureWhite) Color(0xFFF2F2F2) else dynamicDirectoryCardColor(directoryColor)
 
     Box(Modifier.fillMaxSize().background(bgColor)) {
         // 第二套「简洁」播放页（2026-12-26 参考图）：只换布局，状态/弹层/功能全共用；
@@ -356,7 +366,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            cleanBookTitle(book.title), color = Color.White.copy(alpha = 0.9f),
+                            cleanBookTitle(book.title), color = playerFg(0.9f),
                             fontSize = 36.sp, fontWeight = FontWeight.Bold, lineHeight = 46.sp,
                         )
                     }
@@ -453,7 +463,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 if (vm.playerError != null || vm.playerBuffering) {
                     Text(
                         vm.playerError ?: "缓冲中…",
-                        color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1,
+                        color = playerFg(0.75f), fontSize = 12.sp, maxLines = 1,
                     )
                     Spacer(Modifier.height(6.dp))
                 }
@@ -466,7 +476,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Spacer(Modifier.height(14.dp))
                 Text(
                     cleanBookTitle(book.title),
-                    color = Palette.HomeGoldLight, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
+                    color = playerAccent(), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.2.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp,
                     modifier = Modifier.fillMaxWidth()
@@ -480,7 +490,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         chapter?.title ?: vm.playerChapterTitle
                             .ifEmpty { "第 ${vm.player.chapterIndex + 1} 集" },
                     ),
-                    color = Palette.HomeGoldLight.copy(alpha = 0.78f), fontSize = 17.sp,
+                    color = playerAccent().copy(alpha = 0.85f), fontSize = 17.sp,
                     fontWeight = FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -564,14 +574,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                         Text(
                             fmtTime(vm.player.positionSec),
-                            color = Color.White.copy(alpha = 0.82f), fontSize = 14.sp,
+                            color = playerFg(0.82f), fontSize = 14.sp,
                             fontWeight = FontWeight.Normal,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                             modifier = Modifier.weight(1f),
                         )
                         Text(
                             fmtTime(durationSec),
-                            color = Color.White.copy(alpha = 0.82f), fontSize = 14.sp,
+                            color = playerFg(0.82f), fontSize = 14.sp,
                             fontWeight = FontWeight.Normal,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                         )
@@ -591,7 +601,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         icon = Icons.Rounded.SkipPrevious, contentDescription = "上一集",
                         enabled = vm.player.chapterIndex > 0,
                     ) { vm.jumpChapter(-1) }
-                    PlayPauseButton(playing = vm.player.playing, buffering = vm.playerBuffering, iconColor = Color.White) {
+                    PlayPauseButton(playing = vm.player.playing, buffering = vm.playerBuffering, iconColor = playerFg()) {
                         vm.togglePlay()
                     }
                     SkipButton(
@@ -666,7 +676,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     Modifier.padding(top = 10.dp, bottom = 6.dp)
                         .size(width = 36.dp, height = 4.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.35f)),
+                        .background(playerFg(0.35f)),
                 )
             },
         ) {
@@ -678,10 +688,10 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
             ) {
                 when (panel) {
                     Panel.Chapters -> {
-                        SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = if (simpleStyle) Color.White.copy(alpha = 0.75f) else sheetAccent, textColor = Color.White)
+                        SheetTitle("章节 · 共 ${vm.currentChapters.size.takeIf { it > 0 } ?: book.chapterCount} 集", Icons.AutoMirrored.Rounded.FormatListBulleted, iconTint = if (simpleStyle) playerFg(0.75f) else sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(6.dp))
                         vm.downloadMessage?.let { msg ->
-                            Text(msg, color = Palette.HomeGoldLight, fontSize = 12.sp)
+                            Text(msg, color = playerAccent(), fontSize = 12.sp)
                             Spacer(Modifier.height(6.dp))
                         }
                         // 打开目录定位正在播放集（2026-12-25 真机：播第12集弹层却从第1集开始）：
@@ -690,7 +700,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         if (vm.currentChapters.isEmpty()) {
                             Text(
                                 "目录加载中…",
-                                color = Color.White.copy(alpha = 0.65f),
+                                color = playerFg(0.65f),
                                 fontSize = 14.sp,
                                 modifier = Modifier.padding(vertical = 24.dp),
                             )
@@ -731,7 +741,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                         Icon(
                                             Icons.Rounded.GraphicEq,
                                             contentDescription = "正在播放",
-                                            tint = if (simpleStyle) Color.White.copy(alpha = 0.65f) else sheetAccent,
+                                            tint = if (simpleStyle) playerFg(0.65f) else sheetAccent,
                                             modifier = Modifier.size(if (simpleStyle) 20.dp else 18.dp),
                                         )
                                         Spacer(Modifier.width(8.dp))
@@ -745,9 +755,9 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                             FontWeight.Normal
                                         },
                                         color = when {
-                                            current && simpleStyle -> Color.White.copy(alpha = 0.65f)
+                                            current && simpleStyle -> playerFg()
                                             current -> sheetAccent
-                                            else -> Color.White.copy(alpha = 0.92f)
+                                            else -> playerFg(0.92f)
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -755,7 +765,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     )
                                     Text(
                                         fmtTime(ch.durationSec),
-                                        color = Color.White.copy(alpha = if (simpleStyle) 0.65f else 0.55f),
+                                        color = playerFg(if (simpleStyle) 0.65f else 0.55f),
                                         fontSize = if (simpleStyle) 13.sp else 12.sp,
                                     )
                                     // 下载本集（原「更多」里，按钮删后放目录行尾，不重复入口）
@@ -768,22 +778,22 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                             if (downloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                                             contentDescription = if (downloaded) "已下载，点击删除" else "下载本集",
                                             tint = when {
-                                                downloaded && simpleStyle -> Color.White
+                                                downloaded && simpleStyle -> playerFg()
                                                 downloaded -> sheetAccent
-                                                simpleStyle -> Color.White.copy(alpha = 0.85f)
-                                                else -> Color.White.copy(alpha = 0.7f)
+                                                simpleStyle -> playerFg(0.85f)
+                                                else -> playerFg(0.7f)
                                             },
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                                HorizontalDivider(color = playerFg(0.12f))
                             }
                         }
                         }
                     }
                     Panel.Sleep -> {
-                        SheetTitle("定时关闭", Icons.Rounded.Timer, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("定时关闭", Icons.Rounded.Timer, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(14.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -795,15 +805,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     active = vm.player.sleepMinutes == m &&
                                         vm.player.sleepEpisodes == 0,
                                     activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                    inactiveColor = playerFg(0.12f),
+                                    inactiveTextColor = playerFg(0.78f),
                                 ) { vm.setSleep(m) }
                             }
                         }
                         Spacer(Modifier.height(16.dp))
                         Text(
                             "按集数停（睡前听几集）",
-                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
+                            color = playerFg(0.68f), fontSize = 12.sp,
                         )
                         Spacer(Modifier.height(10.dp))
                         FlowRow(
@@ -815,14 +825,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     if (n == 1) "播完本集" else "播 $n 集",
                                     active = vm.player.sleepEpisodes == n,
                                     activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                    inactiveColor = playerFg(0.12f),
+                                    inactiveTextColor = playerFg(0.78f),
                                 ) { vm.setSleepEpisodes(n) }
                             }
                         }
                     }
                     Panel.Speed -> {
-                        SheetTitle("播放倍速", Icons.Rounded.Speed, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("播放倍速", Icons.Rounded.Speed, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(14.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -833,14 +843,14 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     "${trimSpeed(sp)}x",
                                     active = vm.player.speed == sp,
                                     activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                    inactiveColor = playerFg(0.12f),
+                                    inactiveTextColor = playerFg(0.78f),
                                 ) { vm.setSpeed(sp) }
                             }
                         }
                     }
                     Panel.Skip -> {
-                        SheetTitle("跳过头尾", Icons.Rounded.FastForward, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("跳过头尾", Icons.Rounded.FastForward, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(8.dp))
                         // 识别状态（真数据）：识别中/已识别秒数/未识别回退手动
                         val detection = vm.skipDetection
@@ -852,7 +862,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                 AppViewModel.SkipStatus.Failed -> "未识别到共同片头片尾，用手动秒数"
                                 AppViewModel.SkipStatus.Unknown -> "打开自动识别后开始分析相邻几集"
                             },
-                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
+                            color = playerFg(0.68f), fontSize = 12.sp,
                         )
                         Spacer(Modifier.height(16.dp))
                         SkipSettingRow(
@@ -884,15 +894,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         Text(
                             "−1/+1 微调当前生效秒数，长按连加；自动锁定时微调存本书，不被复验覆盖。" +
                                 "手动选秒数即切手动；长按功能行「跳过头尾」可快速开关。设置自动保存。",
-                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
+                            color = playerFg(0.55f), fontSize = 12.sp,
                         )
                     }
                     Panel.AudioFx -> {
-                        SheetTitle("音效", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("音效", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "软件音效，蓝牙也生效；原声为直通。当前：${AudioFxPresets.byId(vm.settings.audioFxPreset).name}",
-                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
+                            color = playerFg(0.68f), fontSize = 12.sp,
                         )
                         Spacer(Modifier.height(14.dp))
                         FlowRow(
@@ -904,15 +914,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     preset.name,
                                     active = vm.settings.audioFxPreset == preset.id,
                                     activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                    inactiveColor = playerFg(0.12f),
+                                    inactiveTextColor = playerFg(0.78f),
                                 ) { vm.updateSettings { it.copy(audioFxPreset = preset.id) } }
                             }
                         }
                         Spacer(Modifier.height(18.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "强度", color = Color.White, fontSize = 15.sp,
+                                "强度", color = playerFg(), fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f),
                             )
@@ -933,15 +943,15 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         Text(
                             AudioFxPresets.byId(vm.settings.audioFxPreset).desc +
                                 "；强度 0% 等于原声，默认 80%。",
-                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
+                            color = playerFg(0.55f), fontSize = 12.sp,
                         )
                     }
                     Panel.Quality -> {
-                        SheetTitle("音质", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("音质", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "源支持哪档用哪档，不支持自动回退；当前实际音质：${vm.currentActualQuality}",
-                            color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp,
+                            color = playerFg(0.68f), fontSize = 12.sp,
                         )
                         Spacer(Modifier.height(14.dp))
                         FlowRow(
@@ -953,8 +963,8 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     q.label,
                                     active = vm.settings.audioQuality == q,
                                     activeColor = sheetAccent,
-                                    inactiveColor = Color.White.copy(alpha = 0.12f),
-                                    inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                                    inactiveColor = playerFg(0.12f),
+                                    inactiveTextColor = playerFg(0.78f),
                                 ) { vm.setAudioQuality(q) }
                             }
                         }
@@ -966,13 +976,13 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                                     io.github.aaa0820.audiobook.data.AudioQuality.Standard &&
                                     !vm.isOnWifi()
                                 ) "，当前不在 Wi-Fi，留意流量。" else "，移动网络慎用。",
-                            color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp,
+                            color = playerFg(0.55f), fontSize = 12.sp,
                         )
                     }
                     Panel.More -> {
                         // 简洁页底部五图标定时/倍速/目录/跳过头尾/…（2026-12-26 用户把定时移出来）：
                         // 音效/音质/加入书架收进更多，点进各自原弹层，功能不丢
-                        SheetTitle("更多", Icons.Rounded.MoreHoriz, iconTint = sheetAccent, textColor = Color.White)
+                        SheetTitle("更多", Icons.Rounded.MoreHoriz, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(8.dp))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -982,20 +992,20 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         ) {
                             Icon(
                                 SimpleFxIcon,
-                                contentDescription = null, tint = Color.White,
+                                contentDescription = null, tint = playerFg(),
                                 modifier = Modifier.size(22.dp),
                             )
                             Spacer(Modifier.width(14.dp))
-                            Text("音效", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text("音效", color = playerFg(), fontSize = 15.sp, modifier = Modifier.weight(1f))
                             Text(
                                 AudioFxPresets.byId(vm.settings.audioFxPreset).name +
                                     if (vm.settings.audioFxPreset != "original") {
                                         " · ${vm.settings.audioFxStrength}%"
                                     } else "",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                                color = playerFg(0.55f), fontSize = 13.sp,
                             )
                         }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        HorizontalDivider(color = playerFg(0.12f))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .clickable { panel = Panel.Quality }
@@ -1004,17 +1014,17 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         ) {
                             Icon(
                                 SimpleSpeedIcon,
-                                contentDescription = null, tint = Color.White,
+                                contentDescription = null, tint = playerFg(),
                                 modifier = Modifier.size(22.dp),
                             )
                             Spacer(Modifier.width(14.dp))
-                            Text("音质", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Text("音质", color = playerFg(), fontSize = 15.sp, modifier = Modifier.weight(1f))
                             Text(
                                 "${vm.settings.audioQuality.label} · 实际 ${vm.currentActualQuality}",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp,
+                                color = playerFg(0.55f), fontSize = 13.sp,
                             )
                         }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        HorizontalDivider(color = playerFg(0.12f))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .clickable { vm.toggleShelf(book) }
@@ -1023,13 +1033,13 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         ) {
                             Icon(
                                 if (vm.isInShelf(book.id)) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                contentDescription = null, tint = Color.White,
+                                contentDescription = null, tint = playerFg(),
                                 modifier = Modifier.size(22.dp),
                             )
                             Spacer(Modifier.width(14.dp))
                             Text(
                                 if (vm.isInShelf(book.id)) "已加入书架，点击移出" else "加入书架",
-                                color = Color.White, fontSize = 15.sp,
+                                color = playerFg(), fontSize = 15.sp,
                             )
                         }
                     }
@@ -1066,10 +1076,11 @@ private fun SimplePlayerContent(
     // 都不变，要耐看）：背景深 neutral 为主、封面色晕染（饱和度≤0.36、
     // 明度0.18–0.34，色相跟随不灰），强调色只用进度已播/倍速角标（饱和度≤0.38），
     // 播放键/图标保持白色；baseColor 已在取色层 450ms 动画，换书平滑过渡。
-    val animatedBg = dynamicBackgroundColor(baseColor)
-    val fg = Color.White
-    val muted = Color.White.copy(alpha = 0.48f)
-    val accent = dynamicAccentColor(baseColor, animatedBg)
+    val pureWhite = Palette.isPureWhite
+    val animatedBg = if (pureWhite) Color.White else dynamicBackgroundColor(baseColor)
+    val fg = playerFg()
+    val muted = playerFg(0.55f)
+    val accent = if (pureWhite) playerAccent() else dynamicAccentColor(baseColor, animatedBg)
     val durationSec = vm.player.durationSec.toInt().takeIf { it > 0 }
         ?: chapter?.durationSec ?: 0
     val skipOn = vm.settings.autoSkipIntro || vm.settings.autoSkipOutro ||
@@ -1077,9 +1088,10 @@ private fun SimplePlayerContent(
     val inShelf = vm.isInShelf(book.id)
 
     Box(Modifier.fillMaxSize().background(animatedBg)) {
-        // 背景：封面大模糊 + 多色低饱和渐变缓慢漂移（照录屏，见 SimpleGradientBackground）
+        // 背景：封面大模糊 + 多色低饱和渐变缓慢漂移（照录屏，见 SimpleGradientBackground）；
+        // 纯白主题关掉动态背景，纯白底
         val bgContext = LocalContext.current
-        Crossfade(
+        if (!pureWhite) Crossfade(
             targetState = book.coverUrl,
             animationSpec = tween(durationMillis = 450),
             label = "simpleBgCover",
@@ -1096,7 +1108,7 @@ private fun SimplePlayerContent(
                 )
             }
         }
-        SimpleGradientBackground(coverColors, playing = vm.player.playing)
+        if (!pureWhite) SimpleGradientBackground(coverColors, playing = vm.player.playing)
         BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenHeight = maxHeight
         Column(
@@ -1179,14 +1191,14 @@ private fun SimplePlayerContent(
                             ambientColor = Color.Black.copy(alpha = 0.45f),
                             spotColor = accent.copy(alpha = 0.18f),
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+                        .border(1.dp, playerFg(0.10f), RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(targetBook.coverColor)),
+                        .background(if (pureWhite) Color(0xFFF2F2F2) else Color(targetBook.coverColor)),
                 ) {
                     if (coverFailed) {
                         Text(
                             cleanBookTitle(targetBook.title),
-                            color = Color.White.copy(alpha = 0.92f),
+                            color = playerFg(0.92f),
                             fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp,
                             modifier = Modifier.padding(24.dp),
                         )
@@ -1242,7 +1254,7 @@ private fun SimplePlayerContent(
                 trackHeight = 6.dp,
                 activeColor = accent,
                 trackColor = fg.copy(alpha = 0.22f),
-                thumbColor = Color.White,
+                thumbColor = playerFg(),
                 thumbBorderColor = Color.Transparent,
                 thumbBaseSize = 16f,
                 thumbDragGrow = 4f,
@@ -1434,10 +1446,10 @@ private fun ProgressBar(
     onSeek: (Float) -> Unit,
     // 简洁样式细轨参数；默认即经典粗轨白字版，经典页不变
     trackHeight: androidx.compose.ui.unit.Dp = 8.dp,
-    activeColor: Color = Color.White,
-    trackColor: Color = Color.White.copy(alpha = 0.28f),
-    thumbColor: Color = Color.White,
-    thumbBorderColor: Color = Palette.HomeGoldLight,
+    activeColor: Color = playerFg(),
+    trackColor: Color = playerFg(0.28f),
+    thumbColor: Color = playerFg(),
+    thumbBorderColor: Color = playerAccent(),
     thumbBaseSize: Float = 20f,
     // 按住/拖动时拖动点放大量：经典页默认 +6dp，简洁页 +4dp（16→20dp）
     thumbDragGrow: Float = 6f,
@@ -1505,13 +1517,13 @@ private fun Seek15Button(forward: Boolean, onClick: () -> Unit) {
         Icon(
             Icons.Rounded.Replay,
             contentDescription = if (forward) "前进15秒" else "后退15秒",
-            tint = Color.White.copy(alpha = 0.9f),
+            tint = playerFg(0.9f),
             modifier = Modifier.size(36.dp)
                 .graphicsLayer { if (forward) scaleX = -1f },
         )
         Text(
             "15",
-            color = Color.White.copy(alpha = 0.95f), fontSize = 10.sp,
+            color = playerFg(0.95f), fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.offset(y = 2.dp),
             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1570,7 +1582,7 @@ private fun SkipButton(
     icon: ImageVector,
     contentDescription: String,
     enabled: Boolean,
-    tint: Color = Color.White,
+    tint: Color = playerFg(),
     // 简洁页照原图（48/20 满框字形）；默认即经典 56/34，经典页不变
     touchSize: androidx.compose.ui.unit.Dp = 56.dp,
     iconSize: androidx.compose.ui.unit.Dp = 34.dp,
@@ -1623,7 +1635,7 @@ private fun PlayerLabeledTool(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val tint = if (active) Color.White else Color.White.copy(alpha = 0.65f)
+    val tint = if (active) playerFg() else playerFg(0.65f)
     Column(
         // 经典功能行 7 入口：44dp×7=308dp 塞进 320dp 内容宽
         Modifier.width(44.dp).clip(RoundedCornerShape(12.dp))
@@ -1662,7 +1674,7 @@ private fun SkipSettingRow(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = playerFg(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 when {
                     auto && detectedSec != null && userAdjusted ->
@@ -1672,7 +1684,7 @@ private fun SkipSettingRow(
                     manualSec > 0 -> "手动跳过 ${manualSec} 秒"
                     else -> "已关闭"
                 },
-                color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
+                color = playerFg(0.62f), fontSize = 12.sp,
             )
         }
         Switch(
@@ -1681,8 +1693,8 @@ private fun SkipSettingRow(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = accent,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+                uncheckedThumbColor = playerFg(0.85f),
+                uncheckedTrackColor = playerFg(0.22f),
                 uncheckedBorderColor = Color.Transparent,
             ),
         )
@@ -1692,14 +1704,14 @@ private fun SkipSettingRow(
     // 未锁定时调手动秒数；即时生效持久化（见 AppViewModel.adjustSkipIntro）
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "当前生效", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp,
+            "当前生效", color = playerFg(0.78f), fontSize = 13.sp,
             modifier = Modifier.weight(1f),
         )
         SkipSecondStepper(
             sec = effectiveSec,
-            textColor = Color.White,
-            buttonBg = Color.White.copy(alpha = 0.12f),
-            buttonTextColor = Color.White.copy(alpha = 0.9f),
+            textColor = playerFg(),
+            buttonBg = playerFg(0.12f),
+            buttonTextColor = playerFg(0.9f),
             onAdjust = onAdjust,
         )
     }
@@ -1714,8 +1726,8 @@ private fun SkipSettingRow(
                 if (sec == 0) "关闭" else "$sec 秒",
                 active = !auto && manualSec == sec,
                 activeColor = accent,
-                inactiveColor = Color.White.copy(alpha = 0.12f),
-                inactiveTextColor = Color.White.copy(alpha = 0.78f),
+                inactiveColor = playerFg(0.12f),
+                inactiveTextColor = playerFg(0.78f),
             ) { onManual(sec) }
         }
     }

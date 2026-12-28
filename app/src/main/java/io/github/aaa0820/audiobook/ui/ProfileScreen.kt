@@ -342,7 +342,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             SettingNote("插件页可改每个插件的付费/免费标记，并看今日调用次数。")
 
             SettingGroup("外观")
-            SegmentedRow("深色模式") {
+            SegmentedRow("主题背景") {
                 Segmented(
                     options = ThemeMode.entries,
                     selected = vm.settings.themeMode,
@@ -350,12 +350,13 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                         when (it) {
                             ThemeMode.System -> "跟随系统"
                             ThemeMode.Light -> "浅色"
+                            ThemeMode.PureWhite -> "纯白"
                             ThemeMode.Dark -> "深色"
                         }
                     },
                 ) { v -> vm.updateSettings { it.copy(themeMode = v) } }
             }
-            SettingNote("播放器和详情页的封面取色深底不受影响。")
+            SettingNote("纯白是全 App 纯白底；播放器和详情页的封面取色深底不受影响。")
             SegmentedRow("播放页样式") {
                 Segmented(
                     options = PlayerStyle.entries,

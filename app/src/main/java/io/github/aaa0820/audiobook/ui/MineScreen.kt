@@ -161,6 +161,10 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
             }
         }
         item {
+            // 喜马账号卡：登录后头像昵称UID+关注/粉丝/订阅/收藏四计数
+            XimalayaAccountCard(vm)
+        }
+        item {
             // 今日收听大卡：大字时长 + 目标环 + 三小卡 + 一周柱状
             MineCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {

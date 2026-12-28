@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
-/** 深色模式：跟随系统 / 浅色 / 深色（用户 2026-12-24 定，全 App 真切换） */
-enum class ThemeMode { System, Light, Dark }
+/** 主题：跟随系统 / 浅色（米白）/ 纯白 / 深色（用户 2026-12-24 定全 App 真切换，2026-12-28 加纯白） */
+enum class ThemeMode { System, Light, PureWhite, Dark }
 
 /** 播放页样式（用户 2026-12-26 定再做一套）：经典=沉浸大封面（默认），简洁=封面卡片极简 */
 enum class PlayerStyle { Classic, Simple }

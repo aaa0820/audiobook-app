@@ -1,0 +1,96 @@
+package io.github.aaa0820.audiobook
+
+import io.github.aaa0820.audiobook.data.parseXimalayaCounts
+import io.github.aaa0820.audiobook.data.parseXimalayaFavorites
+import io.github.aaa0820.audiobook.data.parseXimalayaProfile
+import io.github.aaa0820.audiobook.data.parseXimalayaSubscriptions
+import io.github.aaa0820.audiobook.data.toBook
+import io.github.aaa0820.audiobook.data.ximalayaCoverUrl
+import io.github.aaa0820.audiobook.data.ximalayaAlbumIdFromUrl
+import io.github.aaa0820.audiobook.data.ximalayaUidFromCookie
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class XimalayaAccountTest {
+
+    @Test
+    fun uidFromCookie() {
+        assertEquals(390845313L, ximalayaUidFromCookie("a=1; 1&_token=390845313&abc; b=2"))
+        assertEquals(0L, ximalayaUidFromCookie("a=1; b=2"))
+        assertEquals(0L, ximalayaUidFromCookie(""))
+    }
+
+    @Test
+    fun coverUrlCompletion() {
+        assertEquals("https://imagev2.xmcdn.com/a/b.jpg", ximalayaCoverUrl("a/b.jpg"))
+        assertEquals("https://imagev2.xmcdn.com/a.jpg", ximalayaCoverUrl("//imagev2.xmcdn.com/a.jpg"))
+        assertEquals("https://x.com/a.jpg", ximalayaCoverUrl("https://x.com/a.jpg"))
+        assertEquals("", ximalayaCoverUrl(" "))
+    }
+
+    @Test
+    fun profileParse() {
+        val json = """{"ret":200,"data":{"userInfo":{"uid":390845313,"nickname":"沐橙小铁粉","avatar":"group1/a.jpg"}}}"""
+        val profile = parseXimalayaProfile(json, 0)!!
+        assertEquals(390845313L, profile.uid)
+        assertEquals("沐橙小铁粉", profile.nickname)
+        assertEquals("https://imagev2.xmcdn.com/group1/a.jpg", profile.avatarUrl)
+        assertNull(parseXimalayaProfile("""{"ret":401}""", 0))
+        assertNull(parseXimalayaProfile("not json", 0))
+    }
+
+    @Test
+    fun countsParse() {
+        val json = """{"ret":200,"data":{
+            "followingPageInfo":{"totalCount":35},
+            "fansPageInfo":{"totalCount":0},
+            "subscriptionPageInfo":{"totalCount":47}}}"""
+        val counts = parseXimalayaCounts(json)!!
+        assertEquals(listOf(35, 0, 47), counts.toList())
+        assertNull(parseXimalayaCounts("""{"ret":200}"""))
+    }
+
+    @Test
+    fun subscriptionsParse() {
+        val json = """{"ret":0,"data":{"hasMore":true,"albumResults":[
+            {"albumId":123,"albumTitle":"三体","nickname":"主播","coverLarge":"c.jpg",
+             "trackTitle":"第10集","unreadNum":3,"lastUpdateAt":1700000000000},
+            {"albumId":0,"albumTitle":"坏行"}]}}"""
+        val (rows, hasMore) = parseXimalayaSubscriptions(json)
+        assertTrue(hasMore)
+        assertEquals(1, rows.size)
+        assertEquals(123L, rows[0].albumId)
+        assertEquals("三体", rows[0].title)
+        assertEquals(3, rows[0].unreadNum)
+        val book = rows[0].toBook("com.rumi.ximalaya", "喜马拉雅")
+        assertEquals("com.rumi.ximalaya|123", book.id)
+        assertEquals("123", book.bookUrl)
+        assertTrue(book.urlAsIs)
+    }
+
+    @Test
+    fun favoritesParseFiltersNonTrack() {
+        val json = """{"ret":0,"data":{"maxPageId":2,"dataList":[
+            {"resourceType":1,"trackId":9,"albumId":123,"title":"第1集","albumTitle":"三体","duration":600,"isPaid":true},
+            {"resourceType":2,"trackId":10,"albumId":124,"title":"专辑行"},
+            {"resourceType":1,"trackId":11,"title":"无专辑"}]}}"""
+        val (rows, maxPage) = parseXimalayaFavorites(json)
+        assertEquals(2, maxPage)
+        assertEquals(1, rows.size)
+        assertTrue(rows[0].paid)
+        assertFalse(rows[0].title.isEmpty())
+    }
+
+    @Test
+    fun albumIdFromBookUrl() {
+        assertEquals(4626171151L, ximalayaAlbumIdFromUrl("4626171151"))
+        assertEquals(123L, ximalayaAlbumIdFromUrl("https://www.ximalaya.com/album/123"))
+        assertEquals(123L, ximalayaAlbumIdFromUrl("https://www.ximalaya.com/album/123?p=1"))
+        assertNull(ximalayaAlbumIdFromUrl(""))
+        assertNull(ximalayaAlbumIdFromUrl("https://example.com/book/123"))
+        assertNull(ximalayaAlbumIdFromUrl("0"))
+    }
+}

@@ -5,6 +5,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -649,6 +653,11 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         return
     }
     val shelfItem = vm.shelf.firstOrNull { it.key == book.id }
+    // 喜马源详情才有订阅按钮；进页实时核订阅状态
+    val ximalayaAlbumId = vm.ximalayaAlbumId(book)
+    LaunchedEffect(book.id, vm.ximalayaAccount.loggedIn) {
+        vm.refreshDetailSubscription(book)
+    }
     // 续播断点：书架优先，其次正在播的断点
     val resumeIndex = shelfItem?.chapterIndex
         ?: if (vm.player.bookId == book.id) vm.player.chapterIndex else 0
@@ -675,6 +684,11 @@ fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
         onRetry = { vm.retryDetail() },
         onToggleOrder = { vm.detailDescOrder = !vm.detailDescOrder },
         onToggleShelf = { vm.toggleShelf(book) },
+        showSubscribe = ximalayaAlbumId != null,
+        subscribed = ximalayaAlbumId != null && vm.isXimalayaSubscribed(ximalayaAlbumId),
+        subscribeBusy = ximalayaAlbumId != null && vm.ximalayaSubBusyAlbum == ximalayaAlbumId,
+        onSubscribe = { vm.subscribeDetail(book) },
+        onUnsubscribe = { vm.unsubscribeDetail(book) },
         onPlay = { idx, pos, chs -> vm.playBook(book, idx, pos, chs) },
         onToggleDownload = { ch -> vm.toggleDownload(book, ch) },
         isDownloaded = { idx -> vm.isDownloaded(book.id, idx) },
@@ -713,6 +727,12 @@ fun DetailContent(
     onRetry: () -> Unit = {},
     onToggleOrder: () -> Unit = {},
     onToggleShelf: () -> Unit = {},
+    /** 喜马源详情订阅按钮（非喜马书不显示） */
+    showSubscribe: Boolean = false,
+    subscribed: Boolean = false,
+    subscribeBusy: Boolean = false,
+    onSubscribe: () -> Unit = {},
+    onUnsubscribe: () -> Unit = {},
     onPlay: (Int, Int, List<Chapter>?) -> Unit = { _, _, _ -> },
     onToggleDownload: (Chapter) -> Unit = {},
     isDownloaded: (Int) -> Boolean = { false },
@@ -720,6 +740,7 @@ fun DetailContent(
     prefetchState: (Int) -> PrefetchState? = { null },
 ) {
     var introExpanded by remember(book.id) { mutableStateOf(false) }
+    var confirmUnsubscribe by remember(book.id) { mutableStateOf(false) }
     // 大目录首帧性能：shown 只算一次；首批 60 行（约 7 屏）先出，
     // 其后每 16ms +600 补齐，5329 集约 9 批/144ms 全量可滚（旧 200/+400/32ms 约 13 批/416ms）
     val shown = remember(chapters, descOrder) {
@@ -1108,7 +1129,7 @@ fun DetailContent(
             ) {
                 Button(
                     onClick = onToggleShelf,
-                    modifier = Modifier.weight(0.92f).height(50.dp),
+                    modifier = Modifier.weight(if (showSubscribe) 0.8f else 0.92f).height(50.dp),
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Palette.Surface2,
@@ -1127,6 +1148,39 @@ fun DetailContent(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
+                }
+                if (showSubscribe) {
+                    Button(
+                        onClick = {
+                            if (subscribed) confirmUnsubscribe = true else onSubscribe()
+                        },
+                        enabled = !subscribeBusy,
+                        modifier = Modifier.weight(0.8f).height(50.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (subscribed) Palette.Surface2 else accentColor,
+                            contentColor = if (subscribed) Palette.Text else Color.White,
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                    ) {
+                        Icon(
+                            if (subscribed) Icons.Rounded.NotificationsActive
+                            else Icons.Rounded.Notifications,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when {
+                                subscribeBusy -> "处理中"
+                                subscribed -> "已订阅"
+                                else -> "订阅"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 Button(
                     onClick = {
@@ -1152,6 +1206,22 @@ fun DetailContent(
         }
     }
 
+    if (confirmUnsubscribe) {
+        AlertDialog(
+            onDismissRequest = { confirmUnsubscribe = false },
+            title = { Text("取消订阅") },
+            text = { Text("取消订阅《${cleanBookTitle(book.title)}》？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUnsubscribe = false
+                    onUnsubscribe()
+                }) { Text("取消订阅") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnsubscribe = false }) { Text("保留") }
+            },
+        )
+    }
 }
 
 /**

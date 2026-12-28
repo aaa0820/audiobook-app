@@ -1,0 +1,565 @@
+package io.github.aaa0820.audiobook.ui
+
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
+import io.github.aaa0820.audiobook.data.XimalayaFavorite
+import io.github.aaa0820.audiobook.data.XimalayaSubscription
+import io.github.aaa0820.audiobook.data.fmtTime
+
+/**
+ * 喜马拉雅官方登录页：短信验证码在官方页面里输，
+ * 宿主不接触手机号/验证码/密码，点「完成」提取 Cookie 校验落盘。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
+    val context = LocalContext.current
+    val webView = remember {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.userAgentString =
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "Chrome/131.0.0.0 Mobile Safari/537.36"
+            webViewClient = WebViewClient()
+            webChromeClient = WebChromeClient()
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            CookieManager.getInstance().flush()
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(padding).background(Palette.Bg)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .clickable { vm.goBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Palette.Text,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "登录喜马拉雅",
+                    fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Palette.Text,
+                )
+                Text(
+                    "在官方页面用短信验证码登录，登录态只存本机",
+                    color = Palette.Muted, fontSize = 12.sp,
+                )
+            }
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(Palette.Primary)
+                    .clickable(enabled = !vm.ximalayaBusy) { vm.finishXimalayaLogin() }
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    if (vm.ximalayaBusy) "校验中" else "完成",
+                    color = Color.White,
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        vm.ximalayaMessage?.let { msg ->
+            Text(
+                msg, color = Palette.Primary, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+            )
+        }
+        AndroidView(
+            factory = {
+                webView.loadUrl("https://passport.ximalaya.com/page/web/login")
+                webView
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
+ * 「我的」页喜马账号卡（照 XMPro 参考图：头像昵称UID + 关注/粉丝/订阅/收藏四计数）。
+ * 未登录显示登录入口；订阅/收藏计数点进列表，关注/粉丝只展示。
+ */
+@Composable
+fun XimalayaAccountCard(vm: AppViewModel) {
+    val account = vm.ximalayaAccount
+    LaunchedEffect(account.loggedIn) {
+        if (account.loggedIn) vm.refreshXimalayaAccount()
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Palette.Surface)
+            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(18.dp))
+            .padding(16.dp),
+    ) {
+        if (!account.loggedIn) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape)
+                        .background(Palette.HomeGoldSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "喜", color = Palette.HomeGoldText,
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "喜马拉雅", fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold, color = Palette.Text,
+                    )
+                    Text(
+                        "登录后同步订阅与收藏", fontSize = 12.sp, color = Palette.Muted,
+                    )
+                }
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Primary)
+                        .clickable { vm.screen = Screen.XimalayaLogin }
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        "登录", color = Color.White,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(52.dp).clip(CircleShape)
+                    .background(Palette.HomeGoldSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    account.nickname.take(1).ifEmpty { "喜" },
+                    color = Palette.HomeGoldText,
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                )
+                if (account.avatarUrl.isNotEmpty()) {
+                    AsyncImage(
+                        model = account.avatarUrl,
+                        contentDescription = "喜马头像",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        account.nickname.ifEmpty { "喜马用户" },
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = Palette.Text, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Palette.HomeGoldSoft)
+                            .border(1.dp, Palette.HomeGoldLight, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "喜马账号", color = Palette.HomeGoldText,
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text("UID ${account.uid}", fontSize = 12.sp, color = Palette.Muted)
+            }
+            Text(
+                "退出", fontSize = 13.sp, color = Palette.Muted,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .clickable { vm.logoutXimalaya() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth()) {
+            XimalayaCount(account.followingCount, "关注", Modifier.weight(1f), null)
+            XimalayaCount(account.fansCount, "粉丝", Modifier.weight(1f), null)
+            XimalayaCount(account.subscriptionCount, "订阅", Modifier.weight(1f)) {
+                vm.openXimalayaList(0)
+            }
+            XimalayaCount(account.favoriteCount, "收藏", Modifier.weight(1f)) {
+                vm.openXimalayaList(1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun XimalayaCount(count: Int, label: String, modifier: Modifier, onClick: (() -> Unit)?) {
+    Column(
+        modifier.then(
+            if (onClick != null) {
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable { onClick() }
+                    .padding(vertical = 4.dp)
+            } else {
+                Modifier.padding(vertical = 4.dp)
+            },
+        ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "$count", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 12.sp, color = Palette.Muted)
+    }
+}
+
+/** 订阅/收藏列表：点书进详情播放，长按/按钮取消订阅或收藏，触底加载更多 */
+@Composable
+fun XimalayaListScreen(vm: AppViewModel, padding: PaddingValues) {
+    var confirmSub by remember { mutableStateOf<XimalayaSubscription?>(null) }
+    var confirmFav by remember { mutableStateOf<XimalayaFavorite?>(null) }
+    Column(Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .clickable { vm.goBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Palette.Text,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "喜马拉雅", fontSize = 18.sp,
+                fontWeight = FontWeight.Bold, color = Palette.Text,
+            )
+            Spacer(Modifier.weight(1f))
+            if (vm.ximalayaBusy) {
+                CircularProgressIndicator(
+                    Modifier.size(18.dp), color = Palette.Primary, strokeWidth = 2.dp,
+                )
+            }
+        }
+        Row(
+            Modifier.padding(horizontal = 15.dp),
+        ) {
+            listOf("订阅", "收藏").forEachIndexed { index, label ->
+                val active = vm.ximalayaListTab == index
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(if (active) Palette.HomeGoldSoft else Palette.Surface)
+                        .border(
+                            1.dp,
+                            if (active) Palette.HomeGoldLight else Palette.HomeOutline,
+                            RoundedCornerShape(999.dp),
+                        )
+                        .clickable {
+                            if (!active) {
+                                vm.ximalayaListTab = index
+                                vm.loadXimalayaList(reset = true)
+                            }
+                        }
+                        .padding(horizontal = 22.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        label, fontSize = 14.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (active) Palette.HomeGoldText else Palette.Muted,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (vm.ximalayaListTab == 0) {
+            if (vm.ximalayaSubscriptions.isEmpty() && !vm.ximalayaBusy) {
+                XimalayaEmpty("还没有订阅")
+            }
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
+                ),
+            ) {
+                items(vm.ximalayaSubscriptions, key = { it.albumId }) { sub ->
+                    XimalayaRow(
+                        coverUrl = sub.coverUrl,
+                        title = sub.title,
+                        subtitle = listOf(sub.narrator, sub.latestTrackTitle)
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        badge = if (sub.unreadNum > 0) "${sub.unreadNum} 未听" else "",
+                        actionLabel = "取消订阅",
+                        onClick = {
+                            vm.openXimalayaAlbum(
+                                sub.albumId, sub.title, sub.narrator, sub.coverUrl, sub.intro,
+                            )
+                        },
+                        onAction = { confirmSub = sub },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (vm.ximalayaSubsHasMore) {
+                    item { XimalayaLoadMore(vm) }
+                }
+            }
+        } else {
+            if (vm.ximalayaFavorites.isEmpty() && !vm.ximalayaBusy) {
+                XimalayaEmpty("还没有收藏")
+            }
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
+                ),
+            ) {
+                items(vm.ximalayaFavorites, key = { it.trackId }) { fav ->
+                    XimalayaRow(
+                        coverUrl = fav.coverUrl,
+                        title = fav.title,
+                        subtitle = listOf(
+                            fav.albumTitle,
+                            if (fav.durationSec > 0) fmtTime(fav.durationSec) else "",
+                            if (fav.paid) "付费" else "",
+                        ).filter { it.isNotBlank() }.joinToString(" · "),
+                        badge = "",
+                        actionLabel = "取消收藏",
+                        onClick = {
+                            vm.openXimalayaAlbum(
+                                fav.albumId, fav.albumTitle.ifEmpty { fav.title },
+                                fav.narrator, fav.coverUrl, "",
+                            )
+                        },
+                        onAction = { confirmFav = fav },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (vm.ximalayaFavsHasMore) {
+                    item { XimalayaLoadMore(vm) }
+                }
+            }
+        }
+    }
+    confirmSub?.let { sub ->
+        XimalayaConfirm(
+            text = "取消订阅《${sub.title}》？",
+            onDismiss = { confirmSub = null },
+            onConfirm = {
+                confirmSub = null
+                vm.unsubscribeXimalaya(sub)
+            },
+        )
+    }
+    confirmFav?.let { fav ->
+        XimalayaConfirm(
+            text = "取消收藏《${fav.title}》？",
+            onDismiss = { confirmFav = null },
+            onConfirm = {
+                confirmFav = null
+                vm.unfavoriteXimalaya(fav)
+            },
+        )
+    }
+}
+
+@Composable
+private fun XimalayaEmpty(text: String) {
+    Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
+        Text(text, fontSize = 14.sp, color = Palette.Muted)
+    }
+}
+
+@Composable
+private fun XimalayaLoadMore(vm: AppViewModel) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(Palette.Surface)
+            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(14.dp))
+            .clickable(enabled = !vm.ximalayaBusy) { vm.loadXimalayaList(reset = false) }
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            if (vm.ximalayaBusy) "加载中…" else "加载更多",
+            fontSize = 14.sp, color = Palette.HomeGoldText,
+        )
+    }
+}
+
+@Composable
+private fun XimalayaRow(
+    coverUrl: String,
+    title: String,
+    subtitle: String,
+    badge: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+    onAction: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(Palette.Surface)
+            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))
+                .background(Palette.HomeGoldSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                title.take(1).ifEmpty { "喜" },
+                color = Palette.HomeGoldText,
+                fontSize = 18.sp, fontWeight = FontWeight.Bold,
+            )
+            if (coverUrl.isNotEmpty()) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    color = Palette.Text, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (badge.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Palette.HomeGoldSoft)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(badge, fontSize = 11.sp, color = Palette.HomeGoldText)
+                    }
+                }
+            }
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    subtitle, fontSize = 12.sp, color = Palette.Muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            actionLabel, fontSize = 12.sp, color = Palette.Muted,
+            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
+                .clickable { onAction() }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun XimalayaConfirm(text: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(Palette.Surface)
+                .padding(20.dp),
+        ) {
+            Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.Text)
+            Spacer(Modifier.height(20.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "再想想", fontSize = 14.sp, color = Palette.Muted,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Primary)
+                        .clickable { onConfirm() }
+                        .padding(horizontal = 20.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        "确定", color = Color.White,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}

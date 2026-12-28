@@ -51,6 +51,13 @@ import io.github.aaa0820.audiobook.data.AdvanceLogic
 import io.github.aaa0820.audiobook.data.PlaybackGuard
 import io.github.aaa0820.audiobook.data.MusicFreeSubscription
 import io.github.aaa0820.audiobook.data.SettingsStore
+import io.github.aaa0820.audiobook.data.XimalayaAccount
+import io.github.aaa0820.audiobook.data.XimalayaAccountStore
+import io.github.aaa0820.audiobook.data.XimalayaApi
+import io.github.aaa0820.audiobook.data.XimalayaFavorite
+import io.github.aaa0820.audiobook.data.XimalayaSubscription
+import io.github.aaa0820.audiobook.data.ximalayaAlbumIdFromUrl
+import io.github.aaa0820.audiobook.data.ximalayaUidFromCookie
 import io.github.aaa0820.audiobook.data.SourceData
 import io.github.aaa0820.audiobook.data.ShelfEntity
 import io.github.aaa0820.audiobook.data.SkipCacheEntity
@@ -134,7 +141,7 @@ import java.time.LocalTime
 
 /** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog }
+enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog, XimalayaLogin, XimalayaList }
 
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
@@ -352,6 +359,347 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             accountStore.account.collect { account = it }
         }
+        viewModelScope.launch {
+            ximalayaStore.account.collect { saved ->
+                if (ximalayaAccount.cookie.isEmpty()) ximalayaAccount = saved
+            }
+        }
+    }
+
+    // ---- 喜马拉雅账号（官方页短信登录，登录态只存本地不进备份）----
+    private val ximalayaStore = XimalayaAccountStore(app)
+    var ximalayaAccount by mutableStateOf(XimalayaAccount())
+        private set
+    var ximalayaMessage by mutableStateOf<String?>(null)
+        private set
+    var ximalayaBusy by mutableStateOf(false)
+        private set
+    /** 订阅/收藏列表页分区：0=订阅 1=收藏 */
+    var ximalayaListTab by mutableStateOf(0)
+    val ximalayaSubscriptions = mutableStateListOf<XimalayaSubscription>()
+    val ximalayaFavorites = mutableStateListOf<XimalayaFavorite>()
+    var ximalayaSubsHasMore by mutableStateOf(false)
+        private set
+    private var ximalayaSubsPage = 0
+    /** 详情页订阅按钮忙碌中的专辑 id（防重复点） */
+    var ximalayaSubBusyAlbum by mutableStateOf<Long?>(null)
+        private set
+    private var ximalayaSubCheckedAlbum = 0L
+    private var ximalayaFavsPage = 0
+    private var ximalayaFavsMaxPage = 0
+
+    private fun toast(text: String) {
+        android.widget.Toast.makeText(
+            getApplication<Application>(), text, android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun saveXimalaya(account: XimalayaAccount) {
+        ximalayaAccount = account.copy(updatedAt = System.currentTimeMillis())
+        val snapshot = ximalayaAccount
+        viewModelScope.launch { ximalayaStore.save(snapshot) }
+    }
+
+    /**
+     * 官方登录页点「完成」：提取 .ximalaya.com Cookie，拉资料校验，
+     * 成功才落盘；同一 Cookie 同步给已装喜马源（已购付费集可播）。
+     */
+    fun finishXimalayaLogin() {
+        val cookieManager = android.webkit.CookieManager.getInstance()
+        cookieManager.flush()
+        val pairs = linkedMapOf<String, String>()
+        listOf(
+            "https://www.ximalaya.com/",
+            "https://passport.ximalaya.com/",
+            "https://mobile.ximalaya.com/",
+        ).forEach { url ->
+            cookieManager.getCookie(url)?.split(';')?.forEach { pair ->
+                val name = pair.substringBefore('=').trim()
+                val value = pair.substringAfter('=', "").trim()
+                if (name.isNotEmpty() && value.isNotEmpty()) pairs[name] = value
+            }
+        }
+        if (pairs.isEmpty()) {
+            ximalayaMessage = "还没检测到登录状态，在页面里用短信验证码登录后再点完成"
+            return
+        }
+        val cookie = pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        val uidFromCookie = ximalayaUidFromCookie(cookie)
+        ximalayaBusy = true
+        ximalayaMessage = "正在校验登录…"
+        viewModelScope.launch {
+            val profile = withContext(Dispatchers.IO) {
+                XimalayaApi.fetchProfile(cookie, uidFromCookie)
+            }
+            ximalayaBusy = false
+            if (profile == null || profile.uid <= 0) {
+                ximalayaMessage = "登录校验没通过，再登录一次试试"
+                return@launch
+            }
+            saveXimalaya(profile.copy(cookie = cookie))
+            // 同步 Cookie 给喜马源：源请求/音频带登录态，已购集可播
+            runCatching {
+                val cookies = pairs.map { (name, value) ->
+                    okhttp3.Cookie.Builder().name(name).value(value)
+                        .domain("ximalaya.com").path("/")
+                        .expiresAt(System.currentTimeMillis() + 180L * 24 * 3600 * 1000)
+                        .build()
+                }
+                SourceData.saveCookies(cookies)
+                SourceData.registerAudioCookieDomains(listOf(".ximalaya.com"))
+            }
+            ximalayaMessage = null
+            toast("喜马拉雅登录成功")
+            refreshXimalayaAccount()
+            goBack()
+        }
+    }
+
+    /** 刷新账号卡：资料+四计数（收藏数拉第一页估算，接口无总数） */
+    fun refreshXimalayaAccount() {
+        val current = ximalayaAccount
+        if (!current.loggedIn || ximalayaBusy) return
+        ximalayaBusy = true
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val profile = XimalayaApi.fetchProfile(current.cookie, current.uid)
+                val counts = XimalayaApi.fetchCounts(current.cookie, current.uid)
+                val favs = XimalayaApi.fetchFavorites(current.cookie, 1)
+                current.copy(
+                    nickname = profile?.nickname?.ifEmpty { current.nickname }
+                        ?: current.nickname,
+                    avatarUrl = profile?.avatarUrl?.ifEmpty { current.avatarUrl }
+                        ?: current.avatarUrl,
+                    followingCount = counts?.getOrNull(0) ?: current.followingCount,
+                    fansCount = counts?.getOrNull(1) ?: current.fansCount,
+                    subscriptionCount = counts?.getOrNull(2) ?: current.subscriptionCount,
+                    favoriteCount = favs?.let { (rows, maxPage) ->
+                        if (maxPage <= 1) rows.size else maxPage * 30
+                    } ?: current.favoriteCount,
+                )
+            }
+            ximalayaBusy = false
+            saveXimalaya(updated)
+        }
+    }
+
+    fun logoutXimalaya() {
+        ximalayaAccount = XimalayaAccount()
+        ximalayaSubscriptions.clear()
+        ximalayaFavorites.clear()
+        viewModelScope.launch { ximalayaStore.clear() }
+        toast("已退出喜马拉雅登录")
+    }
+
+    /** 打开订阅/收藏列表并拉第一页 */
+    fun openXimalayaList(tab: Int) {
+        ximalayaListTab = tab
+        screen = Screen.XimalayaList
+        loadXimalayaList(reset = true)
+    }
+
+    fun loadXimalayaList(reset: Boolean) {
+        val current = ximalayaAccount
+        if (!current.loggedIn || ximalayaBusy) return
+        ximalayaBusy = true
+        viewModelScope.launch {
+            if (ximalayaListTab == 0) {
+                val page = if (reset) 1 else ximalayaSubsPage + 1
+                val result = withContext(Dispatchers.IO) {
+                    XimalayaApi.fetchSubscriptions(current.cookie, page)
+                }
+                if (result == null) {
+                    toast("订阅列表拉取失败，检查网络或重新登录")
+                } else {
+                    if (reset) ximalayaSubscriptions.clear()
+                    val known = ximalayaSubscriptions.map { it.albumId }.toSet()
+                    ximalayaSubscriptions.addAll(result.first.filter { it.albumId !in known })
+                    ximalayaSubsPage = page
+                    ximalayaSubsHasMore = result.second
+                    if (reset) {
+                        saveXimalaya(
+                            ximalayaAccount.copy(
+                                subscriptionCount = maxOf(
+                                    ximalayaAccount.subscriptionCount,
+                                    ximalayaSubscriptions.size,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            } else {
+                val page = if (reset) 1 else ximalayaFavsPage + 1
+                if (!reset && ximalayaFavsMaxPage in 1 until page) {
+                    ximalayaBusy = false
+                    return@launch
+                }
+                val result = withContext(Dispatchers.IO) {
+                    XimalayaApi.fetchFavorites(current.cookie, page)
+                }
+                if (result == null) {
+                    toast("收藏列表拉取失败，检查网络或重新登录")
+                } else {
+                    if (reset) ximalayaFavorites.clear()
+                    val known = ximalayaFavorites.map { it.trackId }.toSet()
+                    ximalayaFavorites.addAll(result.first.filter { it.trackId !in known })
+                    ximalayaFavsPage = page
+                    ximalayaFavsMaxPage = result.second
+                }
+            }
+            ximalayaBusy = false
+        }
+    }
+
+    val ximalayaFavsHasMore: Boolean
+        get() = ximalayaFavsMaxPage > ximalayaFavsPage
+
+    fun unsubscribeXimalaya(sub: XimalayaSubscription) {
+        val current = ximalayaAccount
+        if (!current.loggedIn) return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                XimalayaApi.unsubscribe(current.cookie, sub.albumId)
+            }
+            if (ok) {
+                ximalayaSubscriptions.removeAll { it.albumId == sub.albumId }
+                saveXimalaya(
+                    ximalayaAccount.copy(
+                        subscriptionCount = (ximalayaAccount.subscriptionCount - 1)
+                            .coerceAtLeast(0),
+                    ),
+                )
+                toast("已取消订阅")
+            } else {
+                toast("取消订阅失败，再试一次")
+            }
+        }
+    }
+
+    fun unfavoriteXimalaya(fav: XimalayaFavorite) {
+        val current = ximalayaAccount
+        if (!current.loggedIn) return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                XimalayaApi.unfavorite(current.cookie, fav.trackId, fav.albumId)
+            }
+            if (ok) {
+                ximalayaFavorites.removeAll { it.trackId == fav.trackId }
+                toast("已取消收藏")
+            } else {
+                toast("取消收藏失败，再试一次")
+            }
+        }
+    }
+
+    /** 详情书是不是喜马专辑：喜马源 + bookUrl 能解析出专辑 id */
+    fun ximalayaAlbumId(book: Book): Long? {
+        val source = sources.firstOrNull { it.key == book.sourceKey }
+        val isXimalaya = source?.pluginId == "com.rumi.ximalaya" ||
+            source?.name?.contains("喜马") == true || book.sourceName.contains("喜马")
+        if (!isXimalaya) return null
+        return ximalayaAlbumIdFromUrl(book.bookUrl)
+    }
+
+    fun isXimalayaSubscribed(albumId: Long): Boolean =
+        ximalayaSubscriptions.any { it.albumId == albumId }
+
+    /** 进喜马详情实时核订阅状态：翻订阅列表找这本（封顶 20 页），找到即停 */
+    fun refreshDetailSubscription(book: Book) {
+        val albumId = ximalayaAlbumId(book) ?: return
+        val current = ximalayaAccount
+        if (!current.loggedIn || ximalayaSubCheckedAlbum == albumId) return
+        ximalayaSubCheckedAlbum = albumId
+        viewModelScope.launch {
+            var page = 1
+            while (page <= 20) {
+                val result = withContext(Dispatchers.IO) {
+                    XimalayaApi.fetchSubscriptions(current.cookie, page)
+                } ?: break
+                val known = ximalayaSubscriptions.map { it.albumId }.toSet()
+                ximalayaSubscriptions.addAll(result.first.filter { it.albumId !in known })
+                if (result.first.any { it.albumId == albumId } || !result.second) break
+                page++
+            }
+        }
+    }
+
+    /** 详情页点订阅：未登录引导登录；已订阅走取消（界面先确认） */
+    fun subscribeDetail(book: Book) {
+        val albumId = ximalayaAlbumId(book) ?: return
+        val current = ximalayaAccount
+        if (!current.loggedIn) {
+            toast("先登录喜马拉雅再订阅")
+            screen = Screen.XimalayaLogin
+            return
+        }
+        if (ximalayaSubBusyAlbum != null || isXimalayaSubscribed(albumId)) return
+        ximalayaSubBusyAlbum = albumId
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                XimalayaApi.subscribe(current.cookie, albumId)
+            }
+            ximalayaSubBusyAlbum = null
+            if (ok) {
+                ximalayaSubscriptions.add(
+                    0,
+                    XimalayaSubscription(
+                        albumId = albumId, title = book.title, intro = book.intro,
+                        narrator = book.narrator, coverUrl = book.coverUrl ?: "",
+                    ),
+                )
+                saveXimalaya(
+                    ximalayaAccount.copy(
+                        subscriptionCount = ximalayaAccount.subscriptionCount + 1,
+                    ),
+                )
+                toast("已订阅")
+            } else {
+                toast("订阅失败，再试一次")
+            }
+        }
+    }
+
+    /** 详情页取消订阅（界面已确认） */
+    fun unsubscribeDetail(book: Book) {
+        val albumId = ximalayaAlbumId(book) ?: return
+        val current = ximalayaAccount
+        if (!current.loggedIn || ximalayaSubBusyAlbum != null) return
+        ximalayaSubBusyAlbum = albumId
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                XimalayaApi.unsubscribe(current.cookie, albumId)
+            }
+            ximalayaSubBusyAlbum = null
+            if (ok) {
+                ximalayaSubscriptions.removeAll { it.albumId == albumId }
+                saveXimalaya(
+                    ximalayaAccount.copy(
+                        subscriptionCount = (ximalayaAccount.subscriptionCount - 1)
+                            .coerceAtLeast(0),
+                    ),
+                )
+                toast("已取消订阅")
+            } else {
+                toast("取消订阅失败，再试一次")
+            }
+        }
+    }
+
+    /** 点订阅/收藏书进详情：优先已装喜马源，没装提示先导入源 */
+    fun openXimalayaAlbum(albumId: Long, title: String, narrator: String, coverUrl: String, intro: String) {
+        val source = sources.firstOrNull {
+            it.pluginId == "com.rumi.ximalaya" || it.name.contains("喜马")
+        }
+        if (source == null) {
+            toast("还没装喜马拉雅源，先在插件管理导入源包")
+            return
+        }
+        openDetail(
+            XimalayaSubscription(
+                albumId = albumId, title = title, intro = intro,
+                narrator = narrator, coverUrl = coverUrl,
+            ).toBook(source.key, source.name),
+        )
     }
 
     private fun updateAccount(transform: (AccountState) -> AccountState) {

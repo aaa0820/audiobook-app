@@ -60,6 +60,32 @@ class DarkThemeTest {
     }
 
     @Test
+    fun pureWhiteThemeIsWhiteBgDarkText() {
+        var seen: Color? = null
+        composeRule.setContent {
+            AppTheme(ThemeMode.PureWhite) {
+                seen = LocalContentColor.current
+                Text("纯白")
+            }
+        }
+        composeRule.runOnIdle {
+            assertEquals(Color.White, Palette.Bg)
+            assertEquals(Color.White, Palette.HomeBg)
+            assertTrue(Palette.isPureWhite)
+            assertTrue(!Palette.isDark)
+            assertTrue("纯白默认文字应为深色", (seen?.red ?: 1f) < 0.3f)
+        }
+        // 播放页纯白接线：白底+深字前景+动态背景关闭
+        val player = File("src/main/java/io/github/aaa0820/audiobook/ui/PlayerScreen.kt").readText()
+        assertTrue(player.contains("if (pureWhite) Color.White else darkenForContrast"))
+        assertTrue(player.contains("if (!pureWhite) SimpleGradientBackground"))
+        assertTrue(player.contains("Palette.isPureWhite) Color(0xFF1A1A1A) else Color.White"))
+        // 设置入口有纯白档
+        val profile = File("src/main/java/io/github/aaa0820/audiobook/ui/ProfileScreen.kt").readText()
+        assertTrue(profile.contains("ThemeMode.PureWhite -> \"纯白\""))
+    }
+
+    @Test
     fun noHardcodedBlackTextInUi() {
         val uiDir = File("src/main/java/io/github/aaa0820/audiobook/ui")
         val offenders = uiDir.listFiles { f -> f.extension == "kt" }.orEmpty()

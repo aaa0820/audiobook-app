@@ -95,6 +95,9 @@ object Palette {
     val HomeBadgeFree = Color(0xFF1DB584)
     var isDark by mutableStateOf(false)
         private set
+    /** 纯白背景（2026-12-28 用户「做一个纯白的背景」）：全 App 纯白底+中性灰层级，金色强调保留 */
+    var isPureWhite by mutableStateOf(false)
+        private set
     /** 删除/错误语义色：暖砖红，与金色调同温，不再用旧正红 */
     val Danger = Color(0xFFB5503C)
     /** 排行前三名次字（浅金圆底上） */
@@ -126,9 +129,33 @@ object Palette {
         )
     }
 
-    fun apply(dark: Boolean) {
+    fun apply(dark: Boolean, pureWhite: Boolean = false) {
         isDark = dark
-        if (dark) {
+        isPureWhite = pureWhite && !dark
+        if (isPureWhite) {
+            Bg = Color(0xFFFFFFFF)
+            Surface = Color(0xFFFFFFFF)
+            Surface2 = Color(0xFFF5F5F5)
+            Text = Color(0xFF1A1A1A)
+            Text2 = Color(0xFF595959)
+            Muted = Color(0xFF8A8A8A)
+            Primary = Color(0xFFC79A4B)
+            PrimaryContainer = Color(0xFFF2F2F2)
+            Outline = Color(0xFFE5E5E5)
+            DetailChipBg = Color(0xFFF2F2F2)
+            DetailChipFg = Color(0xFF9A7422)
+            DetailSourceChipBg = Color(0xFFE3EEF9)
+            DetailSourceChipFg = Color(0xFF2B6CB0)
+            BadgeVipBg = Color(0xFFFFF3E0)
+            BadgeFreeBg = Color(0xFFE2F5EC)
+            BadgeFreeFg = Color(0xFF159A6C)
+            HomeBg = Color(0xFFFFFFFF)
+            HomeGold = Color(0xFFC79A4B)
+            HomeGoldLight = Color(0xFFDCBE82)
+            HomeGoldText = Color(0xFF9A7422)
+            HomeGoldSoft = Color(0xFFF2F2F2)
+            HomeOutline = Color(0xFFE5E5E5)
+        } else if (dark) {
             Bg = Color(0xFF161618)
             Surface = Color(0xFF211E1A)
             Surface2 = Color(0xFF2B2720)
@@ -242,9 +269,10 @@ fun AppTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -> Unit
     val dark = when (mode) {
         ThemeMode.System -> isSystemInDarkTheme()
         ThemeMode.Light -> false
+        ThemeMode.PureWhite -> false
         ThemeMode.Dark -> true
     }
-    Palette.apply(dark)
+    Palette.apply(dark, pureWhite = mode == ThemeMode.PureWhite)
     // 状态栏/导航栏图标明暗跟当前模式走（手动深色时系统可能还是浅色）
     val activity = LocalContext.current.findActivity()
     SideEffect {
