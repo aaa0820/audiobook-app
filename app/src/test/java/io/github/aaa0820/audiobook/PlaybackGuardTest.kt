@@ -289,7 +289,7 @@ class PlaybackGuardTest {
         assert(vm.contains("endRefreshAttempts")) { "刷新失败无重试计数" }
         assert(vm.contains("watchdog reset stuck advance")) { "推进加载卡死无自愈" }
         assert(vm.contains("已是最后一集")) { "真末尾停下不明示原因" }
-        assert(vm.contains("AdvanceDiag")) { "连播无诊断日志点" }
+        assert(vm.contains("DiagLog")) { "连播无诊断日志点" }
         assert(vm.contains("fun hasNextChapter()")) { "下一集放行未按已知总集数" }
         val player = File(root, "ui/PlayerScreen.kt").readText()
         assert(player.contains("enabled = hasNextChapter")) { "下一集按钮仍按已加载列表灰死" }

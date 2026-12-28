@@ -131,7 +131,7 @@ class StyleConsistencyTest {
             home.contains("Alignment.TopStart") &&
             home.contains("padding(top = 58.dp, start = 15.dp") &&
             home.contains("Color.Black.copy(alpha = 0.45f)") &&
-            home.contains("vm.sources.sortedByDescending { it.enabled }"))
+            home.contains("vm.sources.filter { !it.isRadio }.sortedByDescending { it.enabled }"))
         assertTrue("浮层量图尺寸", home.contains("Modifier.size(36.dp)") &&
             home.contains(".height(60.dp)") &&
             home.contains("fontSize = 15.sp, lineHeight = 19.sp") &&
