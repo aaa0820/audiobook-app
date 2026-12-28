@@ -78,6 +78,13 @@ internal fun mergeCookieHeaders(base: String?, override: String?): String? {
     return merged.joinToString("; ").ifEmpty { null }
 }
 
+/** 设置项 key 名是否像密钥（与 MusicFree userVariables 判定同口径） */
+internal fun isSecretLikeSettingKey(key: String): Boolean {
+    val hay = key.lowercase()
+    return listOf("key", "token", "secret", "password", "密钥", "令牌")
+        .any { hay.contains(it) }
+}
+
 object SourceData {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
@@ -223,7 +230,9 @@ object SourceData {
     @Synchronized
     fun setSettingValue(sourceKey: String, key: String, value: String, secret: Boolean) {
         settingValues.getOrPut(sourceKey) { mutableMapOf() }[key] = value
-        val stored = if (secret) {
+        // 声明没标 secret 但 key 名像密钥（apiKey/token 等）也加密存：
+        // 加密对读取透明，误加密无害，明文存密钥才是真风险
+        val stored = if (secret || isSecretLikeSettingKey(key)) {
             "enc:" + (SecretBox.encrypt(value) ?: return)
         } else {
             value

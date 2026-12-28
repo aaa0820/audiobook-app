@@ -112,6 +112,7 @@ object HtmlEngine {
         "blockquote", "pre", "form", "fieldset",
     )
     private val WHITESPACE = Regex("\\s+")
+    private const val MAX_DEPTH = 512
 
     /* ---------------- 解析 ---------------- */
 
@@ -242,7 +243,10 @@ object HtmlEngine {
             val closeEnd = html.indexOf('>', closeStart)
             return if (closeEnd < 0) n else closeEnd + 1
         }
-        stack += el
+        // 深度上限：服务端深嵌套 HTML（上万层 div）会让 descendants/
+        // text 等递归遍历栈溢出崩进程；超深后不再入栈、子节点拍平
+        // 挂当前层，文本保留、结构截断（正常页面深度远小于 512）
+        if (stack.size < MAX_DEPTH) stack += el
         return i
     }
 

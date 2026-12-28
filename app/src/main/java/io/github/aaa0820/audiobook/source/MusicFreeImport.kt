@@ -17,6 +17,9 @@ data class SubscriptionPlugin(
     val version: String?,
 )
 
+/** 单个订阅最多插件数（正常订阅几十个，500 已很宽裕） */
+internal const val MAX_SUBSCRIPTION_PLUGINS = 500
+
 /**
  * 解析订阅 JSON：`{"plugins":[{"name","url","version"}]}`，
  * 也容忍顶层直接是数组。缺 url 的项跳过；格式不对抛中文错。
@@ -47,6 +50,10 @@ fun parseSubscriptionJson(text: String): List<SubscriptionPlugin> {
     }
     if (out.isEmpty()) {
         throw IllegalArgumentException("订阅里没有可导入的插件，检查链接是否正确")
+    }
+    // 数量上限：异常订阅塞上万条会逐个下载安装耗流量/占盘
+    if (out.size > MAX_SUBSCRIPTION_PLUGINS) {
+        throw IllegalArgumentException("订阅里插件过多，疑似异常订阅")
     }
     return out
 }

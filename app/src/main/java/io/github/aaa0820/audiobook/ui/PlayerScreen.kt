@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -126,9 +127,9 @@ private enum class Panel { None, Chapters, Sleep, Speed, Skip, AudioFx, Quality,
 private fun playerFg(alpha: Float = 1f): Color =
     (if (Palette.isPureWhite) Palette.Text else Color.White).copy(alpha = alpha)
 
-/** 播放页强调色：纯白底用深金保对比，深底用提亮金 */
+/** 播放页强调色：纯白底用深灰保对比，深底用浅灰 */
 private fun playerAccent(): Color =
-    if (Palette.isPureWhite) Palette.HomeGoldText else Palette.HomeGoldLight
+    if (Palette.isPureWhite) Palette.AccentText else Palette.AccentLight
 
 /**
  * 简洁页控键图标（2026-12-26 照原图放大图量：播放三角 26×26dp 圆角宽三角、
@@ -272,9 +273,6 @@ private val SimpleMoreIcon = simpleIcon("SimpleMore", stroke = true) {
     moveTo(19f, 12f); horizontalLineTo(19.4f)
 }
 
-/** 参考图橙色（来源名/跳过头尾开启/播放键/进度点） */
-
-
 /**
  * 播放器页（用户 2026-12-24 两张喜马拉雅沉浸参考图量着做）：
  * 上半封面大图约屏高 45%（1080 大图），下沿渐变融入封面取色深底；
@@ -328,7 +326,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
     // 都从已动画的主色算，换书平滑过渡，底色够深保白字对比，不用固定白底蓝开关。
     val coverColors = rememberCoverColors(book)
     val baseColor = coverColors.first()
-    // 纯白主题：播放页白底、弹层白底，动态取色关闭，只留深金强调（2026-12-28）
+    // 纯白主题：播放页白底、弹层白底，动态取色关闭，只留深灰强调（2026-12-28）
     val pureWhite = Palette.isPureWhite
     val bgColor = if (pureWhite) Color.White else darkenForContrast(baseColor, 0.55f)
     val sheetColor = if (pureWhite) Color.White else darkenForContrast(baseColor, 0.38f)
@@ -477,7 +475,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 // 只保留书名和章节名（用户 2026-12-24）：第一行书名大字，
                 // 第二行章节名，标签/作者/演播行全删；收藏标删（功能行已有加入书架）。
                 // 两行居中（用户 2026-12-25「把字体放到中间」）；再往下移 14dp、
-                // 字加大、书名强调金色（同日「往下点，字大点，强调色」）。
+                // 字加大、书名强调灰色（同日「往下点，字大点，强调色」）。
                 Spacer(Modifier.height(14.dp))
                 Text(
                     cleanBookTitle(book.title),
@@ -561,7 +559,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         active = vm.settings.audioFxPreset != "original",
                     ) { panel = Panel.AudioFx }
                     PlayerLabeledTool(
-                        icon = Icons.Rounded.GraphicEq,
+                        icon = Icons.Rounded.HighQuality,
                         label = "音质",
                         active = vm.settings.audioQuality.name != "Standard",
                     ) { panel = Panel.Quality }
@@ -593,7 +591,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                // 主控（照参考图）：后退15 / 上一集 / 橙色大圆播放 / 下一集 / 前进15
+                // 主控（照参考图）：后退15 / 上一集 / 大圆播放 / 下一集 / 前进15
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -649,7 +647,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "撤销",
-                    color = if (Palette.isPureWhite) Palette.HomeGoldText else Palette.HomeGoldLight,
+                    color = if (Palette.isPureWhite) Palette.AccentText else Palette.AccentLight,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
@@ -1001,7 +999,7 @@ fun PlayerScreen(vm: AppViewModel, padding: PaddingValues) {
                         )
                     }
                     Panel.Quality -> {
-                        SheetTitle("音质", Icons.Rounded.GraphicEq, iconTint = sheetAccent, textColor = playerFg())
+                        SheetTitle("音质", Icons.Rounded.HighQuality, iconTint = sheetAccent, textColor = playerFg())
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "源支持哪档用哪档，不支持自动回退；当前实际音质：${vm.currentActualQuality}",
@@ -1247,7 +1245,7 @@ private fun SimplePlayerContent(
                         )
                         .border(1.dp, playerFg(0.10f), RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (pureWhite) Palette.Surface2 else Color(targetBook.coverColor)),
+                        .background(if (pureWhite) Palette.Surface2 else Palette.placeholderColor(targetBook.coverColor)),
                 ) {
                     if (coverFailed) {
                         Text(
@@ -1604,7 +1602,7 @@ private fun PlayPauseButton(playing: Boolean, buffering: Boolean = false, iconCo
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(10.dp, CircleShape)
             .clip(CircleShape)
-            .background(Palette.HomeGoldLight)
+            .background(Palette.AccentLight)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(color = iconColor.copy(alpha = 0.14f)),
@@ -1791,7 +1789,7 @@ private fun SkipSettingRow(
 private fun SheetTitle(
     text: String,
     icon: ImageVector? = null,
-    iconTint: Color = Palette.Primary,
+    iconTint: Color = Palette.PrimaryText,
     textColor: Color = Palette.Text,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1821,7 +1819,7 @@ private fun Chip(
         Modifier.clip(RoundedCornerShape(999.dp))
             .background(
                 if (active) {
-                    // 纯白全部浅色：选中芯片浅金底，不用深金/黑块
+                    // 纯白全部浅色：选中芯片浅灰底，不用深色/黑块
                     if (Palette.isPureWhite) Palette.Primary else activeColor
                 } else inactiveColor,
             )

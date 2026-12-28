@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 数据提取规则：与 backup_rules.xml 同口径，
+     登录态/源密钥不进云备份也不进换机传输。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="datastore/ximalaya_account.preferences_pb" />
+        <exclude domain="file" path="datastore/source_data.preferences_pb" />
+        <exclude domain="file" path="sources/" />
+        <exclude domain="file" path="musicfree/" />
+        <exclude domain="file" path="resolved-audio.json" />
+        <exclude domain="file" path="diag-log.txt" />
+        <exclude domain="file" path="detail-cache/" />
+        <exclude domain="file" path="cover-enhance/" />
+        <exclude domain="database" path="audiobook.db" />
+        <exclude domain="database" path="audiobook.db-journal" />
+        <exclude domain="database" path="audiobook.db-wal" />
+        <exclude domain="database" path="audiobook.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore/ximalaya_account.preferences_pb" />
+        <exclude domain="file" path="datastore/source_data.preferences_pb" />
+        <exclude domain="file" path="sources/" />
+        <exclude domain="file" path="musicfree/" />
+        <exclude domain="file" path="resolved-audio.json" />
+        <exclude domain="file" path="diag-log.txt" />
+        <exclude domain="file" path="detail-cache/" />
+        <exclude domain="file" path="cover-enhance/" />
+        <exclude domain="database" path="audiobook.db" />
+        <exclude domain="database" path="audiobook.db-journal" />
+        <exclude domain="database" path="audiobook.db-wal" />
+        <exclude domain="database" path="audiobook.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

@@ -46,7 +46,7 @@ object UpdateCheck {
                     Request.Builder().url(UPDATE_FEED_URL).build(),
                 ).execute().use { resp ->
                     if (!resp.isSuccessful) error("更新源返回 ${resp.code}")
-                    resp.body?.string() ?: error("更新源返回为空")
+                    readBounded(resp.body) ?: error("更新源返回为空")
                 }
                 val json = JSONObject(body)
                 val latest = json.optString("versionName")
@@ -55,7 +55,7 @@ object UpdateCheck {
                     Result.Available(
                         currentVersion = currentVersion,
                         latestVersion = latest,
-                        apkUrl = json.optString("apkUrl").ifEmpty { null },
+                        apkUrl = validApkUrl(json.optString("apkUrl")),
                         notes = json.optString("notes").ifEmpty { null },
                     )
                 } else {
@@ -63,6 +63,36 @@ object UpdateCheck {
                 }
             }.getOrElse { Result.Failed(it.message ?: "检查失败") }
         }
+    }
+
+    /**
+     * 下载地址只认 https://github.com（CI 生成口径）：更新源被篡改时
+     * 不把任意 scheme/站点地址交给系统打开。校验不过返回 null，
+     * 界面只提示有新版、不给下载入口。
+     */
+    internal fun validApkUrl(raw: String): String? {
+        val clean = raw.trim()
+        val host = runCatching { java.net.URI(clean).host }.getOrNull()
+            ?.lowercase() ?: return null
+        return clean.takeIf {
+            clean.startsWith("https://") && host == "github.com"
+        }
+    }
+
+    /** 版本文件上限读（正常几百字节，256KB 封顶防异常响应撑内存） */
+    private fun readBounded(body: okhttp3.ResponseBody?): String? {
+        if (body == null) return null
+        val out = java.io.ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > 256 * 1024) error("更新源返回过大")
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     /** 点分数字版本比较：1.0.10 > 1.0.9；非数字段按 0 算 */

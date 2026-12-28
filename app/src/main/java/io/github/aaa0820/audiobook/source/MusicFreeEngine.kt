@@ -343,6 +343,10 @@ object MusicFreeEngine {
         }
         val cacheKey = "${source.packagePath}|${file.lastModified()}|${file.length()}"
         scriptCache[cacheKey]?.let { return it }
+        // 先查文件大小再读，不把异常大文件全量读入内存
+        if (file.length() > MAX_SCRIPT_BYTES) {
+            throw IllegalStateException("源「${source.name}」插件脚本超过 1MB 上限")
+        }
         val bytes = try {
             file.readBytes()
         } catch (e: Exception) {
@@ -1599,7 +1603,7 @@ object MusicFreeEngine {
     private const val DETAILS_BUDGET_MS = 180_000L
     private const val PROBE_BUDGET_MS = 30_000L
     private const val MAX_NO_PROGRESS_POLLS = 80
-    private const val DEFAULT_COVER_COLOR = 0xFFC79A4B
+    private const val DEFAULT_COVER_COLOR = 0xFF8A8A8A
     private const val ENV_PLACEHOLDER = "__MF_ENV_JSON__"
     /** 常驻实例上限：听友等大插件各占一份 QuickJS 堆，3 个封顶防内存涨 */
     private const val MAX_RESIDENT = 3

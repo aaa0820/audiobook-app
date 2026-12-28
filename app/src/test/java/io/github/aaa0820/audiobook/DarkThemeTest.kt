@@ -74,11 +74,14 @@ class DarkThemeTest {
             assertTrue(Palette.isPureWhite)
             assertTrue(!Palette.isDark)
             assertTrue("纯白默认文字应为深色", (seen?.red ?: 1f) < 0.3f)
-            // 全部浅色（2026-12-28 用户）：主色/金色浅金，按钮字深金保对比
+            // 全部浅色+去金色（2026-12-28 用户）：主色/强调浅灰，按钮字深灰保对比
             assertTrue("纯白主色应为浅色", Palette.Primary.red > 0.85f)
-            assertTrue("纯白金色应为浅色", Palette.HomeGold.red > 0.85f)
-            assertTrue("纯白按钮字应为深金", Palette.OnPrimary.red < 0.5f)
+            assertTrue("纯白强调应为浅灰", Palette.Accent.red > 0.85f)
+            assertTrue("纯白按钮字应为深灰", Palette.OnPrimary.red < 0.5f)
             assertTrue("纯白次层应为浅色", Palette.Surface2.red > 0.9f)
+            // 去金色：主色/强调三通道相等为真中性灰，不带暖色偏
+            listOf(Palette.Primary, Palette.Accent, Palette.AccentLight, Palette.AccentText, Palette.AccentSoft)
+                .forEach { c -> assertTrue("应为中性灰 $c", c.red == c.green && c.green == c.blue) }
         }
         // 播放页纯白接线：白底+深字前景+动态背景关闭；前景走 Palette.Text
         // （纯白档即 0xFF1A1A1A，见 Theme.apply），不写死颜色（StyleConsistencyTest 守卫）
@@ -86,7 +89,7 @@ class DarkThemeTest {
         assertTrue(player.contains("if (pureWhite) Color.White else darkenForContrast"))
         assertTrue(player.contains("if (!pureWhite) SimpleGradientBackground"))
         assertTrue(player.contains("(if (Palette.isPureWhite) Palette.Text else Color.White)"))
-        assertTrue(player.contains("if (Palette.isPureWhite) Palette.HomeGoldText else Palette.HomeGoldLight"))
+        assertTrue(player.contains("if (Palette.isPureWhite) Palette.AccentText else Palette.AccentLight"))
         // 设置入口有纯白档
         val profile = File("src/main/java/io/github/aaa0820/audiobook/ui/ProfileScreen.kt").readText()
         assertTrue(profile.contains("ThemeMode.PureWhite -> \"纯白\""))

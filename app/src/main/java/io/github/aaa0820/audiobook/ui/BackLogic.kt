@@ -9,7 +9,7 @@ package io.github.aaa0820.audiobook.ui
  *  - 详情 -> 来处列表（首页/书架/搜索/历史/成就，滚动位置保留）
  *  - 搜索 -> 首页
  *  - 插件/设置/等级 -> 来处底栏页（首页进的回首页，「我的」进的回「我的」）；成就 -> 等级
- *  - 编辑资料 -> 我的；书架/我的 -> 首页
+ *  - 编辑资料 -> 我的；订阅/书架/我的 -> 首页
  *  - 首页 -> null（双击退出，AppRoot 提示「再按一次退出」）
  */
 object BackLogic {
@@ -27,13 +27,16 @@ object BackLogic {
         Screen.SourceLogin -> Screen.Sources
         Screen.Achievement -> Screen.Level
         Screen.Sources, Screen.PlaybackSettings, Screen.Level ->
-            tab.takeIf { it == Screen.Home || it == Screen.Shelf || it == Screen.Profile }
-                ?: Screen.Home
+            tab.takeIf {
+                it == Screen.Home || it == Screen.Subscribe ||
+                    it == Screen.Shelf || it == Screen.Profile
+            } ?: Screen.Home
         Screen.ProfileEdit -> Screen.Profile
         Screen.DiagLog -> Screen.Profile
-        Screen.XimalayaLogin, Screen.XimalayaList -> Screen.Profile
+        Screen.XimalayaLogin, Screen.XimalayaList ->
+            if (tab == Screen.Subscribe) Screen.Subscribe else Screen.Profile
         Screen.XimalayaAuthor -> Screen.Detail
-        Screen.Shelf, Screen.Profile -> Screen.Home
+        Screen.Subscribe, Screen.Shelf, Screen.Profile -> Screen.Home
         Screen.Home -> null
     }
 }

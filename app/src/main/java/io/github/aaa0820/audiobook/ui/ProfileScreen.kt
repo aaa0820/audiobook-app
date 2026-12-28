@@ -31,6 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +47,7 @@ import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.PlayerStyle
 import io.github.aaa0820.audiobook.data.ThemeMode
 import io.github.aaa0820.audiobook.player.AudioFxPresets
+import kotlinx.coroutines.launch
 
 /**
  * 设置子页（用户 2026-12-24 定全套）：播放 / 下载缓存 / 外观 / 数据 / 关于
@@ -143,6 +148,8 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                         "播放一本书后自动识别。手动选秒数即切手动，不被识别覆盖。"
                 },
             )
+        }
+        item {
             SwitchRow(
                 "定时结束淡出", "定时最后 30 秒音量慢慢变小再停",
                 vm.settings.sleepFadeOut,
@@ -178,17 +185,27 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                // 拖动只改本地值、松手才落盘：旧写法每 tick updateSettings+写 DataStore，
+                // 一次拖动几十次整页重组+落盘
+                var fxStrength by remember(vm.settings.audioFxStrength) {
+                    androidx.compose.runtime.mutableFloatStateOf(
+                        vm.settings.audioFxStrength.toFloat(),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("音效强度", fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text(
-                        "${vm.settings.audioFxStrength}%", fontSize = 14.sp,
-                        color = Palette.Primary, fontWeight = FontWeight.SemiBold,
+                        "${fxStrength.toInt()}%", fontSize = 14.sp,
+                        color = Palette.PrimaryText, fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Slider(
-                    value = vm.settings.audioFxStrength.toFloat(),
-                    onValueChange = { v ->
-                        vm.updateSettings { it.copy(audioFxStrength = v.toInt().coerceIn(0, 100)) }
+                    value = fxStrength,
+                    onValueChange = { fxStrength = it },
+                    onValueChangeFinished = {
+                        vm.updateSettings {
+                            it.copy(audioFxStrength = fxStrength.toInt().coerceIn(0, 100))
+                        }
                     },
                     valueRange = 0f..100f,
                 )
@@ -292,6 +309,8 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
 
+        }
+        item {
             SettingGroup("下载缓存")
             SegmentedRow("预缓冲后面集数") {
                 Segmented(
@@ -331,6 +350,8 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 "清理",
             ) { vm.clearCache() }
 
+        }
+        item {
             SettingGroup("插件")
             SwitchRow(
                 "省积分模式",
@@ -341,6 +362,8 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             ) { vm.updateSettings { s -> s.copy(pointsSaver = it) } }
             SettingNote("插件页可改每个插件的付费/免费标记，并看今日调用次数。")
 
+        }
+        item {
             SettingGroup("外观")
             SegmentedRow("主题背景") {
                 Segmented(
@@ -381,6 +404,8 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
                 vm.settings.coverSuperRes,
             ) { vm.updateSettings { s -> s.copy(coverSuperRes = it) } }
 
+        }
+        item {
             SettingGroup("数据")
             ActionRow(
                 "备份导出",
@@ -394,11 +419,13 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
             ) { importLauncher.launch(arrayOf("application/json", "*/*")) }
             vm.backupMessage?.let {
                 Text(
-                    it, color = Palette.Primary, fontSize = 12.sp,
+                    it, color = Palette.PrimaryText, fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
 
+        }
+        item {
             SettingGroup("关于")
             ActionRow(
                 "诊断日志",
@@ -453,7 +480,7 @@ fun PlaybackSettingsScreen(vm: AppViewModel, padding: PaddingValues) {
 private fun SettingGroup(title: String) {
     Text(
         title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-        color = Palette.Primary,
+        color = Palette.PrimaryText,
         modifier = Modifier.padding(top = 22.dp, bottom = 4.dp),
     )
 }
@@ -494,7 +521,12 @@ private fun SwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Palette.Primary),
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Palette.Primary,
+                // 纯白档浅灰轨道配深灰滑块才分得清开/关（浅色档滑块仍白）
+                checkedThumbColor = Palette.OnPrimary,
+                checkedBorderColor = Palette.PrimaryText,
+            ),
         )
     }
     HorizontalDivider(color = Palette.Outline)
@@ -510,7 +542,7 @@ private fun ActionRow(title: String, subtitle: String, action: String, onClick: 
             Text(title, fontSize = 15.sp)
             Text(subtitle, color = Palette.Muted, fontSize = 12.sp)
         }
-        Text(action, color = Palette.Primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Text(action, color = Palette.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
     HorizontalDivider(color = Palette.Outline)
 }
@@ -535,13 +567,17 @@ private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, o
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
                     .background(if (active) Palette.Surface else Color.Transparent)
+                    .semantics {
+                        role = Role.RadioButton
+                        selected = active
+                    }
                     .clickable { onSelect(opt) }
                     .padding(vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label(opt), fontSize = 12.sp,
-                    color = if (active) Palette.Primary else Palette.Text2,
+                    color = if (active) Palette.PrimaryText else Palette.Text2,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
@@ -622,6 +658,8 @@ internal fun SourceLoginAndSettings(
                             },
                             colors = SwitchDefaults.colors(
                                 checkedTrackColor = Palette.Primary,
+                                checkedThumbColor = Palette.OnPrimary,
+                                checkedBorderColor = Palette.PrimaryText,
                             ),
                         )
                     }
@@ -650,7 +688,7 @@ internal fun SourceLoginAndSettings(
                                 Spacer(Modifier.weight(1f))
                                 Text(
                                     "保存",
-                                    color = Palette.Primary, fontSize = 13.sp,
+                                    color = Palette.PrimaryText, fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .clickable { vm.setSourceSetting(source, setting.key, text) }
@@ -700,14 +738,24 @@ internal fun SourceLoginAndSettings(
 @Composable
 fun DiagLogScreen(vm: AppViewModel, padding: PaddingValues) {
     val context = LocalContext.current
-    var text by remember { mutableStateOf(io.github.aaa0820.audiobook.player.DiagLog.readAll()) }
+    // 日志文件读写走 IO：旧写法组合期主线程 readAll、点击主线程 clear/write
+    var text by remember { mutableStateOf("") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            io.github.aaa0820.audiobook.player.DiagLog.readAll()
+        }
+    }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri ->
-        uri?.let {
-            runCatching {
-                context.contentResolver.openOutputStream(it)?.use { out ->
-                    out.write(text.toByteArray())
+        uri?.let { target ->
+            val snapshot = text
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(target)?.use { out ->
+                        out.write(snapshot.toByteArray())
+                    }
                 }
             }
         }
@@ -719,7 +767,7 @@ fun DiagLogScreen(vm: AppViewModel, padding: PaddingValues) {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                "复制全部", color = Palette.Primary, fontSize = 15.sp,
+                "复制全部", color = Palette.PrimaryText, fontSize = 15.sp,
                 modifier = Modifier.clickable {
                     val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                         as android.content.ClipboardManager
@@ -728,27 +776,36 @@ fun DiagLogScreen(vm: AppViewModel, padding: PaddingValues) {
                 },
             )
             Text(
-                "导出", color = Palette.Primary, fontSize = 15.sp,
+                "导出", color = Palette.PrimaryText, fontSize = 15.sp,
                 modifier = Modifier.clickable { exportLauncher.launch("diag-log.txt") },
             )
             Text(
-                "清空", color = Palette.Primary, fontSize = 15.sp,
+                "清空", color = Palette.PrimaryText, fontSize = 15.sp,
                 modifier = Modifier.clickable {
-                    io.github.aaa0820.audiobook.player.DiagLog.clear()
                     text = ""
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        io.github.aaa0820.audiobook.player.DiagLog.clear()
+                    }
                 },
             )
             Text(
-                "刷新", color = Palette.Primary, fontSize = 15.sp,
+                "刷新", color = Palette.PrimaryText, fontSize = 15.sp,
                 modifier = Modifier.clickable {
-                    text = io.github.aaa0820.audiobook.player.DiagLog.readAll()
+                    scope.launch {
+                        text = kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO,
+                        ) { io.github.aaa0820.audiobook.player.DiagLog.readAll() }
+                    }
                 },
             )
         }
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Text(
-                    if (text.isBlank()) "暂无日志" else text.lines().reversed().joinToString("\n"),
+                    remember(text) {
+                        if (text.isBlank()) "暂无日志"
+                        else text.lines().reversed().joinToString("\n")
+                    },
                     color = Palette.Text2, fontSize = 12.sp,
                     modifier = Modifier.padding(bottom = 40.dp),
                 )

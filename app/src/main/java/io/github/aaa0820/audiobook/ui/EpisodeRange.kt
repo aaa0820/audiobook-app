@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,7 +53,7 @@ internal fun episodeRanges(total: Int, chunk: Int = EPISODE_RANGE_CHUNK): List<E
 
 /** 某集（0 起下标）落在第几段，未知/越界返回 -1 */
 internal fun episodeRangeIndexOf(chapterIndex: Int, total: Int, chunk: Int = EPISODE_RANGE_CHUNK): Int {
-    if (chapterIndex < 0 || total <= 0 || chapterIndex >= total) return -1
+    if (chapterIndex < 0 || total <= 0 || chunk <= 0 || chapterIndex >= total) return -1
     return chapterIndex / chunk
 }
 
@@ -102,7 +103,7 @@ internal fun EpisodeRangeGrid(
     onPick: (EpisodeRange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ranges = episodeRanges(total)
+    val ranges = remember(total) { episodeRanges(total) }
     val activeIndex = episodeRangeIndexOf(currentChapterIndex, total)
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),

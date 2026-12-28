@@ -88,7 +88,8 @@ class PlayerController(private val context: Context) {
      * playbackState（Player.STATE_*）/ errorMessage（无错误为 null）。
      * 播完（STATE_ENDED）与播放错误都经此上报，UI 侧据此连播下一集/报错。
      */
-    var onPlayerEvent: ((Boolean, Long, Long, Int, String?) -> Unit)? = null
+    /** 第 6 参为事件所属 mediaId：旧集迟到 error/ENDED 不得归到新集头上 */
+    var onPlayerEvent: ((Boolean, Long, Long, Int, String?, String?) -> Unit)? = null
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = emit(null)
@@ -108,18 +109,28 @@ class PlayerController(private val context: Context) {
                 c.duration.takeIf { it > 0 } ?: 0L,
                 c.playbackState,
                 error,
+                c.currentMediaItem?.mediaId,
             )
         }
     }
+
+    /** 连接代次：release 后迟到的连接回调不得把已释放的 controller 复活 */
+    private var connectGeneration = 0
 
     fun connect() {
         if (controller != null) return
         if (controllerFuture?.isDone == true) controllerFuture = null // 连接失败可重试
         if (controllerFuture != null) return
+        val generation = ++connectGeneration
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(context, token).buildAsync().also { future ->
             future.addListener(
                 {
+                    // 已 release/已发起新连接：本回调作废，释放掉迟到连接防泄漏
+                    if (generation != connectGeneration) {
+                        MediaController.releaseFuture(future)
+                        return@addListener
+                    }
                     runCatching { controller = future.get() }
                     controller?.addListener(listener)
                     _connected.value = controller != null
@@ -130,6 +141,7 @@ class PlayerController(private val context: Context) {
     }
 
     fun release() {
+        connectGeneration++
         controller?.removeListener(listener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null

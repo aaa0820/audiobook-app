@@ -155,7 +155,7 @@ fun parseXimalayaSubscriptions(json: String): Pair<List<XimalayaSubscription>, B
             lastUpdateAt = o.optLong("lastUpdateAt", 0),
         )
     }
-    return rows to data.optBoolean("hasMore", false)
+    return rows.distinctBy { it.albumId } to data.optBoolean("hasMore", false)
 }
 
 /** 解析收藏列表一页：(行, maxPageId)，只留声音行 resourceType=1 */
@@ -184,7 +184,7 @@ fun parseXimalayaFavorites(json: String): Pair<List<XimalayaFavorite>, Int> {
             paid = o.optBoolean("isPaid", false) || o.optBoolean("paid", false),
         )
     }
-    return rows to data.optInt("maxPageId", 0)
+    return rows.distinctBy { it.trackId } to data.optInt("maxPageId", 0)
 }
 
 /** 订阅行转书目：走已装的喜马源详情/播放（bookUrl=albumId，与自写喜马源一致） */
@@ -196,7 +196,7 @@ fun XimalayaSubscription.toBook(sourceKey: String, sourceName: String): Book = B
     sourceName = sourceName,
     category = "",
     chapterCount = 0,
-    coverColor = 0xFFC79A4B,
+    coverColor = 0xFF8A8A8A,
     coverUrl = coverUrl.ifEmpty { null },
     intro = intro,
     plays = "",
@@ -207,29 +207,28 @@ fun XimalayaSubscription.toBook(sourceKey: String, sourceName: String): Book = B
     urlAsIs = true,
 )
 
-/** 收藏行转书目（进专辑详情，再点集播放） */
-fun XimalayaFavorite.toBook(sourceKey: String, sourceName: String): Book = Book(
-    id = "$sourceKey|$albumId",
-    title = albumTitle.ifEmpty { title },
-    author = "",
-    narrator = narrator,
-    sourceName = sourceName,
-    category = "",
-    chapterCount = 0,
-    coverColor = 0xFFC79A4B,
-    coverUrl = coverUrl.ifEmpty { null },
-    intro = "",
-    plays = "",
-    rating = "",
-    updated = "",
-    sourceKey = sourceKey,
-    bookUrl = albumId.toString(),
-    urlAsIs = true,
-)
-
 private val Context.ximalayaStore by preferencesDataStore(name = "ximalaya_account")
 
-/** 登录态本地存储：独立文件，不进备份、不导出 */
+/** Cookie 落盘编码：空串原样；加密成功加 enc: 前缀，失败返回空串不落明文 */
+internal fun encodeStoredCookie(cookie: String): String {
+    if (cookie.isEmpty()) return ""
+    return SecretBox.encrypt(cookie)?.let { "enc:$it" } ?: ""
+}
+
+/** Cookie 落盘解码：enc: 解密（失败空串）；无前缀按旧版明文兼容读 */
+internal fun decodeStoredCookie(stored: String): String =
+    if (stored.startsWith("enc:")) {
+        SecretBox.decrypt(stored.removePrefix("enc:")) ?: ""
+    } else {
+        stored
+    }
+
+/**
+ * 登录态本地存储：独立文件，不进备份、不导出。
+ * Cookie 用 SecretBox（Android Keystore AES-GCM）加密落盘，与源
+ * Cookie/订阅同口径；旧版明文存量兼容读，下次 save 自动转密文。
+ * 加密失败不落明文（宁可重启后重登）。
+ */
 class XimalayaAccountStore(private val context: Context) {
     private object Keys {
         val cookie = stringPreferencesKey("cookie")
@@ -245,7 +244,7 @@ class XimalayaAccountStore(private val context: Context) {
 
     val account: Flow<XimalayaAccount> = context.ximalayaStore.data.map { p ->
         XimalayaAccount(
-            cookie = p[Keys.cookie] ?: "",
+            cookie = decodeStoredCookie(p[Keys.cookie] ?: ""),
             uid = p[Keys.uid] ?: 0,
             nickname = p[Keys.nickname] ?: "",
             avatarUrl = p[Keys.avatar] ?: "",
@@ -259,7 +258,7 @@ class XimalayaAccountStore(private val context: Context) {
 
     suspend fun save(account: XimalayaAccount) {
         context.ximalayaStore.edit { p ->
-            p[Keys.cookie] = account.cookie
+            p[Keys.cookie] = encodeStoredCookie(account.cookie)
             p[Keys.uid] = account.uid
             p[Keys.nickname] = account.nickname
             p[Keys.avatar] = account.avatarUrl
@@ -274,6 +273,20 @@ class XimalayaAccountStore(private val context: Context) {
     suspend fun clear() {
         context.ximalayaStore.edit { it.clear() }
     }
+}
+
+/**
+ * 合并订阅页：新拉到的行覆盖同专辑旧行（未听数/最新集/更新时间刷新），
+ * 已加载的后续页保留在后；旧实现只 addAll 新 id，存量行永远是旧数据。
+ */
+fun mergeXimalayaSubscriptions(
+    existing: List<XimalayaSubscription>,
+    fresh: List<XimalayaSubscription>,
+): List<XimalayaSubscription> {
+    val freshById = fresh.associateBy { it.albumId }
+    val merged = existing.map { freshById[it.albumId] ?: it }
+    val known = existing.map { it.albumId }.toSet()
+    return merged + fresh.filter { it.albumId !in known }
 }
 
 /** bookUrl 解析喜马专辑 id：纯数字 / /album/123 / 带参数链接都认，解析不出 null */

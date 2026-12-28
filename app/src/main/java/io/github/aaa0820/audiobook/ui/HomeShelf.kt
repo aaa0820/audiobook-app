@@ -37,9 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
@@ -64,6 +66,7 @@ import io.github.aaa0820.audiobook.source.InstalledSource
 /** 书架：Room shelf 真数据，点书用存的 sourceKey+bookUrl 重建 Book 进详情/续播 */
 @Composable
 fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
+    val shelfRows by remember { derivedStateOf { vm.shelf.distinctBy { it.key }.chunked(3) } }
     LazyColumn(
         state = vm.shelfListState,
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -87,7 +90,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
                         Spacer(Modifier.height(4.dp))
                         Box(
                             Modifier.width(20.dp).height(3.dp).clip(RoundedCornerShape(999.dp))
-                                .background(if (active) Palette.HomeGold else Color.Transparent),
+                                .background(if (active) Palette.PrimaryText else Color.Transparent),
                         )
                     }
                 }
@@ -118,17 +121,20 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
         if (vm.shelfTab == 0 && vm.shelf.isNotEmpty()) {
             item { SectionHead("我的书架", "${vm.shelf.size} 本") }
             // 真懒加载：一行3本为一个item，100本首帧只组合可见行（旧假网格全量组合）
-            items(vm.shelf.chunked(3), key = { row -> row.first().key }, contentType = { "shelfRow" }) { rowItems ->
+            items(shelfRows, key = { row -> row.first().key }, contentType = { "shelfRow" }) { rowItems ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     rowItems.forEach { item ->
                         val book = item.toBook()
-                        Column(Modifier.weight(1f).clickable { vm.openDetail(book) }) {
+                        val cardModifier = Modifier.weight(1f)
+                        key(item.key) {
+                        Column(cardModifier.clickable { vm.openDetail(book) }) {
                             Cover(book, 104.dp, 136.dp, titleSize = 15, modifier = Modifier.fillMaxWidth().aspectRatio(104f / 136f))
                             Spacer(Modifier.height(7.dp))
                             Text(cleanBookTitle(book.title), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("第 ${item.chapterIndex + 1} 集 · ${(item.progress * 100).toInt()}%", color = Palette.Muted, fontSize = 11.sp)
                             val newCount = vm.followNewCount(item.key)
-                            if (newCount > 0) Text("更新 $newCount 集", color = Palette.Primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            if (newCount > 0) Text("更新 $newCount 集", color = Palette.PrimaryText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         }
                     }
                     repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
@@ -140,14 +146,14 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 首页（2026-12-25 照用户发的 ts-agk 网页版听书截图复刻）：
- * 米白底+金色强调；顶行左白色胶囊站源切换（当前源短名，点开「选择站源」弹窗直接换源，
+ * 浅灰底+灰色强调；顶行左白色胶囊站源切换（当前源短名，点开「选择站源」弹窗直接换源，
  * 2026-12-25 用户照 ts-agk 弹窗图要求，插件管理入口在弹窗底部）、
  * 中间大圆角搜索框、右白色设置钮（齿轮，设置唯一入口，点进设置页；
- * 2026-12-25 用户拍板「喜马挪左边，右边改设置」，原左金色耳机等级钮去掉，
+ * 2026-12-25 用户拍板「喜马挪左边，右边改设置」，原左耳机等级钮去掉，
  * 等级走「我的」头像行）；
- * 搜索下两排横滑分类胶囊（白底、选中浅金底金字）：第一排「热门推荐」
+ * 搜索下两排横滑分类胶囊（白底、选中浅灰底深灰字）：第一排「热门推荐」
  * （源默认分类）+频道类真分类，第二排题材类真分类，两排不重复、不编造二级分类，
- * 源分类太少时第二排自动隐藏；下方单个金色竖条标题+三列长网格连续滚动分页
+ * 源分类太少时第二排自动隐藏；下方单个灰色竖条标题+三列长网格连续滚动分页
  * （2026-12-25 用户长截图定版：不再小编精选/排行榜等重复分区）
  * （2026-12-25 用户「小说紧凑一点」：封面宽高比 0.78->0.95、书名 15->14sp、
  * 间距全面收紧，360dp 宽单项约 196->160dp），
@@ -190,6 +196,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     var revealRows by remember(source?.key, vm.homeCategory?.id) {
         mutableStateOf(HOME_REVEAL_ROWS)
     }
+    val homeRows by remember(source?.key, vm.homeCategory?.id) { derivedStateOf { vm.homeBooks.distinctBy { it.id }.chunked(3).take(revealRows) } }
     LaunchedEffect(vm.homeListState, source?.key, vm.homeCategory?.id) {
         snapshotFlow {
             vm.homeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -228,19 +235,19 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) {
                     Text(
                         if (vm.sourcesLoaded) homeSourceShortName(source?.name) else "加载中",
-                        color = Palette.HomeGoldText, fontSize = 12.sp, lineHeight = 16.sp,
+                        color = Palette.AccentText, fontSize = 12.sp, lineHeight = 16.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1,
                     )
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Rounded.SwapHoriz, contentDescription = "切换站源",
-                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp),
+                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 SearchCapsule(Modifier.weight(1f)) { vm.screen = Screen.Search }
                 Spacer(Modifier.width(8.dp))
-                // 右设置钮：白胶囊与顶行同高，齿轮金棕，设置唯一入口
+                // 右设置钮：白胶囊与顶行同高，设置唯一入口
                 Box(
                     Modifier.size(34.dp).clip(RoundedCornerShape(999.dp))
                         .background(Palette.Surface)
@@ -250,7 +257,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 ) {
                     Icon(
                         Icons.Rounded.Settings, contentDescription = "设置",
-                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp),
+                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -261,7 +268,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     Modifier.fillMaxWidth().padding(vertical = 56.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    CircularProgressIndicator(color = Palette.HomeGold)
+                    CircularProgressIndicator(color = Palette.AccentText)
                     Spacer(Modifier.height(12.dp))
                     Text("正在恢复已安装的源…", color = Palette.Muted, fontSize = 13.sp)
                 }
@@ -332,7 +339,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     Spacer(Modifier.height(14.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Palette.HomeGold)
+                            .background(Palette.Accent)
                             .clickable { vm.loadHomeManually() }
                             .padding(horizontal = 26.dp, vertical = 10.dp),
                     ) {
@@ -351,7 +358,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                         Modifier.fillMaxWidth().padding(vertical = 48.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        CircularProgressIndicator(color = Palette.HomeGold)
+                        CircularProgressIndicator(color = Palette.AccentText)
                         Spacer(Modifier.height(12.dp))
                         Text("正在从「${source.name}」取书…", color = Palette.Muted, fontSize = 13.sp)
                     }
@@ -369,7 +376,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                         Spacer(Modifier.height(14.dp))
                         Box(
                             Modifier.clip(RoundedCornerShape(999.dp))
-                                .background(Palette.HomeGold)
+                                .background(Palette.Accent)
                                 .clickable { vm.retryHome() }
                                 .padding(horizontal = 26.dp, vertical = 10.dp),
                         ) {
@@ -386,13 +393,13 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
             // 3 列紧凑封面网格（chunked 行排，避免嵌套懒加载网格）
-            items(list.chunked(3).take(revealRows), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
+            items(homeRows, key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     rowBooks.forEach { book ->
-                        HomeBookCard(
-                            book,
-                            Modifier.weight(1f),
-                        ) { vm.openDetail(book) }
+                        val cardModifier = Modifier.weight(1f)
+                        key(book.id) {
+                            HomeBookCard(book, cardModifier) { vm.openDetail(book) }
+                        }
                     }
                     repeat(3 - rowBooks.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -409,7 +416,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                         when {
                             vm.homeLoadingMore -> {
                                 CircularProgressIndicator(
-                                    color = Palette.HomeGold,
+                                    color = Palette.PrimaryText,
                                     modifier = Modifier.size(22.dp),
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -455,6 +462,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
         if (vm.ximalayaAccount.loggedIn) vm.refreshXmHomeUpdates()
     }
     var revealRows by remember(vm.xmHomeCategory.id) { mutableStateOf(HOME_REVEAL_ROWS) }
+    val xmRows by remember(vm.xmHomeCategory.id) { derivedStateOf { vm.xmHomeBooks.distinctBy { it.albumId }.chunked(3).take(revealRows) } }
     LaunchedEffect(vm.homeListState, vm.xmHomeCategory.id) {
         snapshotFlow {
             vm.homeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -487,13 +495,13 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        "喜马", color = Palette.HomeGoldText, fontSize = 12.sp,
+                        "喜马", color = Palette.AccentText, fontSize = 12.sp,
                         lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                     )
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Rounded.SwapHoriz, contentDescription = "切换站源",
-                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp),
+                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -508,17 +516,18 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                 ) {
                     Icon(
                         Icons.Rounded.Settings, contentDescription = "设置",
-                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp),
+                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            val cats = vm.xmHomeCategories
+            Spacer(Modifier.height(14.dp))
+            // 分类胶囊两排横滑（原版）：第一排热门推荐/排行榜/男频女频/题材，
+            // 第二排历史小说/科幻/免费/新品榜/频道类，每个真分类只出现一次
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                cats.take(9).forEach { cat ->
+                vm.xmHomeCategories.take(9).forEach { cat ->
                     HomeCategoryPill(cat.name, active = cat.id == vm.xmHomeCategory.id) {
                         vm.selectXmHomeCategory(cat)
                     }
@@ -529,7 +538,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                cats.drop(9).forEach { cat ->
+                vm.xmHomeCategories.drop(9).forEach { cat ->
                     HomeCategoryPill(cat.name, active = cat.id == vm.xmHomeCategory.id) {
                         vm.selectXmHomeCategory(cat)
                     }
@@ -537,7 +546,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
             }
             if (vm.ximalayaAccount.loggedIn && vm.xmHomeUpdates.isNotEmpty()) {
                 Spacer(Modifier.height(24.dp))
-                HomeSectionHead("订阅更新") { vm.openXimalayaList(0) }
+                HomeSectionHead("订阅更新") { vm.openSubscribeTab(0) }
                 Spacer(Modifier.height(16.dp))
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
@@ -557,7 +566,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                                 Box(
                                     Modifier.align(Alignment.TopEnd)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Palette.HomeGold)
+                                        .background(Palette.Accent)
                                         .padding(horizontal = 6.dp, vertical = 1.dp),
                                 ) {
                                     Text(
@@ -573,7 +582,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
             }
             Spacer(Modifier.height(24.dp))
             HomeSectionHead(vm.xmHomeCategory.name)
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
         }
         when {
             vm.xmHomeLoading && vm.xmHomeBooks.isEmpty() -> item {
@@ -581,7 +590,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                     Modifier.fillMaxWidth().padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    CircularProgressIndicator(color = Palette.HomeGold)
+                    CircularProgressIndicator(color = Palette.AccentText)
                     Spacer(Modifier.height(12.dp))
                     Text("正在从喜马拉雅取书…", color = Palette.Muted, fontSize = 13.sp)
                 }
@@ -599,7 +608,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                     Spacer(Modifier.height(14.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Palette.HomeGold)
+                            .background(Palette.Accent)
                             .clickable { vm.retryXmHome() }
                             .padding(horizontal = 26.dp, vertical = 10.dp),
                     ) {
@@ -616,16 +625,19 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
             }
         }
         items(
-            vm.xmHomeBooks.chunked(3).take(revealRows),
+            xmRows,
             key = { row -> "xm" + row.first().albumId },
             contentType = { "xmBookRow" },
         ) { rowAlbums ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 rowAlbums.forEach { album ->
-                    HomeBookCard(
-                        album.toBook("builtin-ximalaya", "喜马拉雅"),
-                        Modifier.weight(1f),
-                    ) { vm.openXmHomeAlbum(album) }
+                    val cardModifier = Modifier.weight(1f)
+                    key(album.albumId) {
+                        HomeBookCard(
+                            remember(album) { album.toBook("builtin-ximalaya", "喜马拉雅") },
+                            cardModifier,
+                        ) { vm.openXmHomeAlbum(album) }
+                    }
                 }
                 repeat(3 - rowAlbums.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -640,7 +652,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                     when {
                         vm.xmHomeLoadingMore -> {
                             CircularProgressIndicator(
-                                color = Palette.HomeGold,
+                                color = Palette.PrimaryText,
                                 modifier = Modifier.size(22.dp),
                             )
                             Spacer(Modifier.height(8.dp))
@@ -661,14 +673,15 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
     }
 }
 
+
 /**
  * 选择站源浮层（2026-12-25 用户照 ts-agk 弹窗图：「我想这里直接换源」，
  * 后又强调「和我上面发的一样」）：不是底部抽屉，是左源胶囊下方贴左浮出的
  * 大圆角面板（2026-12-25 用户「靠左」：左边缘与源胶囊对齐 15dp、面板宽约屏宽 82%、
  * 顶部小灰字「选择站源」约 13sp、行高约 64dp、图标约 36dp、
  * 源名约 15sp、说明约 12sp、单选圈约 20dp），背景首页变暗、点空白关闭。
- * 已装插件真数据，启用的在前；只有当前源一行有浅金底+描边框+
- * 「当前」徽章+金色实心对勾，其余行无卡片底、右侧空心单选圈；
+ * 已装插件真数据，启用的在前；只有当前源一行有浅灰底+描边框+
+ * 「当前」徽章+灰色实心对勾，其余行无卡片底、右侧空心单选圈；
  * 点一行直接设为当前源（停用的先启用）并关浮层，首页由
  * setCurrentSource 的 maybeReloadHome 刷新，胶囊文案随当前源短名变；
  * 省积分规则不变：付费源可手动选，选后首页仍不自动加载、等手动点。
@@ -735,10 +748,10 @@ private fun SourceSwitchSheet(
                 Row(
                     Modifier.fillMaxWidth().height(64.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (vm.homeBuiltinXimalaya) Palette.HomeGoldSoft else Color.Transparent)
+                        .background(if (vm.homeBuiltinXimalaya) Palette.AccentSoft else Color.Transparent)
                         .then(
                             if (vm.homeBuiltinXimalaya) Modifier.border(
-                                1.dp, Palette.HomeGold.copy(alpha = 0.55f),
+                                1.dp, Palette.Accent.copy(alpha = 0.55f),
                                 RoundedCornerShape(16.dp),
                             ) else Modifier,
                         )
@@ -751,7 +764,7 @@ private fun SourceSwitchSheet(
                 ) {
                     Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
-                            .background(Palette.HomeGold),
+                            .background(Palette.Accent),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -775,7 +788,7 @@ private fun SourceSwitchSheet(
                     if (vm.homeBuiltinXimalaya) {
                         Box(
                             Modifier.size(20.dp).clip(RoundedCornerShape(999.dp))
-                                .background(Palette.HomeGold),
+                                .background(Palette.Accent),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -821,7 +834,7 @@ private fun SourceSwitchSheet(
                         .clip(RoundedCornerShape(16.dp))
                         .background(Palette.Surface)
                         .border(
-                            1.dp, Palette.HomeGold.copy(alpha = 0.55f),
+                            1.dp, Palette.Accent.copy(alpha = 0.55f),
                             RoundedCornerShape(16.dp),
                         )
                         .clickable(onClick = onManage)
@@ -844,7 +857,7 @@ private fun SourceSwitchSheet(
                     Spacer(Modifier.width(8.dp))
                     Icon(
                         Icons.Rounded.ChevronRight, contentDescription = "插件管理",
-                        tint = Palette.HomeGoldText, modifier = Modifier.size(20.dp),
+                        tint = Palette.AccentText, modifier = Modifier.size(20.dp),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -864,11 +877,11 @@ private fun SourceSwitchRow(
         Row(
             Modifier.fillMaxWidth().height(60.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (isCurrent) Palette.HomeGoldSoft else Color.Transparent)
+                .background(if (isCurrent) Palette.AccentSoft else Color.Transparent)
                 .then(
                     if (isCurrent) {
                         Modifier.border(
-                            1.dp, Palette.HomeGold.copy(alpha = 0.55f),
+                            1.dp, Palette.Accent.copy(alpha = 0.55f),
                             RoundedCornerShape(16.dp),
                         )
                     } else {
@@ -904,7 +917,7 @@ private fun SourceSwitchRow(
                         Spacer(Modifier.width(7.dp))
                         Box(
                             Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(Palette.HomeGold)
+                                .background(Palette.Accent)
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
                             Text(
@@ -928,7 +941,7 @@ private fun SourceSwitchRow(
             if (isCurrent) {
                 Box(
                     Modifier.size(20.dp).clip(RoundedCornerShape(999.dp))
-                        .background(Palette.HomeGold),
+                        .background(Palette.Accent),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -972,15 +985,15 @@ internal fun sourceIconColors(source: InstalledSource): List<Color> {
     return palettes[idx]
 }
 
-/** 分类胶囊（照参考图）：白底细边、选中浅金底+金字+金边 */
+/** 分类胶囊（照参考图）：白底细边、选中浅灰底+深灰字+灰边 */
 @Composable
 private fun HomeCategoryPill(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(999.dp))
-            .background(if (active) Palette.HomeGoldSoft else Palette.Surface)
+            .background(if (active) Palette.AccentSoft else Palette.Surface)
             .border(
                 1.dp,
-                if (active) Palette.HomeGold.copy(alpha = 0.55f) else Palette.HomeOutline,
+                if (active) Palette.Accent.copy(alpha = 0.55f) else Palette.HomeOutline,
                 RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -989,20 +1002,20 @@ private fun HomeCategoryPill(label: String, active: Boolean, onClick: () -> Unit
         Text(
             label,
             fontSize = 12.sp, lineHeight = 16.sp,
-            color = if (active) Palette.HomeGoldText else Palette.Text,
+            color = if (active) Palette.AccentText else Palette.Text,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
         )
     }
 }
 
-/** 分区标题（照参考图）：金色竖条+粗黑标题，右侧可选查看全部 */
+/** 分区标题（照参考图）：灰色竖条+粗黑标题，右侧可选查看全部 */
 @Composable
 private fun HomeSectionHead(title: String, onMore: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.width(4.dp).height(14.dp).clip(RoundedCornerShape(999.dp))
-                .background(Palette.HomeGold),
+                .background(Palette.PrimaryText),
         )
         Spacer(Modifier.width(7.dp))
         Text(
@@ -1060,14 +1073,14 @@ private fun HomeBookCard(book: Book, modifier: Modifier = Modifier, onClick: () 
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            cleanBookTitle(book.title),
+            remember(book.title) { cleanBookTitle(book.title) },
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 17.sp,
         )
-        val sub = bookSubLine(book.author, book.narrator)
+        val sub = remember(book.author, book.narrator) { bookSubLine(book.author, book.narrator) }
         if (sub.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1156,7 +1169,7 @@ private fun HomeEmptyState(title: String, desc: String, onImport: () -> Unit) {
         Spacer(Modifier.height(20.dp))
         Box(
             Modifier.clip(RoundedCornerShape(999.dp))
-                .background(Palette.HomeGold)
+                .background(Palette.Accent)
                 .clickable(onClick = onImport)
                 .padding(horizontal = 28.dp, vertical = 11.dp),
         ) {

@@ -1,11 +1,13 @@
 package io.github.aaa0820.audiobook.source
 
 import okhttp3.Cookie
-import okhttp3.HttpUrl
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.IOException
+import java.net.InetAddress
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,7 +59,11 @@ class SyncHttpBridge(
         val urlBuilder = httpUrl.newBuilder()
         query.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
 
-        val reqBuilder = Request.Builder().url(urlBuilder.build())
+        val initialUrl = urlBuilder.build()
+        val reqBuilder = Request.Builder().url(initialUrl)
+            // 初始 scheme/host 随请求走（含重定向每一跳），网络拦截器据此
+            // 拦 https->http 降级、跨域重定向剥 Cookie/Authorization
+            .tag(InitialTarget::class.java, InitialTarget(initialUrl.isHttps, initialUrl.host))
         module.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         when (method.uppercase()) {
@@ -75,7 +81,7 @@ class SyncHttpBridge(
             return SyncHttpResponse(
                 status = resp.code,
                 headers = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") },
-                body = resp.body?.string() ?: "",
+                body = readBodyBounded(resp.body),
                 finalUrl = resp.request.url.toString(),
             )
         }
@@ -91,11 +97,36 @@ class SyncHttpBridge(
     }
 
     private fun checkAllowed(url: String) {
+        val host = url.toHttpUrlOrNull()?.host
+            ?: throw IllegalArgumentException("源请求地址无效：$url")
+        // 源脚本不许打内网/本机（SSRF）：字面内网 IP、localhost、.local
+        // 直接拦；域名解析到内网的由 sharedClient 的 DNS 过滤兜底
+        if (isBlockedHostLiteral(host)) {
+            throw IllegalArgumentException("该源不允许连接内网地址：$host")
+        }
         if (url.startsWith("https://")) return
-        val host = url.toHttpUrlOrNull()?.host ?: throw IllegalArgumentException("源请求地址无效：$url")
         if (host !in module.allowedHttpHosts) {
             throw IllegalArgumentException("该源未允许明文连接：$host")
         }
+    }
+
+    /** 响应体上限读：超限抛中文错，不全量读入撑爆内存（旧 body.string() 无上限） */
+    private fun readBodyBounded(body: okhttp3.ResponseBody?): String {
+        if (body == null) return ""
+        val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+        val out = java.io.ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > MAX_BODY_BYTES) {
+                    throw IllegalStateException("源站返回数据过大，已停止加载")
+                }
+            }
+        }
+        return String(out.toByteArray(), charset)
     }
 
     companion object {
@@ -122,8 +153,39 @@ class SyncHttpBridge(
         val sharedClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            // DNS 过滤：域名解析到内网/回环/链路本地一律不连（防 DNS
+            // 重绑定打局域网）。198.18/15 假 IP（代理 fake-ip）与
+            // 100.64/10 不拦，免得误伤代理用户
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val addresses = Dns.SYSTEM.lookup(hostname)
+                    val allowed = addresses.filterNot { isBlockedAddress(it) }
+                    if (allowed.isEmpty()) {
+                        throw UnknownHostException("不允许连接内网地址：$hostname")
+                    }
+                    return allowed
+                }
+            })
             .addNetworkInterceptor { chain ->
-                val request = chain.request()
+                var request = chain.request()
+                val initial = request.tag(InitialTarget::class.java)
+                if (initial != null) {
+                    // https 首跳不许被重定向降级到明文（登录 Cookie 会明文外发）
+                    if (initial.https && !request.url.isHttps) {
+                        throw IOException("站点跳到明文连接，已拦截")
+                    }
+                    // 跨域重定向剥脚本/模块自带 Cookie 与 Authorization：
+                    // OkHttp 只剥 Authorization 的跨 host 情况，Cookie 头
+                    // 会原样带到新域；同域（含子域）保留不误伤
+                    if (registrableDomainApprox(request.url.host) !=
+                        registrableDomainApprox(initial.host)
+                    ) {
+                        request = request.newBuilder()
+                            .removeHeader("Cookie")
+                            .removeHeader("Authorization")
+                            .build()
+                    }
+                }
                 val loginCookie = io.github.aaa0820.audiobook.data.SourceData
                     .cookiesFor(request.url)
                     .takeIf { it.isNotEmpty() }
@@ -145,6 +207,59 @@ class SyncHttpBridge(
             }
             .build()
     }
+}
+
+/** 源请求响应体上限：大目录 JSON/HTML 页远小于此，超限视为异常站 */
+internal const val MAX_SOURCE_BODY_BYTES = 32 * 1024 * 1024
+private const val MAX_BODY_BYTES = 32 * 1024 * 1024
+
+/** 首跳目标（随请求 tag 走重定向每一跳） */
+internal data class InitialTarget(val https: Boolean, val host: String)
+
+/** 字面内网 host：localhost/.local/内网 IP 字面量（不触发 DNS） */
+internal fun isBlockedHostLiteral(host: String): Boolean {
+    val h = host.trim().lowercase().removeSurrounding("[", "]")
+    if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+    val isIpLiteral = h.contains(':') ||
+        h.split('.').let { parts ->
+            parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }
+        }
+    if (!isIpLiteral) return false
+    return runCatching { isBlockedAddress(InetAddress.getByName(h)) }
+        .getOrDefault(true)
+}
+
+/**
+ * 内网/本机地址判定：回环、链路本地、站点本地（10/172.16/192.168）、
+ * 组播、0/8、IPv6 唯一本地 fc00::/7。不拦 198.18/15（代理 fake-ip）
+ * 与 100.64/10（运营商 CGNAT），免得误伤代理/移动网络用户。
+ */
+internal fun isBlockedAddress(address: InetAddress): Boolean {
+    if (address.isLoopbackAddress || address.isLinkLocalAddress ||
+        address.isSiteLocalAddress || address.isMulticastAddress ||
+        address.isAnyLocalAddress
+    ) {
+        return true
+    }
+    val bytes = address.address
+    if (bytes.size == 4 && bytes[0].toInt() == 0) return true
+    // IPv6 唯一本地 fc00::/7（isSiteLocalAddress 只认已废弃的 fec0::/10）
+    if (bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC) return true
+    return false
+}
+
+/**
+ * 可注册域近似（末两段）：跨域重定向剥 Cookie 用。co.cn 等多段后缀
+ * 会把同后缀不同站算同域（少剥），不误剥正常子域跳转优先。
+ * IP 字面量原样返回（不同 IP 即跨域）。
+ */
+internal fun registrableDomainApprox(host: String): String {
+    val h = host.lowercase()
+    if (h.contains(':') || h.split('.').all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+        return h
+    }
+    val parts = h.split('.').filter { it.isNotEmpty() }
+    return if (parts.size <= 2) h else parts.takeLast(2).joinToString(".")
 }
 
 /**

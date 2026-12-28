@@ -25,6 +25,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
@@ -40,6 +41,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
@@ -60,8 +65,8 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 
 /**
- * 简单干净的壳：白底、细线分层；底栏三入口（首页/书架/我的，用户 2026-12-24 定，
- * 记录统计/播放历史/插件都进「我的」），迷你播放器默认左下悬浮胶囊。
+ * 简单干净的壳：白底、细线分层；底栏四入口（首页/订阅/书架/我的，
+ * 订阅页 2026-12-28 用户「单独加个订源」单独成页），迷你播放器默认左下悬浮胶囊。
  * 详情/播放器与「我的」子页（历史/插件/播放设置/等级/成就）全屏带返回，不带底栏。
  *
  * 底栏磨砂（用户 2026-12-24 定，只底栏、其他页不加重毛玻璃）：内容层全屏延伸到
@@ -73,7 +78,8 @@ import dev.chrisbanes.haze.hazeSource
  */
 @Composable
 fun AppRoot(vm: AppViewModel) {
-    val showChrome = vm.screen == Screen.Home || vm.screen == Screen.Shelf ||
+    val showChrome = vm.screen == Screen.Home || vm.screen == Screen.Subscribe ||
+        vm.screen == Screen.Shelf ||
         vm.screen == Screen.Profile ||
         vm.screen == Screen.Search
     val hazeState = remember { HazeState() }
@@ -121,6 +127,7 @@ fun AppRoot(vm: AppViewModel) {
         ) {
             when (vm.screen) {
                 Screen.Home -> HomeScreen(vm, padding)
+                Screen.Subscribe -> SubscriptionScreen(vm, padding)
                 Screen.Shelf -> ShelfScreen(vm, padding)
                 Screen.Profile -> MineScreen(vm, padding)
                 Screen.ProfileEdit -> ProfileEditScreen(vm, padding)
@@ -167,6 +174,9 @@ fun AppRoot(vm: AppViewModel) {
                 ) {
                     NavItem("首页", Icons.Rounded.Home, vm.tab == Screen.Home) {
                         vm.selectTab(Screen.Home)
+                    }
+                    NavItem("订阅", Icons.Rounded.Headphones, vm.tab == Screen.Subscribe) {
+                        vm.selectTab(Screen.Subscribe)
                     }
                     NavItem("书架", Icons.Rounded.MenuBook, vm.tab == Screen.Shelf) {
                         vm.selectTab(Screen.Shelf)
@@ -248,7 +258,7 @@ private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
     ) {
         // 点封面进全屏播放器；播放键直接播放/暂停不进播放器（整行不设点击防抢键）
         Box(Modifier.size(46.dp).clip(CircleShape).clickable { vm.openPlayer() }) {
-            Cover(book, 46.dp, 46.dp, titleSize = 0)
+            Cover(book, 46.dp, 46.dp, titleSize = 0, contentDescription = book.title)
         }
         Spacer(Modifier.width(6.dp))
         Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
@@ -302,18 +312,22 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     Column(
         Modifier.weight(1f)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (active) Palette.HomeGoldSoft else Color.Transparent)
+            .background(if (active) Palette.AccentSoft else Color.Transparent)
+            .semantics {
+                role = Role.Tab
+                selected = active
+            }
             .clickable(onClick = onClick).padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
-            icon, contentDescription = label,
-            tint = if (active) Palette.HomeGoldText else Palette.Muted,
+            icon, contentDescription = null,
+            tint = if (active) Palette.AccentText else Palette.Muted,
             modifier = Modifier.size(23.dp),
         )
         Text(
             label, fontSize = 11.sp,
-            color = if (active) Palette.HomeGoldText else Palette.Muted,
+            color = if (active) Palette.AccentText else Palette.Muted,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         )
     }

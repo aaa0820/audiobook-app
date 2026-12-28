@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -49,7 +48,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import io.github.aaa0820.audiobook.data.XimalayaFavorite
-import io.github.aaa0820.audiobook.data.XimalayaSubscription
 import io.github.aaa0820.audiobook.data.fmtTime
 
 /**
@@ -156,6 +154,13 @@ return 'card';
 }catch(e){return 'err';}})()
 """
 
+/** 登录页注入 JS 的域名守卫：只认 ximalaya.com 及其子域 */
+internal fun isXimalayaHost(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host }.getOrNull()
+        ?.lowercase() ?: return false
+    return host == "ximalaya.com" || host.endsWith(".ximalaya.com")
+}
+
 /**
  * 喜马拉雅官方登录页：扫码在官方页面里完成，
  * 宿主不接触手机号/验证码/密码，点「完成」提取 Cookie 校验落盘。
@@ -168,6 +173,13 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // 登录页只该访问网络：关文件/content 访问
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            settings.allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            settings.allowUniversalAccessFromFileURLs = false
             // 官方页是桌面扫码登录页（无短信表单），必须整页缩放适配，
             // 否则横幅溢出、二维码被裁到屏外（v1.0.126 真机）
             settings.useWideViewPort = true
@@ -178,9 +190,20 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                     "Chrome/131.0.0.0 Safari/537.36"
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest,
+                ): Boolean {
+                    val scheme = request.url.scheme?.lowercase()
+                    return scheme != "http" && scheme != "https"
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
-                    // 整页缩放被桌面布局顶掉，注入 JS 把登录卡片居中缩放
-                    view.evaluateJavascript(XIMALAYA_LOGIN_FIT_JS, null)
+                    // 整页缩放被桌面布局顶掉，注入 JS 把登录卡片居中缩放；
+                    // 只在喜马域名注入，跳到别的站不注入
+                    if (isXimalayaHost(url)) {
+                        view.evaluateJavascript(XIMALAYA_LOGIN_FIT_JS, null)
+                    }
                 }
             }
             webChromeClient = WebChromeClient()
@@ -192,8 +215,11 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         // 扫码成功自动校验，不用手动点完成
         while (true) {
             kotlinx.coroutines.delay(2000)
-            // 卡片/二维码异步渲染、过期刷新都会换 DOM，反复注入校正（幂等）
-            webView.evaluateJavascript(XIMALAYA_LOGIN_FIT_JS, null)
+            // 卡片/二维码异步渲染、过期刷新都会换 DOM，反复注入校正（幂等）；
+            // 只在喜马域名注入
+            if (isXimalayaHost(webView.url ?: "")) {
+                webView.evaluateJavascript(XIMALAYA_LOGIN_FIT_JS, null)
+            }
             val c = CookieManager.getInstance()
                 .getCookie("https://www.ximalaya.com/").orEmpty()
             if (c.contains("1&_token=") && !vm.ximalayaBusy) {
@@ -252,7 +278,7 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         vm.ximalayaMessage?.let { msg ->
             Text(
-                msg, color = Palette.Primary, fontSize = 13.sp,
+                msg, color = Palette.PrimaryText, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             )
         }
@@ -286,11 +312,11 @@ fun XimalayaAccountCard(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(48.dp).clip(CircleShape)
-                        .background(Palette.HomeGoldSoft),
+                        .background(Palette.AccentSoft),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "喜", color = Palette.HomeGoldText,
+                        "喜", color = Palette.AccentText,
                         fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     )
                 }
@@ -321,12 +347,12 @@ fun XimalayaAccountCard(vm: AppViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(52.dp).clip(CircleShape)
-                    .background(Palette.HomeGoldSoft),
+                    .background(Palette.AccentSoft),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     account.nickname.take(1).ifEmpty { "喜" },
-                    color = Palette.HomeGoldText,
+                    color = Palette.AccentText,
                     fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 )
                 if (account.avatarUrl.isNotEmpty()) {
@@ -350,12 +376,12 @@ fun XimalayaAccountCard(vm: AppViewModel) {
                     Spacer(Modifier.width(8.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Palette.HomeGoldSoft)
-                            .border(1.dp, Palette.HomeGoldLight, RoundedCornerShape(999.dp))
+                            .background(Palette.AccentSoft)
+                            .border(1.dp, Palette.AccentLight, RoundedCornerShape(999.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
-                            "喜马账号", color = Palette.HomeGoldText,
+                            "喜马账号", color = Palette.AccentText,
                             fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -375,10 +401,10 @@ fun XimalayaAccountCard(vm: AppViewModel) {
             XimalayaCount(account.followingCount, "关注", Modifier.weight(1f), null)
             XimalayaCount(account.fansCount, "粉丝", Modifier.weight(1f), null)
             XimalayaCount(account.subscriptionCount, "订阅", Modifier.weight(1f)) {
-                vm.openXimalayaList(0)
+                vm.openSubscribeTab(1)
             }
             XimalayaCount(account.favoriteCount, "收藏", Modifier.weight(1f)) {
-                vm.openXimalayaList(1)
+                vm.openXimalayaFavorites()
             }
         }
     }
@@ -405,10 +431,10 @@ private fun XimalayaCount(count: Int, label: String, modifier: Modifier, onClick
     }
 }
 
-/** 订阅/收藏列表：点书进详情播放，长按/按钮取消订阅或收藏，触底加载更多 */
+/** 收藏列表（订阅已统一到底栏订阅页，此页只剩收藏，不再双入口）：
+ *  点书进详情播放，按钮取消收藏，触底加载更多 */
 @Composable
 fun XimalayaListScreen(vm: AppViewModel, padding: PaddingValues) {
-    var confirmSub by remember { mutableStateOf<XimalayaSubscription?>(null) }
     var confirmFav by remember { mutableStateOf<XimalayaFavorite?>(null) }
     Column(Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg)) {
         Row(
@@ -429,122 +455,50 @@ fun XimalayaListScreen(vm: AppViewModel, padding: PaddingValues) {
             }
             Spacer(Modifier.width(6.dp))
             Text(
-                "喜马拉雅", fontSize = 18.sp,
+                "收藏", fontSize = 18.sp,
                 fontWeight = FontWeight.Bold, color = Palette.Text,
             )
             Spacer(Modifier.weight(1f))
             if (vm.ximalayaBusy) {
                 CircularProgressIndicator(
-                    Modifier.size(18.dp), color = Palette.Primary, strokeWidth = 2.dp,
+                    Modifier.size(18.dp), color = Palette.PrimaryText, strokeWidth = 2.dp,
                 )
             }
         }
-        Row(
-            Modifier.padding(horizontal = 15.dp),
-        ) {
-            listOf("订阅", "收藏").forEachIndexed { index, label ->
-                val active = vm.ximalayaListTab == index
-                Box(
-                    Modifier.clip(RoundedCornerShape(999.dp))
-                        .background(if (active) Palette.HomeGoldSoft else Palette.Surface)
-                        .border(
-                            1.dp,
-                            if (active) Palette.HomeGoldLight else Palette.HomeOutline,
-                            RoundedCornerShape(999.dp),
-                        )
-                        .clickable {
-                            if (!active) {
-                                vm.ximalayaListTab = index
-                                vm.loadXimalayaList(reset = true)
-                            }
-                        }
-                        .padding(horizontal = 22.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        label, fontSize = 14.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        color = if (active) Palette.HomeGoldText else Palette.Muted,
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-            }
-        }
         Spacer(Modifier.height(12.dp))
-        if (vm.ximalayaListTab == 0) {
-            if (vm.ximalayaSubscriptions.isEmpty() && !vm.ximalayaBusy) {
-                XimalayaEmpty("还没有订阅")
+        if (vm.ximalayaFavorites.isEmpty() && !vm.ximalayaBusy) {
+            XimalayaEmpty("还没有收藏")
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
+            ),
+        ) {
+            items(vm.ximalayaFavorites, key = { it.trackId }) { fav ->
+                XimalayaRow(
+                    coverUrl = fav.coverUrl,
+                    title = fav.title,
+                    subtitle = listOf(
+                        fav.albumTitle,
+                        if (fav.durationSec > 0) fmtTime(fav.durationSec) else "",
+                        if (fav.paid) "付费" else "",
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                    badge = "",
+                    actionLabel = "取消收藏",
+                    onClick = {
+                        vm.openXimalayaAlbum(
+                            fav.albumId, fav.albumTitle.ifEmpty { fav.title },
+                            fav.narrator, fav.coverUrl, "",
+                        )
+                    },
+                    onAction = { confirmFav = fav },
+                )
+                Spacer(Modifier.height(10.dp))
             }
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
-                ),
-            ) {
-                items(vm.ximalayaSubscriptions, key = { it.albumId }) { sub ->
-                    XimalayaRow(
-                        coverUrl = sub.coverUrl,
-                        title = sub.title,
-                        subtitle = listOf(sub.narrator, sub.latestTrackTitle)
-                            .filter { it.isNotBlank() }.joinToString(" · "),
-                        badge = if (sub.unreadNum > 0) "${sub.unreadNum} 未听" else "",
-                        actionLabel = "取消订阅",
-                        onClick = {
-                            vm.openXimalayaAlbum(
-                                sub.albumId, sub.title, sub.narrator, sub.coverUrl, sub.intro,
-                            )
-                        },
-                        onAction = { confirmSub = sub },
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (vm.ximalayaSubsHasMore) {
-                    item { XimalayaLoadMore(vm) }
-                }
-            }
-        } else {
-            if (vm.ximalayaFavorites.isEmpty() && !vm.ximalayaBusy) {
-                XimalayaEmpty("还没有收藏")
-            }
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
-                ),
-            ) {
-                items(vm.ximalayaFavorites, key = { it.trackId }) { fav ->
-                    XimalayaRow(
-                        coverUrl = fav.coverUrl,
-                        title = fav.title,
-                        subtitle = listOf(
-                            fav.albumTitle,
-                            if (fav.durationSec > 0) fmtTime(fav.durationSec) else "",
-                            if (fav.paid) "付费" else "",
-                        ).filter { it.isNotBlank() }.joinToString(" · "),
-                        badge = "",
-                        actionLabel = "取消收藏",
-                        onClick = {
-                            vm.openXimalayaAlbum(
-                                fav.albumId, fav.albumTitle.ifEmpty { fav.title },
-                                fav.narrator, fav.coverUrl, "",
-                            )
-                        },
-                        onAction = { confirmFav = fav },
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (vm.ximalayaFavsHasMore) {
-                    item { XimalayaLoadMore(vm) }
-                }
+            if (vm.ximalayaFavsHasMore) {
+                item { XimalayaLoadMore(vm) }
             }
         }
-    }
-    confirmSub?.let { sub ->
-        XimalayaConfirm(
-            text = "取消订阅《${sub.title}》？",
-            onDismiss = { confirmSub = null },
-            onConfirm = {
-                confirmSub = null
-                vm.unsubscribeXimalaya(sub)
-            },
-        )
     }
     confirmFav?.let { fav ->
         XimalayaConfirm(
@@ -577,7 +531,7 @@ private fun XimalayaLoadMore(vm: AppViewModel) {
     ) {
         Text(
             if (vm.ximalayaBusy) "加载中…" else "加载更多",
-            fontSize = 14.sp, color = Palette.HomeGoldText,
+            fontSize = 14.sp, color = Palette.AccentText,
         )
     }
 }
@@ -602,12 +556,12 @@ private fun XimalayaRow(
     ) {
         Box(
             Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))
-                .background(Palette.HomeGoldSoft),
+                .background(Palette.AccentSoft),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 title.take(1).ifEmpty { "喜" },
-                color = Palette.HomeGoldText,
+                color = Palette.AccentText,
                 fontSize = 18.sp, fontWeight = FontWeight.Bold,
             )
             if (coverUrl.isNotEmpty()) {
@@ -632,10 +586,10 @@ private fun XimalayaRow(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Palette.HomeGoldSoft)
+                            .background(Palette.AccentSoft)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
-                        Text(badge, fontSize = 11.sp, color = Palette.HomeGoldText)
+                        Text(badge, fontSize = 11.sp, color = Palette.AccentText)
                     }
                 }
             }
@@ -728,7 +682,7 @@ fun XimalayaAuthorScreen(vm: AppViewModel, padding: PaddingValues) {
             vm.ximalayaAuthorLoading -> Box(
                 Modifier.fillMaxSize(), contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(color = Palette.Primary, strokeWidth = 2.dp)
+                CircularProgressIndicator(color = Palette.PrimaryText, strokeWidth = 2.dp)
             }
             author == null -> XimalayaEmpty(vm.ximalayaAuthorError ?: "作者页拉取失败")
             else -> LazyColumn(
@@ -752,13 +706,13 @@ fun XimalayaAuthorScreen(vm: AppViewModel, padding: PaddingValues) {
                             } else {
                                 Box(
                                     Modifier.size(72.dp).clip(CircleShape)
-                                        .background(Palette.HomeGoldSoft),
+                                        .background(Palette.AccentSoft),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         author.nickname.take(1).ifEmpty { "喜" },
                                         fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                                        color = Palette.HomeGoldText,
+                                        color = Palette.AccentText,
                                     )
                                 }
                             }
@@ -807,7 +761,7 @@ fun XimalayaAuthorScreen(vm: AppViewModel, padding: PaddingValues) {
                         Box(
                             Modifier.width(4.dp).height(16.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Palette.HomeGold),
+                                .background(Palette.Accent),
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(

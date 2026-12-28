@@ -25,6 +25,7 @@ val target = normalizeBookTitle(original.title)
 if (target.isEmpty()) return null
 fun score(b: Book): Int {
 val t = normalizeBookTitle(b.title)
+if (t.isEmpty()) return -1
 var s = when {
 t == target -> 100
 t.contains(target) || target.contains(t) -> 60

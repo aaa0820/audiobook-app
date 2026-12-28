@@ -68,6 +68,7 @@ class PlaybackService : MediaSessionService() {
     /** 音效处理器（档位/强度设置实时生效，不重建播放器） */
     private val audioFxProcessor = AudioFxProcessor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     // ---- 连播过渡（借鉴 XMPro：ENDED 先由服务接，界面没人接服务兜底）----
     /** 正在解析/装载下一集：期间保持前台服务，30 秒超时自动解除 */
@@ -113,6 +114,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         DiagLog.init(this)
+        transitionEnder = endTransitionRef
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 DiagLog.log(
@@ -122,6 +124,16 @@ class PlaybackService : MediaSessionService() {
                 )
                 if (playWhenReady) return
                 if (System.currentTimeMillis() >= introGuardUntilMs) return
+                // 位置已越过落点+5秒守卫已完成：isPlaying 事件只在落点
+                // 附近发一次，越过 +5 不再发，只靠它解除会让 90 秒窗内
+                // 通知栏暂停被强制恢复（审查修复）
+                if (introGuardPastLanding(
+                        player.currentPosition / 1000f, introGuardTargetSec,
+                    )
+                ) {
+                    disarmIntroGuard()
+                    return
+                }
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) return
                 if (introGuardResumes >= INTRO_GUARD_MAX_RESUMES) return
                 introGuardResumes++
@@ -130,7 +142,7 @@ class PlaybackService : MediaSessionService() {
                     reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
                 ) 1_500L else 300L
                 DiagLog.log("serviceGuard forcePlay #$introGuardResumes reason=$reason delay=$delayMs")
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                mainHandler.postDelayed({
                     if (System.currentTimeMillis() < introGuardUntilMs && !player.playWhenReady) {
                         player.play()
                     }
@@ -150,16 +162,29 @@ class PlaybackService : MediaSessionService() {
                     playbackState != Player.STATE_ENDED &&
                     introGuardResumes < INTRO_GUARD_MAX_RESUMES
                 ) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    mainHandler.postDelayed({
                         if (System.currentTimeMillis() < introGuardUntilMs &&
                             !player.playWhenReady &&
-                            player.playbackState != Player.STATE_ENDED
+                            player.playbackState != Player.STATE_ENDED &&
+                            introGuardResumes < INTRO_GUARD_MAX_RESUMES &&
+                            !introGuardPastLanding(
+                                player.currentPosition / 1000f, introGuardTargetSec,
+                            )
                         ) {
                             introGuardResumes++
                             DiagLog.log("serviceGuard patrolPlay #$introGuardResumes state=${player.playbackState}")
                             player.play()
                         }
                     }, 800L)
+                }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // 服务兜底静音起播失败：清待跳并恢复音量，下一集/手动
+                // 重播不许带着 0 音量出声（审查修复）
+                if (fallbackIntroPending != null) {
+                    fallbackIntroPending = null
+                    player.volume = 1f
                 }
             }
 
@@ -174,7 +199,7 @@ class PlaybackService : MediaSessionService() {
                     armIntroGuard(pending.second)
                     player.seekTo(pending.second * 1000L)
                     player.play()
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    mainHandler.postDelayed({
                         if (player.currentMediaItem?.mediaId == pending.first) {
                             player.volume = 1f
                         }
@@ -246,6 +271,7 @@ class PlaybackService : MediaSessionService() {
         if (nextSimultaneous == simultaneous && simultaneousEnhanced == enhanced) return
         simultaneous = nextSimultaneous
         enhanced = simultaneousEnhanced
+        pausedByFocusLoss = false
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
         focusRequest = null
@@ -340,6 +366,10 @@ class PlaybackService : MediaSessionService() {
             // 状态管，多半是切集迟到事件，服务兜底反而会双推进）
             if (PlaybackQueueBridge.endedHandler?.invoke(mediaId!!) == true) {
                 lastAdvanceAtMs = now
+            } else {
+                // 界面明确不接（切集迟到事件）：过渡立即解除，
+                // 不白占 30 秒前台+唤醒锁
+                endTransition()
             }
             return
         }
@@ -386,6 +416,12 @@ class PlaybackService : MediaSessionService() {
                 // 地址没预解析到（付费源/预缓冲关）：停在集尾，
                 // 重开 App 后界面认领+tick 兜底会接续推进
                 DiagLog.log("serviceAdvance giveUp noAddress next=$next")
+                endTransition()
+                return@launch
+            }
+            // 解析期间界面已回来接管（重开 App）：不抢推进防双跳，
+            // 界面 tick ENDED 兜底会接续
+            if (PlaybackQueueBridge.hasEndedCollector()) {
                 endTransition()
                 return@launch
             }
@@ -469,6 +505,8 @@ class PlaybackService : MediaSessionService() {
         mediaSession?.let { onUpdateNotification(it, true) }
     }
 
+    private val endTransitionRef: () -> Unit = { endTransition() }
+
     private fun endTransition() {
         if (!transitioning) return
         transitioning = false
@@ -506,11 +544,17 @@ class PlaybackService : MediaSessionService() {
         }
         fallbackJob?.cancel()
         endTransition()
+        mainHandler.removeCallbacksAndMessages(null)
         scope.cancel()
-        mediaSession?.run {
+        if (mediaSession != null) {
+            mediaSession?.run {
+                player.release()
+                release()
+            }
+        } else if (::player.isInitialized) {
             player.release()
-            release()
         }
+        if (transitionEnder === endTransitionRef) transitionEnder = null
         mediaSession = null
         super.onDestroy()
     }
@@ -662,6 +706,18 @@ class PlaybackService : MediaSessionService() {
         var chapterJumpHandler: ((Int) -> Unit)? = null
 
         /**
+         * 界面 advance 判定停播（定时到/真末尾/刷新确认末尾）时调用：
+         * 解除 ENDED 过渡的前台保持+唤醒锁，不等 30 秒超时。
+         * 服务未运行/无过渡时空操作。
+         */
+        @Volatile
+        var transitionEnder: (() -> Unit)? = null
+
+        fun notifyAdvanceStopped() {
+            transitionEnder?.invoke()
+        }
+
+        /**
          * 构造带元数据的 MediaItem（2026-12-27 用户图「上面不好看」）：
          * 标题纯书名、副标题净化后章节名分行——通知栏/锁屏取 title+artist，
          * vivo 原子听书/原子岛取 title+subtitle/displaySubtitle，三处同填；
@@ -800,6 +856,8 @@ private class ChapterForwardingPlayer(
  * 防盗链图床直接拒、系统面只剩占位。带移动 UA + 图床根 Referer 拉图，
  * 解码缩放至 1024px 内，通知/锁屏大图清晰又不撑爆。
  */
+private const val MAX_ARTWORK_BYTES = 8 * 1024 * 1024
+
 @UnstableApi
 private class ArtworkBitmapLoader : BitmapLoader {
     override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
@@ -887,7 +945,19 @@ private class ArtworkBitmapLoader : BitmapLoader {
         if (conn.responseCode !in 200..299) {
             throw IllegalStateException("封面 HTTP ${conn.responseCode}")
         }
-        val bytes = conn.inputStream.use { it.readBytes() }
+        val bytes = conn.inputStream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > MAX_ARTWORK_BYTES) {
+                    throw IllegalStateException("封面过大")
+                }
+            }
+            out.toByteArray()
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1

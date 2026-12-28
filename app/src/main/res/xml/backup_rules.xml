@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 系统备份排除：喜马登录 Cookie、源 Cookie/变量/订阅（source_data）、
+     源包本体与数据库（源清单/模块原文可能内嵌个人密钥）不进云备份/换机传输。
+     书架/设置靠 App 内备份导出恢复。 -->
+<full-backup-content>
+    <exclude domain="file" path="datastore/ximalaya_account.preferences_pb" />
+    <exclude domain="file" path="datastore/source_data.preferences_pb" />
+    <exclude domain="file" path="sources/" />
+    <exclude domain="file" path="musicfree/" />
+    <exclude domain="file" path="resolved-audio.json" />
+    <exclude domain="file" path="diag-log.txt" />
+    <exclude domain="file" path="detail-cache/" />
+    <exclude domain="file" path="cover-enhance/" />
+    <exclude domain="database" path="audiobook.db" />
+    <exclude domain="database" path="audiobook.db-journal" />
+    <exclude domain="database" path="audiobook.db-wal" />
+    <exclude domain="database" path="audiobook.db-shm" />
+</full-backup-content>

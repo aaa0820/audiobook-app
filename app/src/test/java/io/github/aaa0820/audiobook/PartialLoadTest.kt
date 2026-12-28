@@ -135,7 +135,7 @@ class PartialLoadTest {
             "src/main/java/io/github/aaa0820/audiobook/ui/HomeShelf.kt",
         ).readText()
         // 首批揭示 6 行，滚动接近尾部才揭示/拉下一页；脚部不再自动拉页
-        assertTrue(home.contains("list.chunked(3).take(revealRows)"))
+        assertTrue(home.contains("vm.homeBooks.distinctBy { it.id }.chunked(3).take(revealRows)"))
         assertTrue(home.contains("snapshotFlow"))
         assertFalse(home.contains("LaunchedEffect(list.size, vm.homeEndReached)"))
     }

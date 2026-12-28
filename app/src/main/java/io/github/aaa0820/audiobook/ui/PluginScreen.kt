@@ -353,12 +353,12 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
         if (vm.importingPlugins) {
             LinearProgressIndicator(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                color = Palette.Primary,
+                color = Palette.PrimaryText,
             )
         }
         vm.importMessage?.let { message ->
             Text(
-                message, color = Palette.Primary, fontSize = 12.sp,
+                message, color = Palette.PrimaryText, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
             )
         }
@@ -654,7 +654,7 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
 private fun BatchAction(
     label: String,
     enabled: Boolean = true,
-    color: Color = Palette.Primary,
+    color: Color = Palette.PrimaryText,
     onClick: () -> Unit,
 ) {
     Text(
@@ -697,21 +697,21 @@ private fun PluginRow(
                 clip = false
             },
     ) {
-        // 行样式照选择站源浮层：无独立大卡片，当前源浅金底+金边框+对勾
+        // 行样式照选择站源浮层：无独立大卡片，当前源浅灰底+灰边框+对勾
         Row(
             Modifier.fillMaxWidth().height(60.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     when {
                         dragging -> Palette.Surface
-                        isCurrent -> Palette.HomeGoldSoft
+                        isCurrent -> Palette.AccentSoft
                         else -> Color.Transparent
                     },
                 )
                 .then(
                     if (isCurrent) {
                         Modifier.border(
-                            1.dp, Palette.HomeGold.copy(alpha = 0.55f),
+                            1.dp, Palette.Accent.copy(alpha = 0.55f),
                             RoundedCornerShape(16.dp),
                         )
                     } else {
@@ -740,7 +740,7 @@ private fun PluginRow(
                     checked = selected,
                     onCheckedChange = { onRowClick() },
                     colors = CheckboxDefaults.colors(
-                        checkedColor = Palette.HomeGold,
+                        checkedColor = Palette.Accent,
                         checkmarkColor = Palette.OnPrimary,
                     ),
                     modifier = Modifier.size(36.dp),
@@ -772,7 +772,7 @@ private fun PluginRow(
                         Spacer(Modifier.width(7.dp))
                         Box(
                             Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(Palette.HomeGold)
+                                .background(Palette.Accent)
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
                             Text(
@@ -813,7 +813,7 @@ private fun PluginRow(
                 Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier.size(20.dp).clip(RoundedCornerShape(999.dp))
-                        .background(Palette.HomeGold),
+                        .background(Palette.Accent),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -854,7 +854,7 @@ private fun PluginRow(
                     Icon(
                         Icons.Rounded.DragHandle,
                         contentDescription = "拖动排序",
-                        tint = if (dragging) Palette.HomeGold else Palette.Muted,
+                        tint = if (dragging) Palette.PrimaryText else Palette.Muted,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -951,7 +951,7 @@ private fun PluginRow(
 private fun DetailAction(
     label: String,
     enabled: Boolean = true,
-    color: Color = Palette.Primary,
+    color: Color = Palette.PrimaryText,
     onClick: () -> Unit,
 ) {
     Text(
@@ -991,11 +991,11 @@ private fun CompactSwitch(
             Modifier.size(width = 42.dp, height = 24.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(
-                    if (checked) Palette.HomeGold else Palette.Surface2,
+                    if (checked) Palette.Accent else Palette.Surface2,
                 )
                 .border(
                     0.7.dp,
-                    if (checked) Palette.HomeGold else Palette.Outline,
+                    if (checked) Palette.Accent else Palette.Outline,
                     RoundedCornerShape(999.dp),
                 ),
         ) {
@@ -1003,7 +1003,9 @@ private fun CompactSwitch(
                 Modifier.offset(x = thumbOffset, y = 2.dp)
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
+                    // 开态滑块走 OnPrimary：纯白档轨道浅灰+白滑块开/关分不清，
+                    // 深灰滑块保状态可辨（浅色档 OnPrimary=白，与原来一致）
+                    .background(if (checked) Palette.OnPrimary else Color.White)
                     .border(0.5.dp, Palette.Outline, CircleShape),
             )
         }

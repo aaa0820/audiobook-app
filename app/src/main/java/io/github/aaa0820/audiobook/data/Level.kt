@@ -22,14 +22,14 @@ data class LevelDef(
 
 object Levels {
     val all = listOf(
-        LevelDef(1, "童生", 0, 0xFFF6ECD7, 0xFF9A7422),
-        LevelDef(2, "秀才", 200, 0xFFF2E3C4, 0xFF94701F),
-        LevelDef(3, "举人", 500, 0xFFEDD9AC, 0xFF8A6D3B),
-        LevelDef(4, "贡士", 1200, 0xFFE8CF94, 0xFF7D5F1E),
-        LevelDef(5, "进士", 2500, 0xFFDFC27C, 0xFF6B5210),
-        LevelDef(6, "探花", 5000, 0xFFD6B465, 0xFF5F470E),
-        LevelDef(7, "榜眼", 9000, 0xFFC79A4B, 0xFF4A380A),
-        LevelDef(8, "状元", 15000, 0xFFB98A3E, 0xFF3A2C07),
+        LevelDef(1, "童生", 0, 0xFFF0F0F0, 0xFF595959),
+        LevelDef(2, "秀才", 200, 0xFFE8E8E8, 0xFF4D4D4D),
+        LevelDef(3, "举人", 500, 0xFFD9D9D9, 0xFF404040),
+        LevelDef(4, "贡士", 1200, 0xFFCCCCCC, 0xFF333333),
+        LevelDef(5, "进士", 2500, 0xFFBFBFBF, 0xFF262626),
+        LevelDef(6, "探花", 5000, 0xFFA6A6A6, 0xFF1A1A1A),
+        LevelDef(7, "榜眼", 9000, 0xFF8A8A8A, 0xFFFFFFFF),
+        LevelDef(8, "状元", 15000, 0xFF737373, 0xFFFFFFFF),
     )
 
     fun of(growth: Int): LevelDef = all.last { growth >= it.threshold }

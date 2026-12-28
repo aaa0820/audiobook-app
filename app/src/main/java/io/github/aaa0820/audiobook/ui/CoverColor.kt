@@ -51,12 +51,13 @@ fun rememberCoverColors(book: Book): List<Color> {
     var extracted by remember(book.id) {
         mutableStateOf<List<Color>?>(book.coverUrl?.let { coverColorCache[it] })
     }
-    var extractFailed by remember(book.id) { mutableStateOf(false) }
+    var extractFailed by remember(book.id, book.coverUrl) { mutableStateOf(false) }
     LaunchedEffect(book.id, book.coverUrl) {
         val url = book.coverUrl ?: return@LaunchedEffect
         // 首帧先显书卡信息+目录骨架，取色延后 120ms 不抢首帧
         kotlinx.coroutines.delay(120)
-        if (coverColorCache.containsKey(url)) return@LaunchedEffect
+        // 缓存已被详情/播放器另一处填好时同步到本处，别停在占位色等重进
+        coverColorCache[url]?.let { extracted = it; return@LaunchedEffect }
         val color = withContext(Dispatchers.IO) {
             // 取色失败（包括 Palette/Coil 抛 Error）只回退占位色，绝不崩详情/播放器
             try {
@@ -84,7 +85,7 @@ fun rememberCoverColors(book: Book): List<Color> {
         }
     }
     val base = extracted ?: deriveCoverColors(
-        if (extractFailed) DynamicColorFallback else Color(book.coverColor),
+        if (extractFailed) DynamicColorFallback else Palette.placeholderColor(book.coverColor),
     )
     val c0 by animateColorAsState(base[0], tween(durationMillis = 450), label = "coverColor0")
     val c1 by animateColorAsState(base[1], tween(durationMillis = 450), label = "coverColor1")

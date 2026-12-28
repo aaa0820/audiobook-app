@@ -17,6 +17,10 @@ import kotlin.math.max
  * - 任何失败（网络/格式/seek 不支持）返回 null，不影响播放；整体超时兜底防挂死。
  * - 注意：部分站点直链不支持 Range/seek，结尾抽取可能失败，此时只识别片头。
  */
+/** 整数步长抽稀后的真实采样率（步长 = sr/8000 向下取整，至少 1） */
+internal fun downsampledRate(sampleRate: Int): Int =
+    if (sampleRate <= 0) 8000 else sampleRate / max(1, sampleRate / 8000)
+
 class MediaCodecPcmExtractor : PcmExtractor {
 
     override suspend fun extract(
@@ -58,12 +62,16 @@ class MediaCodecPcmExtractor : PcmExtractor {
             codec.configure(trackFormat, null, null, 0)
             codec.start()
 
-            val out = ArrayList<Float>(durationSec * TARGET_SAMPLE_RATE)
+            var sampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            // 抽稀后真实采样率：44100/5=8820、22050/2=11025，不能一律
+            // 标 8000——指纹帧长按标称率算，标错会让识别秒数系统性
+            // 放大（44.1k 放大 10%、22.05k 放大 38%，片头跳过头吃正文）
+            var outRate = downsampledRate(sampleRate)
+            val out = ArrayList<Float>(durationSec * outRate)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            var sampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val deadlineMs = System.currentTimeMillis() + TIMEOUT_MS
             while (!outputDone && System.currentTimeMillis() < deadlineMs) {
                 if (!inputDone) {
@@ -95,12 +103,13 @@ class MediaCodecPcmExtractor : PcmExtractor {
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                             outputDone = true
                         }
-                        if (out.size >= durationSec * TARGET_SAMPLE_RATE) outputDone = true
+                        if (out.size >= durationSec * outRate) outputDone = true
                     }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val f = codec.outputFormat
                         sampleRate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        outRate = downsampledRate(sampleRate)
                         if (f.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
                             f.getInteger(MediaFormat.KEY_PCM_ENCODING) !=
                             AudioFormat.ENCODING_PCM_16BIT
@@ -111,8 +120,8 @@ class MediaCodecPcmExtractor : PcmExtractor {
                     }
                 }
             }
-            if (out.size < TARGET_SAMPLE_RATE * 3) return null // 不足 3 秒无分析价值
-            return PcmClip(FloatArray(out.size) { out[it] }, TARGET_SAMPLE_RATE)
+            if (out.size < outRate * 3) return null // 不足 3 秒无分析价值
+            return PcmClip(FloatArray(out.size) { out[it] }, outRate)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

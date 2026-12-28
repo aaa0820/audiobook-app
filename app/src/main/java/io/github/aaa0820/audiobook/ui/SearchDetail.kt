@@ -51,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,9 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
     var aggExactOnly by remember(vm.searchedKeyword) { mutableStateOf(false) }
     val searched = vm.searchedKeyword.isNotEmpty() && keyword.trim() == vm.searchedKeyword
     val results = vm.searchResults
+    // 行切分缓存+按 id 去重：旧写法每重组 chunked 一遍，单页重复 id 还会撞 LazyColumn key 崩
+    val resultRows by remember { derivedStateOf { vm.searchResults.distinctBy { it.id }.chunked(3) } }
+    val hotRows by remember { derivedStateOf { vm.homeBooks.distinctBy { it.id }.take(6).chunked(3) } }
     val showAgg = vm.currentSource != null && searched && vm.searchAllSources
     Column(Modifier.fillMaxSize().padding(padding)) {
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp)) {
@@ -119,7 +123,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "搜索", color = Palette.Primary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                    "搜索", color = Palette.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
                     modifier = Modifier.clickable { vm.search(keyword) }.padding(4.dp),
                 )
             }
@@ -150,7 +154,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                         val selected = aggExactOnly == exact
                         Text(
                             label,
-                            color = if (selected) Palette.Primary else Palette.Muted,
+                            color = if (selected) Palette.PrimaryText else Palette.Muted,
                             fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.clickable { aggExactOnly = exact }
@@ -243,7 +247,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                         }
                         if (vm.homeBooks.isNotEmpty()) SectionHead("大家都在听")
                     }
-                    items(vm.homeBooks.take(6).chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
+                    items(hotRows, key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
                         BookGridRow(rowBooks) { vm.openDetail(it) }
                     }
                 } else if (vm.currentSource != null) {
@@ -259,7 +263,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                                 Modifier.fillMaxWidth().padding(vertical = 48.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                CircularProgressIndicator(color = Palette.Primary)
+                                CircularProgressIndicator(color = Palette.PrimaryText)
                                 Spacer(Modifier.height(12.dp))
                                 Text("正在搜索…", color = Palette.Muted, fontSize = 13.sp)
                             }
@@ -310,7 +314,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                             )
                         }
                     }
-                    items(results.chunked(3), key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
+                    items(resultRows, key = { row -> row.first().id }, contentType = { "bookRow" }) { rowBooks ->
                         BookGridRow(rowBooks) { vm.openDetail(it) }
                     }
                     if (results.isNotEmpty()) {
@@ -325,7 +329,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
                                 when {
                                     vm.searchLoadingMore -> {
                                         CircularProgressIndicator(
-                                            color = Palette.Primary,
+                                            color = Palette.PrimaryText,
                                             modifier = Modifier.size(22.dp),
                                         )
                                         Spacer(Modifier.height(8.dp))
@@ -374,14 +378,17 @@ private fun AggSearchPane(
             }
         }
     val groups = vm.aggGroups
-    val visibleByKey = remember(groups.toList(), exactOnly, kw) {
-        groups.associate { it.sourceKey to visibleBooks(it) }
+    // derivedStateOf 读 SnapshotStateList：组数据变才重算；旧 remember(groups.toList())
+    // 每重组 toList 一份并逐本 equals 比较，聚合流式回填时整表反复比
+    val visibleByKey by remember(exactOnly, kw) {
+        derivedStateOf { groups.associate { it.sourceKey to visibleBooks(it) } }
     }
     fun visible(group: AggSearchGroup) = visibleByKey[group.sourceKey].orEmpty()
     val hitSources = groups.count { visible(it).isNotEmpty() }
     val totalBooks = groups.sumOf { visible(it).size }
     val shownGroups = groups.filter { selectedKey == null || it.sourceKey == selectedKey }
     val rows = shownGroups.flatMap { group -> visible(group).map { group to it } }
+        .distinctBy { "${it.first.sourceKey}-${it.second.id}" }
     // 左右双栏各自独立滚动状态、互不抢手势（2026-12-24 顺带查：
     // 左栏书源列表可上下滑、右栏结果可滑，滑动一栏不带动另一栏）
     val sourceListState = rememberLazyListState()
@@ -451,7 +458,7 @@ private fun AggSearchPane(
                 ) {
                     when {
                         selectedGroup?.loading == true || (selectedKey == null && vm.aggLoading) -> {
-                            CircularProgressIndicator(color = Palette.Primary)
+                            CircularProgressIndicator(color = Palette.PrimaryText)
                             Spacer(Modifier.height(12.dp))
                             Text("正在搜索…", color = Palette.Muted, fontSize = 13.sp)
                         }
@@ -532,7 +539,7 @@ private fun AggSourceRow(
         Text(
             label,
             color = when {
-                selected -> Palette.Primary
+                selected -> Palette.PrimaryText
                 muted -> Palette.Muted
                 else -> Palette.Text
             },
@@ -544,7 +551,7 @@ private fun AggSourceRow(
         Spacer(Modifier.height(2.dp))
         Text(
             status,
-            color = if (selected) Palette.Primary else Palette.Muted,
+            color = if (selected) Palette.PrimaryText else Palette.Muted,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -574,7 +581,7 @@ private fun AggResultRow(sourceName: String, book: Book, onClick: () -> Unit) {
             ) {
                 Text(
                     sourceName,
-                    color = Palette.Primary, fontSize = 10.sp,
+                    color = Palette.PrimaryText, fontSize = 10.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -656,7 +663,7 @@ private fun SourceSwitchChip(sourceName: String, onClick: () -> Unit) {
     }
 }
 
-// 深色标签照参考图采样：棕底#3E3428+米字#E1CAAA；浅色走米白金色调
+// 标签中性灰：深色灰底浅字，浅色浅灰底深灰字
 private fun detailChipBg(): Color = Palette.DetailChipBg
 private fun detailChipFg(): Color = Palette.DetailChipFg
 
@@ -679,7 +686,7 @@ internal fun detailPlaysText(playsCount: Long, plays: String): String? {
 
 /**
  * 详情页（2026-12-25 照 ts-agk 详情图）：左竖封面、右书名/作者/标签胶囊/
- * 播放量+集数，分隔线后金竖条「简介」可展开收起，下接目录区+底部双按钮。
+ * 播放量+集数，分隔线后灰竖条「简介」可展开收起，下接目录区+底部双按钮。
  * 播放量只在详情页显示（用户更正「显示」），首页/搜索维持不显示；
  * 标签/集数/简介只用源真数据，没有不编造。
  */
@@ -818,17 +825,19 @@ fun DetailContent(
     }
     // 取色只跑一遍派生头图/点缀两色：原来两遍 Coil+Palette+动画每帧重组整页
     val baseColor = rememberCoverBaseColor(book)
-    // 纯白主题底栏别加深（2026-12-28 用户）：封面深色压暗后近纯黑，纯白下走金色
-    val accentColor = if (Palette.isPureWhite) Palette.HomeGold
+    // 纯白主题底栏别加深（2026-12-28 用户）：封面深色压暗后近纯黑，纯白下走浅灰
+    val accentColor = if (Palette.isPureWhite) Palette.Accent
     else darkenForContrast(baseColor, 0.18f)
     // 详情页照 ts-agk 图：标签只拼真数据（源名/分类/付费状态/题材），没有不编造
     val paidTag = when (book.paidState) {
         "paid" -> "付费"; "vip" -> "VIP"; "vipFree" -> "VIP免费"; "free" -> "免费"; else -> null
     }
-    val genreTags = book.tags.filter { it.isNotBlank() }
-        .filter { it != book.sourceName && it != book.category && it != paidTag }
-        .distinct()
-    val introText = cleanBookIntro(book.intro)
+    val genreTags = remember(book) {
+        book.tags.filter { it.isNotBlank() }
+            .filter { it != book.sourceName && it != book.category && it != paidTag }
+            .distinct()
+    }
+    val introText = remember(book.intro) { cleanBookIntro(book.intro) }
     // 补全中先显源报总数（不随已加载集数跳动），完整后以实际集数为准
     val episodeCount = if (partialLoading) {
         maxOf(book.chapterCount, chapters.size)
@@ -840,6 +849,8 @@ fun DetailContent(
     // 播放量只在详情页显示（2026-12-25 用户更正），源给真数据才显示
     val playsText = detailPlaysText(book.playsCount, book.plays)
 
+    // 可见目录切片缓存：大目录每次重组不再重切 5000+ 行
+    val visibleChapters = remember(shown, revealCount) { shown.take(revealCount) }
     val listState = rememberLazyListState()
     // 目录定位：打开详情定位到正在播/上次听到那集（只定位一次，用户切换正倒序不抢滚动）
     var locatedChapter by remember(book.id) { mutableStateOf(false) }
@@ -867,7 +878,9 @@ fun DetailContent(
 
     // 选集区间定位：目标段首集已加载就滚到它（倒序时滚到该段在显示序的首行=段尾集），
     // 还没补全（部分目录）就等 chapters 增长到覆盖目标再滚，不丢定位
-    LaunchedEffect(pendingRange, chapters.size, descOrder, headerItems) {
+    LaunchedEffect(pendingRange, chapters.size, descOrder, headerItems, partialLoading) {
+        // 倒序+部分加载时 lastIndex 不是全集末尾，段位置会随补全漂移，等补全再滚
+        if (descOrder && partialLoading) return@LaunchedEffect
         val range = pendingRange ?: return@LaunchedEffect
         val targetChapter = if (descOrder) range.endIndex else range.startIndex
         if (targetChapter !in chapters.indices) return@LaunchedEffect
@@ -932,7 +945,7 @@ fun DetailContent(
                                             if (onOpenAuthor != null) "$narratorName 演播 ›"
                                             else "$narratorName 演播",
                                             color = if (onOpenAuthor != null) {
-                                                Palette.HomeGoldText
+                                                Palette.AccentText
                                             } else Palette.Muted,
                                             fontSize = 14.sp,
                                             maxLines = 1,
@@ -1020,7 +1033,7 @@ fun DetailContent(
                             Box(
                                 Modifier.width(4.dp).height(16.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(Palette.HomeGold),
+                                    .background(Palette.PrimaryText),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
@@ -1041,7 +1054,7 @@ fun DetailContent(
                         if (introText.length > 66) {
                             Text(
                                 if (introExpanded) "收起" else "展开",
-                                color = Palette.HomeGoldText,
+                                color = Palette.AccentText,
                                 fontSize = 15.sp,
                                 modifier = Modifier.clickable { introExpanded = !introExpanded }
                                     .padding(top = 12.dp),
@@ -1053,7 +1066,7 @@ fun DetailContent(
 
             item {
                 // 章节列表照 ts-agk 图（2026-12-25）：与页面同底、无白卡，
-                // 金竖条「章节列表 (N集)」+ 右侧深色胶囊正序/倒序；片头片尾框用户说不要，不加
+                // 灰竖条「章节列表 (N集)」+ 右侧深色胶囊正序/倒序；片头片尾框用户说不要，不加
                 Column(
                     Modifier.fillMaxWidth().background(Palette.HomeBg)
                         .padding(horizontal = 15.dp)
@@ -1065,7 +1078,7 @@ fun DetailContent(
                         Box(
                             Modifier.width(4.dp).height(16.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Palette.HomeGold),
+                                .background(Palette.PrimaryText),
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -1082,7 +1095,7 @@ fun DetailContent(
                         if (showEpisodeRangeEntry(episodeCount)) {
                             EpisodeRangeCapsule(
                                 bg = Palette.Surface2,
-                                fg = Palette.HomeGoldText,
+                                fg = Palette.AccentText,
                             ) { showRangeSheet = true }
                             Spacer(Modifier.width(6.dp))
                         }
@@ -1136,7 +1149,7 @@ fun DetailContent(
                             .padding(vertical = 40.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        CircularProgressIndicator(color = accentColor)
+                        CircularProgressIndicator(color = if (Palette.isPureWhite) Palette.PrimaryText else accentColor)
                         Spacer(Modifier.height(12.dp))
                         Text("正在加载目录…", color = Palette.Muted, fontSize = 13.sp)
                         Spacer(Modifier.height(18.dp))
@@ -1175,7 +1188,7 @@ fun DetailContent(
                     }
                 }
             }
-            items(shown.take(revealCount), key = { it.index }, contentType = { "chapter" }) { ch ->
+            items(visibleChapters, key = { it.index }, contentType = { "chapter" }) { ch ->
                 // 行参数全是稳定值（状态在父层算好传入），父层重组时行可跳过
                 ChapterRow(
                     chapter = ch,
@@ -1201,7 +1214,7 @@ fun DetailContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(
-                            color = accentColor,
+                            color = if (Palette.isPureWhite) Palette.PrimaryText else accentColor,
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                         )
@@ -1238,7 +1251,7 @@ fun DetailContent(
         ) {
             downloadMessage?.let { msg ->
                 Text(
-                    msg, color = Palette.Primary, fontSize = 12.sp,
+                    msg, color = Palette.PrimaryText, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                 )
             }
@@ -1465,7 +1478,7 @@ private fun ChapterRow(
     onToggleDownload: () -> Unit,
 ) {
     var menuExpanded by remember(chapter.index) { mutableStateOf(false) }
-    // 徽章只认源声明：free 绿「免费」、vip 金「VIP」、paid 棕「付费」；未声明不显示
+    // 徽章只认源声明：free 绿「免费」、vip 灰「VIP」、paid 灰「付费」；未声明不显示
     val badge = when {
         chapter.paidState == "free" -> "免费"
         chapter.paidState == "vip" || chapter.paidState == "vipFree" || chapter.vip -> "VIP"
@@ -1481,7 +1494,7 @@ private fun ChapterRow(
         ) {
             Text(
                 "${chapter.index + 1}",
-                color = if (current) Palette.HomeGoldText else Palette.Muted,
+                color = if (current) Palette.AccentText else Palette.Muted,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.width(18.dp),
@@ -1489,11 +1502,13 @@ private fun ChapterRow(
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    stripChapterBookPrefix(bookTitle, chapter.title),
+                    remember(bookTitle, chapter.title) {
+                        stripChapterBookPrefix(bookTitle, chapter.title)
+                    },
                     fontSize = 16.sp,
                     lineHeight = 21.sp,
                     fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                    color = if (current) Palette.HomeGoldText else Palette.Text,
+                    color = if (current) Palette.AccentText else Palette.Text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1526,7 +1541,7 @@ private fun ChapterRow(
                     }
                     if (downloaded) {
                         Spacer(Modifier.width(10.dp))
-                        Text("已下载", color = Palette.HomeGoldText, fontSize = 12.sp)
+                        Text("已下载", color = Palette.AccentText, fontSize = 12.sp)
                     }
                     if (downloadState?.status == PrefetchStatus.Downloading) {
                         Spacer(Modifier.width(10.dp))
@@ -1536,7 +1551,7 @@ private fun ChapterRow(
                             } else {
                                 "下载中"
                             },
-                            color = Palette.Primary, fontSize = 12.sp,
+                            color = Palette.PrimaryText, fontSize = 12.sp,
                         )
                     } else if (downloadState?.status == PrefetchStatus.Failed) {
                         Spacer(Modifier.width(10.dp))
@@ -1544,17 +1559,17 @@ private fun ChapterRow(
                     }
                     if (current) {
                         Spacer(Modifier.width(10.dp))
-                        Text(if (currentPlaying) "正在播放" else "已暂停", color = Palette.HomeGoldText, fontSize = 12.sp)
+                        Text(if (currentPlaying) "正在播放" else "已暂停", color = Palette.AccentText, fontSize = 12.sp)
                     }
                     if (resume) {
                         Spacer(Modifier.width(10.dp))
-                        Text("上次听到", color = Palette.HomeGoldText, fontSize = 12.sp)
+                        Text("上次听到", color = Palette.AccentText, fontSize = 12.sp)
                     }
                     when (prefetchState?.status) {
                         null -> Unit
                         PrefetchStatus.Cached -> {
                             Spacer(Modifier.width(10.dp))
-                            Text("已缓冲", color = Palette.Primary, fontSize = 12.sp)
+                            Text("已缓冲", color = Palette.PrimaryText, fontSize = 12.sp)
                         }
                         PrefetchStatus.Downloading -> {
                             Spacer(Modifier.width(10.dp))
@@ -1582,7 +1597,7 @@ private fun ChapterRow(
             Icon(
                 Icons.Rounded.PlayArrow,
                 contentDescription = "播放本集",
-                tint = if (current) Palette.HomeGoldText else Palette.Muted,
+                tint = if (current) Palette.AccentText else Palette.Muted,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -1664,7 +1679,7 @@ private fun DetailSwitchSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CircularProgressIndicator(
-                        color = Palette.HomeGoldText,
+                        color = Palette.AccentText,
                         modifier = Modifier.size(20.dp), strokeWidth = 2.dp,
                     )
                     Spacer(Modifier.width(10.dp))
@@ -1739,7 +1754,7 @@ private fun DetailSwitchSheet(
                                 }
                                 if (switching) {
                                     CircularProgressIndicator(
-                                        color = Palette.HomeGoldText,
+                                        color = Palette.AccentText,
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.dp,
                                     )

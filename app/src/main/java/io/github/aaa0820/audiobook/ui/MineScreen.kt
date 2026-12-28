@@ -55,7 +55,7 @@ import io.github.aaa0820.audiobook.data.goalPercent
 import io.github.aaa0820.audiobook.data.toBook
 
 /**
- * 「我的」（2026-12-25 照 ts-agk 参考图）：米白底、浅金渐变大圆角卡。
+ * 「我的」（2026-12-25 照 ts-agk 参考图）：浅灰底、浅灰渐变大圆角卡。
  * 全部真数据：历史「书+天」行汇总（vm.mineStats）——今日/近7天/累计/
  * 听过本数/一周柱状/按源分析/按书排行；每日目标是真设置
  * （settings.dailyGoalMinutes，默认 30 分），目标环百分比真算。
@@ -98,13 +98,13 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
             }
         }
         item {
-            // 头像/昵称/等级小行：整行点进编辑资料换头像和名字；与统计卡同米白金色调
+            // 头像/昵称/等级小行：整行点进编辑资料换头像和名字；与统计卡同中性灰色调
             // （2026-12-25 用户「听友这块同色调」：不用等级绿框/蓝灰头像底）
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(
                         Brush.verticalGradient(
-                            listOf(Palette.HomeGoldSoft, Palette.Surface),
+                            listOf(Palette.AccentSoft, Palette.Surface),
                         ),
                     )
                     .border(1.dp, Palette.HomeOutline, RoundedCornerShape(16.dp))
@@ -118,19 +118,19 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             vm.account.nickname, fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold, color = Palette.HomeGoldText,
+                            fontWeight = FontWeight.SemiBold, color = Palette.AccentText,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.width(8.dp))
                         Box(
                             Modifier.clip(RoundedCornerShape(999.dp))
-                                .background(Palette.HomeGoldSoft)
-                                .border(1.dp, Palette.HomeGoldLight, RoundedCornerShape(999.dp))
+                                .background(Palette.AccentSoft)
+                                .border(1.dp, Palette.AccentLight, RoundedCornerShape(999.dp))
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 "LV${level.lv} ${level.title}",
-                                color = Palette.HomeGoldText, fontSize = 11.sp,
+                                color = Palette.AccentText, fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -140,8 +140,8 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                         progress = { Levels.progressInLevel(growth.total) },
                         modifier = Modifier.fillMaxWidth().height(5.dp)
                             .clip(RoundedCornerShape(999.dp)),
-                        color = Palette.HomeGold,
-                        trackColor = Palette.HomeGoldSoft,
+                        color = Palette.PrimaryText,
+                        trackColor = Palette.AccentSoft,
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
@@ -150,12 +150,12 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                         } else {
                             "成长值 ${growth.total} · 已满级"
                         },
-                        color = Palette.HomeGoldText.copy(alpha = 0.75f), fontSize = 12.sp,
+                        color = Palette.AccentText.copy(alpha = 0.75f), fontSize = 12.sp,
                     )
                 }
                 Icon(
                     Icons.Rounded.ChevronRight, contentDescription = "编辑资料",
-                    tint = Palette.HomeGoldText.copy(alpha = 0.75f),
+                    tint = Palette.AccentText.copy(alpha = 0.75f),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -169,18 +169,18 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
             MineCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("今日收听", fontSize = 13.sp, color = Palette.HomeGoldText)
+                        Text("今日收听", fontSize = 13.sp, color = Palette.AccentText)
                         Spacer(Modifier.height(4.dp))
                         val (num, unit) = fmtListenParts(mine.todaySec)
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
                                 num, fontSize = 36.sp, fontWeight = FontWeight.Bold,
-                                color = Palette.HomeGoldText,
+                                color = Palette.AccentText,
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 unit, fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                                color = Palette.HomeGoldText,
+                                color = Palette.AccentText,
                                 modifier = Modifier.padding(bottom = 5.dp),
                             )
                         }
@@ -242,7 +242,7 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                                     Text(
                                         "${s.percent}%", fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Palette.HomeGoldText,
+                                        color = Palette.AccentText,
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(
@@ -277,16 +277,16 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                             Box(
                                 Modifier.size(26.dp).clip(CircleShape)
                                     .background(
-                                        if (i < 3) Palette.HomeGoldLight
-                                        else Palette.HomeGoldSoft,
+                                        if (i < 3) Palette.AccentLight
+                                        else Palette.AccentSoft,
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     "${i + 1}", fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (i < 3) Palette.RankGoldText
-                                    else Palette.HomeGoldText,
+                                    color = if (i < 3) Palette.RankText
+                                    else Palette.AccentText,
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
@@ -323,11 +323,11 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                         Box(
                             Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(
-                                    if (active) Palette.HomeGoldSoft else Palette.Surface,
+                                    if (active) Palette.AccentSoft else Palette.Surface,
                                 )
                                 .border(
                                     1.dp,
-                                    if (active) Palette.HomeGoldLight else Palette.HomeOutline,
+                                    if (active) Palette.AccentLight else Palette.HomeOutline,
                                     RoundedCornerShape(999.dp),
                                 )
                                 .clickable {
@@ -338,7 +338,7 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
                             Text(
                                 "$m 分", fontSize = 14.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                color = if (active) Palette.HomeGoldText else Palette.Muted,
+                                color = if (active) Palette.AccentText else Palette.Muted,
                             )
                         }
                     }
@@ -352,7 +352,7 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
 private val MINE_SOURCE_COLORS get() = Palette.ChartColors
 
 /**
- * 「我的」头像：浅金环 + 自定义头像图（无图时金色渐变底+昵称首字），
+ * 「我的」头像：浅灰环 + 自定义头像图（无图时灰色渐变底+昵称首字），
  * 右下小相机角标只作提示；整行一个入口进编辑资料，头像本身不单独点击。
  */
 @Composable
@@ -361,19 +361,20 @@ private fun MineAvatar(nickname: String, avatarFile: java.io.File?) {
         Box(
             Modifier.size(44.dp)
                 .clip(CircleShape)
-                .background(Palette.HomeGoldLight)
+                .background(Palette.AccentLight)
                 .padding(2.5.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(Palette.HomeGoldLight, Palette.HomeGold),
+                        listOf(Palette.AccentLight, Palette.Accent),
                     ),
                 ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 nickname.take(1).ifEmpty { "听" },
-                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                // 纯白档渐变近白，白字隐形；AccentText 三档都可读
+                color = Palette.AccentText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
             )
             if (avatarFile != null) {
                 AsyncImage(
@@ -389,7 +390,7 @@ private fun MineAvatar(nickname: String, avatarFile: java.io.File?) {
                 .offset(x = (-1).dp, y = (-1).dp)
                 .size(17.dp)
                 .clip(CircleShape)
-                .background(Palette.HomeGold)
+                .background(Palette.Accent)
                 .border(1.5.dp, Palette.Surface, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -401,14 +402,14 @@ private fun MineAvatar(nickname: String, avatarFile: java.io.File?) {
     }
 }
 
-/** 浅金渐变大圆角卡（照参考图） */
+/** 浅灰渐变大圆角卡（照参考图） */
 @Composable
 private fun MineCard(content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(Palette.HomeGoldSoft, Palette.Surface),
+                    listOf(Palette.AccentSoft, Palette.Surface),
                 ),
             )
             .border(1.dp, Palette.HomeOutline, RoundedCornerShape(18.dp))
@@ -420,7 +421,7 @@ private fun MineCard(content: @Composable () -> Unit) {
 private fun MineCardTitle(title: String) {
     Text(
         title, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-        color = Palette.HomeGoldText,
+        color = Palette.AccentText,
     )
 }
 
@@ -441,7 +442,7 @@ private fun GoalRing(percent: Int) {
             val sweep = 360f * percent.coerceIn(0, 100) / 100f
             if (sweep > 0f) {
                 drawArc(
-                    color = Palette.HomeGold,
+                    color = Palette.PrimaryText,
                     startAngle = -90f, sweepAngle = sweep, useCenter = false,
                     topLeft = Offset(inset, inset), size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
@@ -451,7 +452,7 @@ private fun GoalRing(percent: Int) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "$percent%", fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                color = Palette.HomeGoldText,
+                color = Palette.AccentText,
             )
             Text("目标", fontSize = 11.sp, color = Palette.Muted)
         }
@@ -482,7 +483,7 @@ private fun MineMiniStat(parts: Pair<String, String>, label: String, modifier: M
     }
 }
 
-/** 一周柱状：近 7 天（含今天），今天金柱，其余浅金/浅线，高度按周内最大真算 */
+/** 一周柱状：近 7 天（含今天），今天深灰柱，其余浅灰/浅线，高度按周内最大真算 */
 @Composable
 private fun WeekBars(days: List<Pair<String, Int>>, isToday: List<Boolean>) {
     val maxSec = days.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
@@ -503,8 +504,8 @@ private fun WeekBars(days: List<Pair<String, Int>>, isToday: List<Boolean>) {
                             .clip(RoundedCornerShape(4.dp))
                             .background(
                                 when {
-                                    isToday[i] -> Palette.HomeGold
-                                    sec > 0 -> Palette.HomeGoldLight
+                                    isToday[i] -> Palette.PrimaryText
+                                    sec > 0 -> Palette.AccentLight
                                     else -> Palette.HomeOutline
                                 },
                             ),
@@ -514,7 +515,7 @@ private fun WeekBars(days: List<Pair<String, Int>>, isToday: List<Boolean>) {
                 Text(
                     label, fontSize = 12.sp,
                     fontWeight = if (isToday[i]) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isToday[i]) Palette.HomeGoldText else Palette.Muted,
+                    color = if (isToday[i]) Palette.AccentText else Palette.Muted,
                 )
             }
         }
@@ -548,10 +549,10 @@ private fun SourceDonut(secs: List<Int>, totalParts: Pair<String, String>) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     totalParts.first, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                    color = Palette.HomeGoldText,
+                    color = Palette.AccentText,
                 )
                 Text(
-                    totalParts.second, fontSize = 11.sp, color = Palette.HomeGoldText,
+                    totalParts.second, fontSize = 11.sp, color = Palette.AccentText,
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
             }

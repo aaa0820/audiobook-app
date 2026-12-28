@@ -27,6 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +113,9 @@ fun Cover(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
     upgrade: Boolean = false,
+    // 默认不报读：列表/详情封面旁都有书名文字，报读标题会重复一遍；
+    // 只有迷你胶囊那种无文字入口才传书名作标签
+    contentDescription: String? = null,
 ) {
     Box(
         modifier
@@ -125,10 +132,11 @@ fun Cover(
         )
         if (book.coverUrl != null) {
             val context = LocalContext.current
-            var attempt by remember(book.coverUrl, upgrade) { mutableIntStateOf(0) }
+            // key 带 bookUrl：同封面 URL 换源时 Referer 头不同，旧请求不能复用
+            var attempt by remember(book.coverUrl, book.bookUrl, upgrade) { mutableIntStateOf(0) }
             key(attempt) {
                 AsyncImage(
-                    model = remember(book.coverUrl, attempt, upgrade) {
+                    model = remember(book.coverUrl, book.bookUrl, attempt, upgrade) {
                         if (upgrade && attempt == 0) {
                             // 详情 104×148dp × 密度 3 ≈ 312×444px，解码上限 444
                             coverRequest(context, book, upgradeCoverUrl(book.coverUrl), 0, sizePx = 444)
@@ -139,10 +147,12 @@ fun Cover(
                             coverRequest(context, book, book.coverUrl, attempt)
                         }
                     },
-                    contentDescription = book.title,
+                    contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize(),
-                    onError = { if (attempt < 2) attempt++ },
+                    // 列表只重试 1 次（第 2 次与第 1 次同为绕缓存同请求，纯浪费流量）；
+                    // 详情升大图需 2 次：升大图->原图->绕缓存
+                    onError = { if (attempt < if (upgrade) 2 else 1) attempt++ },
                 )
             }
         }
@@ -159,6 +169,7 @@ fun SearchCapsule(modifier: Modifier = Modifier, onClick: () -> Unit) {
             .clip(RoundedCornerShape(999.dp))
             .background(Palette.Surface)
             .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
+            .semantics { role = Role.Button }
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -198,18 +209,26 @@ internal fun bookSubLine(author: String, narrator: String): String {
 fun BookGridRow(books: List<Book>, bottomSpacer: androidx.compose.ui.unit.Dp = 16.dp, onClick: (Book) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         books.forEach { book ->
-            Column(Modifier.weight(1f).clickable { onClick(book) }) {
+            // key 按书 id：行内换书时封面重试状态不串到下一本
+            val cardModifier = Modifier.weight(1f)
+            key(book.id) {
+            Column(
+                cardModifier
+                    .semantics { role = Role.Button }
+                    .clickable { onClick(book) },
+            ) {
                 Cover(
                     book, 0.dp, 0.dp, titleSize = 15,
                     modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                 )
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    cleanBookTitle(book.title), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    remember(book.title) { cleanBookTitle(book.title) },
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
                     modifier = Modifier.height(36.dp),
                 )
-                val sub = bookSubLine(book.author, book.narrator)
+                val sub = remember(book.author, book.narrator) { bookSubLine(book.author, book.narrator) }
                 if (sub.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -217,6 +236,7 @@ fun BookGridRow(books: List<Book>, bottomSpacer: androidx.compose.ui.unit.Dp = 1
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
             }
         }
         repeat(3 - books.size) { Spacer(Modifier.weight(1f)) }
@@ -237,7 +257,8 @@ fun SubPageHead(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(999.dp)).clickable(onClick = onBack),
+            Modifier.size(40.dp).clip(RoundedCornerShape(999.dp))
+                .semantics { role = Role.Button }.clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -278,12 +299,17 @@ fun Avatar(
             .background(Color(level.colorDeep))
             .padding(2.5.dp)
             .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(Color(avatarColor)),
+            .background(Palette.placeholderColor(avatarColor)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             nickname.take(1).ifEmpty { "听" },
-            color = Color.White,
+            // 占位底色可被备份带入任意色：浅底深字、深底白字
+            color = if (Palette.placeholderColor(avatarColor).luminance() > 0.35f) {
+                Palette.Text
+            } else {
+                Color.White
+            },
             fontSize = (size.value * 0.42f).sp,
             fontWeight = FontWeight.Bold,
         )

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -31,6 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +52,7 @@ import io.github.aaa0820.audiobook.data.fmtListen
 import io.github.aaa0820.audiobook.data.fmtListenLong
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.launch
 
 /**
  * 收听成就页（照用户 2026-12-24 参考图简单干净版）：顶部返回+收听成就+分享图标；
@@ -63,7 +67,24 @@ import java.io.FileOutputStream
 fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
     val context = LocalContext.current
     val stats = vm.stats
-    val share = { shareAchievement(context, vm) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var sharing by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    // 分享图绘制+PNG 压缩+写文件走 IO（900x1200 主线程做会卡一帧以上），
+    // 防连点重复生成
+    val share = {
+        if (!sharing) {
+            sharing = true
+            scope.launch {
+                try {
+                    shareAchievement(context, vm)
+                } finally {
+                    sharing = false
+                }
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize().padding(padding)) {
         LazyVerticalGrid(
@@ -149,7 +170,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(3.dp)
                             .clip(RoundedCornerShape(999.dp)),
-                        color = Palette.Primary,
+                        color = Palette.PrimaryText,
                         trackColor = Palette.Surface2,
                     )
                     Spacer(Modifier.height(5.dp))
@@ -160,7 +181,7 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
                 }
             }
         }
-        // 底部晒成就按钮（金色大胶囊，本地生成分享图）
+        // 底部晒成就按钮（灰色大胶囊，本地生成分享图）
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Palette.Bg)
@@ -186,13 +207,14 @@ fun AchievementScreen(vm: AppViewModel, padding: PaddingValues) {
  * 本地生成成就分享图（900×1200 PNG 存 cacheDir）+ 文案，走系统分享。
  * 图上数字与成就页同口径真算；生成失败时退回纯文案分享，不假装成功。
  */
-private fun shareAchievement(context: Context, vm: AppViewModel) {
+private suspend fun shareAchievement(context: Context, vm: AppViewModel) {
     val stats = vm.stats
     val level = Levels.of(vm.growth.total)
     val text = "我在听书累计收听 ${fmtListenLong(stats.totalSec)}，" +
         "连续收听 ${stats.streakDays} 天，LV${level.lv} ${level.title}。" +
         "书架 ${vm.shelf.size} 本，今日收听 ${fmtListen(stats.todaySec)}。"
-    val uri = runCatching {
+    val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
         val bitmap = drawAchievementBitmap(vm)
         val dir = File(context.cacheDir, "share").apply { mkdirs() }
         val file = File(dir, "achievement.png")
@@ -200,7 +222,8 @@ private fun shareAchievement(context: Context, vm: AppViewModel) {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
+        }.getOrNull()
+    }
 
     val intent = Intent(Intent.ACTION_SEND).apply {
         if (uri != null) {
@@ -223,23 +246,23 @@ private fun drawAchievementBitmap(vm: AppViewModel): Bitmap {
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    paint.color = android.graphics.Color.parseColor("#F8F4EC")
+    paint.color = android.graphics.Color.parseColor("#F7F7F7")
     canvas.drawRect(0f, 0f, 900f, 1200f, paint)
     // 顶部等级色带
     paint.color = level.colorDeep.toInt()
     canvas.drawRect(0f, 0f, 900f, 14f, paint)
 
-    paint.color = android.graphics.Color.parseColor("#A2937A")
+    paint.color = android.graphics.Color.parseColor("#8A8A8A")
     paint.textSize = 34f
     canvas.drawText("累计收听", 72f, 130f, paint)
 
-    paint.color = android.graphics.Color.parseColor("#2A2419")
+    paint.color = android.graphics.Color.parseColor("#1A1A1A")
     paint.textSize = 84f
     paint.isFakeBoldText = true
     canvas.drawText(fmtListenLong(stats.totalSec), 72f, 232f, paint)
     paint.isFakeBoldText = false
 
-    paint.color = android.graphics.Color.parseColor("#6B5F4B")
+    paint.color = android.graphics.Color.parseColor("#595959")
     paint.textSize = 36f
     canvas.drawText(
         "${vm.account.nickname} · LV${level.lv} ${level.title}",
@@ -259,7 +282,7 @@ private fun drawAchievementBitmap(vm: AppViewModel): Bitmap {
         val row = i / 3
         val x = 72f + col * (cellW + gap)
         val y = 430f + row * 330f
-        paint.color = book.coverColor.toInt()
+        paint.color = Palette.placeholderColor(book.coverColor).toArgb() // 旧占位色映射收口 Palette
         canvas.drawRoundRect(RectF(x, y, x + cellW, y + cellW), 24f, 24f, paint)
         paint.color = android.graphics.Color.WHITE
         paint.textSize = 34f
@@ -268,17 +291,17 @@ private fun drawAchievementBitmap(vm: AppViewModel): Bitmap {
         val title = if (clean.length > 5) clean.take(5) else clean
         canvas.drawText(title, x + 20f, y + 56f, paint)
         paint.isFakeBoldText = false
-        paint.color = android.graphics.Color.parseColor("#2A2419")
+        paint.color = android.graphics.Color.parseColor("#1A1A1A")
         paint.textSize = 32f
         val name = if (clean.length > 7) clean.take(7) + "…" else clean
         canvas.drawText(name, x, y + cellW + 48f, paint)
-        paint.color = android.graphics.Color.parseColor("#A2937A")
+        paint.color = android.graphics.Color.parseColor("#8A8A8A")
         paint.textSize = 28f
         val listened = vm.listenedSecOf(book.id)
         canvas.drawText(fmtListenLong(listened), x, y + cellW + 92f, paint)
     }
 
-    paint.color = android.graphics.Color.parseColor("#A2937A")
+    paint.color = android.graphics.Color.parseColor("#8A8A8A")
     paint.textSize = 30f
     canvas.drawText("听书 · 我的收听成就", 72f, 1140f, paint)
     return bitmap

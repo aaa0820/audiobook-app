@@ -30,7 +30,7 @@ fun sanitizeNickname(raw: String): String? =
 data class AccountState(
     val nickname: String = "听书人",
     /** 头像底色（ARGB），无自定义头像图时首字头像用 */
-    val avatarColor: Long = 0xFFC79A4B,
+    val avatarColor: Long = 0xFF8A8A8A,
     /** 自定义头像文件名（filesDir/avatar/ 下，见 AvatarImage）；空=首字默认头像 */
     val avatarImage: String = "",
     val finishedEpisodes: Int = 0,

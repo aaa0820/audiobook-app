@@ -429,7 +429,18 @@ class QuickJsSourceEngine : SourceEngine {
                     ?: throw IllegalStateException(
                         "源「${source.name}」包里没有脚本：$scriptPath",
                     )
-                zip.getInputStream(entry).readBytes()
+                // 上限读：脚本 512KB 封顶，不全量读入再查大小
+                zip.getInputStream(entry).use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        if (out.size() > MAX_SCRIPT_BYTES) break
+                    }
+                    out.toByteArray()
+                }
             }
         } catch (e: IllegalStateException) {
             throw e

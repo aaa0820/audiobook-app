@@ -83,7 +83,7 @@ fun parseXimalayaDiscover(json: String): List<XimalayaAlbum>? {
             anchorId = o.optLong("anchorId", 0),
         )
     }
-    return rows
+    return rows.distinctBy { it.albumId }
 }
 
 /** 内置发现行转书目卡片；点开走已装喜马源详情/播放（源只播放） */
@@ -95,7 +95,7 @@ fun XimalayaAlbum.toBook(sourceKey: String, sourceName: String): Book = Book(
     sourceName = sourceName,
     category = "",
     chapterCount = chapterCount,
-    coverColor = 0xFFC79A4B,
+    coverColor = 0xFF8A8A8A,
     coverUrl = coverUrl.ifEmpty { null },
     intro = intro,
     plays = "",

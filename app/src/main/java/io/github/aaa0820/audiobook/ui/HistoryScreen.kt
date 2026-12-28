@@ -83,7 +83,7 @@ fun LazyListScope.historyItems(vm: AppViewModel) {
                     LinearProgressIndicator(
                         progress = { item.progress },
                         modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
-                        color = Palette.Primary,
+                        color = Palette.PrimaryText,
                         trackColor = Palette.Surface2,
                     )
                 }

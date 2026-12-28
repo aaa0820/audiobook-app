@@ -118,6 +118,15 @@ fun introGuardRemainingSec(untilMs: Long, nowMs: Long): Long =
 fun introGuardDone(isPlaying: Boolean, positionSec: Float, targetSec: Int): Boolean =
     isPlaying && positionSec >= targetSec + 5f
 
+/**
+ * 位置已越过落点+5秒：守卫使命已完成。服务侧收到暂停事件时先查它——
+ * isPlaying 变化事件只在落点附近触发一次，位置越过 +5 秒不会再发事件，
+ * 若只靠那个事件解除守卫，90 秒窗内用户在通知栏暂停会被误判成
+ * 「落点被打停」强制恢复（2026-12-28 审查）。
+ */
+fun introGuardPastLanding(positionSec: Float, targetSec: Int): Boolean =
+    targetSec > 0 && positionSec >= targetSec + 5f
+
 /** 守卫窗内被打停：该自动恢复播放 */
 fun introGuardShouldResume(
     elapsedMs: Long,

@@ -20,21 +20,32 @@ object YqpParser {
     private const val MAX_PLUGINS = 32
     private const val MAX_TEXT_BYTES = 2 * 1024 * 1024
 
+    // 解压总量上限：防 zip 炸弹（小包解出数 GB 撑爆内存）。合法包脚本
+    // 单个 ≤512KB、文本 ≤2MB，64MB 对多源合包仍很宽裕。
+    private const val MAX_TOTAL_BYTES = 64L * 1024 * 1024
+
     fun parse(bytes: ByteArray): ParsedYqp {
         val texts = LinkedHashMap<String, String>()
         val sizes = LinkedHashMap<String, Long>()
         var entryCount = 0
+        var totalBytes = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
                     entryCount++
                     if (entryCount > MAX_ENTRIES) throw IllegalArgumentException("插件包条目过多，疑似异常包")
-                    val data = zip.readBytes()
-                    sizes[entry.name] = data.size.toLong()
-                    if ((entry.name.endsWith(".json") || entry.name.endsWith(".js")) &&
-                        data.size <= MAX_TEXT_BYTES
-                    ) {
+                    val isText = entry.name.endsWith(".json") || entry.name.endsWith(".js")
+                    // 文本条目最多留 MAX_TEXT_BYTES 进内存；非文本只计数丢弃，
+                    // 单条目再大也不全量读入（旧实现 readBytes 无上限）
+                    val (data, size) = readEntryBounded(
+                        zip,
+                        storeLimit = if (isText) MAX_TEXT_BYTES else 0,
+                        budgetLeft = MAX_TOTAL_BYTES - totalBytes,
+                    )
+                    totalBytes += size
+                    sizes[entry.name] = size
+                    if (isText && data != null && size <= MAX_TEXT_BYTES) {
                         texts[entry.name] = data.toString(Charsets.UTF_8)
                     }
                 }
@@ -79,6 +90,33 @@ object YqpParser {
             ParsedPlugin(root, manifest, modules)
         }
         return ParsedYqp(plugins, entryCount)
+    }
+
+    /**
+     * 流式读一个 zip 条目：最多保留 [storeLimit] 字节，超出部分只计数；
+     * 条目解压量超过剩余预算 [budgetLeft] 立即抛错（zip 炸弹拦截，
+     * 不等全量解压完）。返回 (保留字节或 null, 条目实际大小)。
+     */
+    private fun readEntryBounded(
+        zip: ZipInputStream,
+        storeLimit: Int,
+        budgetLeft: Long,
+    ): Pair<ByteArray?, Long> {
+        val buffer = ByteArray(16 * 1024)
+        val kept = if (storeLimit > 0) java.io.ByteArrayOutputStream() else null
+        var size = 0L
+        while (true) {
+            val read = zip.read(buffer)
+            if (read < 0) break
+            size += read
+            if (size > budgetLeft) {
+                throw IllegalArgumentException("插件包解压后过大，疑似异常包")
+            }
+            if (kept != null && kept.size() < storeLimit) {
+                kept.write(buffer, 0, minOf(read, storeLimit - kept.size()))
+            }
+        }
+        return (if (size <= storeLimit) kept?.toByteArray() else null) to size
     }
 
     fun toInstalledSources(parsed: ParsedYqp, packagePath: String): List<InstalledSource> =

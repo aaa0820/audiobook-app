@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 object SourceMapping {
 
     const val MAX_CHAPTERS = 20_000
-    private const val DEFAULT_COVER_COLOR = 0xFFC79A4B
+    private const val DEFAULT_COVER_COLOR = 0xFF8A8A8A
 
     /* ---------------- 通用小工具 ---------------- */
 

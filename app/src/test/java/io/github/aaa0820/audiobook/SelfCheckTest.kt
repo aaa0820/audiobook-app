@@ -28,7 +28,7 @@ class SelfCheckTest {
     }
 
     @Test fun lazyListsAndPerf() {
-        assertTrue(src("ui/HomeShelf.kt").contains("vm.shelf.chunked(3)"))
+        assertTrue(src("ui/HomeShelf.kt").contains("vm.shelf.distinctBy { it.key }.chunked(3)"))
         assertFalse(src("ui/HomeShelf.kt").contains("userScrollEnabled = false"))
         assertTrue(src("ui/HistoryScreen.kt").contains("itemsIndexed(history"))
         assertTrue(src("ui/CoverColor.kt").contains("Coil.imageLoader(context)"))

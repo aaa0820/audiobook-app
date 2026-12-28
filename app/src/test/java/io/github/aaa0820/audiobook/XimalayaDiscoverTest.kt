@@ -71,5 +71,24 @@ class XimalayaDiscoverTest {
         assertTrue(home.contains("订阅更新"))
         // 点书走已装喜马源（源只播放），没装提示导入不假播
         assertTrue(vm.contains("fun openXmHomeAlbum"))
+        // 首页保持原样（2026-12-28 用户「算了，保持原样」）：两排分类胶囊
+        // + 订阅更新 + 热门网格，特色版两版（分类格/今日推荐/排行榜横滑、
+        // 编辑精选轮播/继续收听/榜单列表）全部撤掉，无残留
+        assertTrue(home.contains("xmHomeCategories.take(9)"))
+        assertTrue(home.contains("xmHomeCategories.drop(9)"))
+        assertTrue(!home.contains("FeaturedCarousel"))
+        assertTrue(!home.contains("编辑精选"))
+        assertTrue(!home.contains("HorizontalPager"))
+        assertTrue(!home.contains("ContinueListeningCard"))
+        assertTrue(!home.contains("继续收听"))
+        assertTrue(!home.contains("RankListRow"))
+        assertTrue(!home.contains("CategoryTile"))
+        assertTrue(!home.contains("HeroRecommendCard"))
+        assertTrue(!home.contains("RankCard"))
+        assertTrue(!vm.contains("fun refreshXmRank()"))
+        assertTrue(!vm.contains("xmRankBooks"))
+        // 网格全量出书，不再 drop 前几本给轮播让位
+        assertTrue(!home.contains("xmHomeBooks.drop(5)"))
+        assertTrue(home.contains("vm.xmHomeBooks.distinctBy { it.albumId }.chunked(3)"))
     }
 }

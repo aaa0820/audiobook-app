@@ -29,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,10 +50,27 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         WebView(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // 登录页只该访问网络：关文件/content 访问，防源声明或页面
+            // 跳转到 file://、content:// 读本地文件
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            settings.allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            settings.allowUniversalAccessFromFileURLs = false
             settings.userAgentString =
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
                     "Chrome/131.0.0.0 Mobile Safari/537.36"
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest,
+                ): Boolean {
+                    val scheme = request.url.scheme?.lowercase()
+                    // 只放行 http/https；intent/file/javascript 等一律拦
+                    return scheme != "http" && scheme != "https"
+                }
+            }
             webChromeClient = WebChromeClient()
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -97,7 +113,9 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
                 Text(
                     "电脑版",
                     color = Palette.Muted, fontSize = 13.sp,
-                    modifier = Modifier.clickable { webView.loadUrl(alternate) }
+                    modifier = Modifier.clickable {
+                        if (isWebLoginUrl(alternate)) webView.loadUrl(alternate)
+                    }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
@@ -115,7 +133,7 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         vm.loginMessage?.let { msg ->
             Text(
-                msg, color = Palette.Primary, fontSize = 13.sp,
+                msg, color = Palette.PrimaryText, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             )
         }
@@ -128,7 +146,8 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         } else {
             AndroidView(
                 factory = {
-                    webView.loadUrl(login.url)
+                    // 源声明的登录地址只认 http/https，file/intent 等不加载
+                    if (isWebLoginUrl(login.url)) webView.loadUrl(login.url)
                     webView
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -136,4 +155,10 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         Spacer(Modifier.height(0.dp))
     }
+}
+
+/** 登录页只加载 http/https 地址（源声明的 login.url/alternateUrl 校验） */
+internal fun isWebLoginUrl(url: String): Boolean {
+    val clean = url.trim().lowercase()
+    return clean.startsWith("https://") || clean.startsWith("http://")
 }

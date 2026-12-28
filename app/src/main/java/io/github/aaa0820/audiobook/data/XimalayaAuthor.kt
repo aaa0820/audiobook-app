@@ -60,7 +60,7 @@ fun parseXimalayaAuthor(json: String, uid: Long): XimalayaAuthor? {
         followingCount = data.optJSONObject("followingPageInfo")?.optInt("totalCount", 0) ?: 0,
         fansCount = data.optJSONObject("fansPageInfo")?.optInt("totalCount", 0) ?: 0,
         albumCount = pub?.optInt("totalCount", albums.size) ?: albums.size,
-        albums = albums,
+        albums = albums.distinctBy { it.albumId },
     )
 }
 

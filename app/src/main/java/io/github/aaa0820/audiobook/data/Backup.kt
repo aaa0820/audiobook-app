@@ -156,6 +156,12 @@ object Backup {
         if (root.optString("format") != FORMAT) {
             throw IllegalArgumentException("不是本软件的备份文件")
         }
+        // 条数上限：异常备份塞十万条会把 Room 写爆/界面卡死
+        if ((root.optJSONArray("shelf")?.length() ?: 0) > 10_000 ||
+            (root.optJSONArray("history")?.length() ?: 0) > 10_000
+        ) {
+            throw IllegalArgumentException("备份内容过多，疑似异常文件")
+        }
         val d = PlaybackSettings()
         val s = root.optJSONObject("settings") ?: JSONObject()
         val settings = PlaybackSettings(
@@ -266,7 +272,7 @@ object Backup {
                 sourceName = o.optString("sourceName"),
                 category = o.optString("category"),
                 coverUrl = o.optString("coverUrl").ifEmpty { null },
-                coverColor = o.optLong("coverColor", 0xFFC79A4B),
+                coverColor = o.optLong("coverColor", 0xFF8A8A8A),
                 intro = cleanBookIntro(o.optString("intro")),
                 plays = o.optString("plays"),
                 playsCount = o.optLong("playsCount"),
@@ -309,7 +315,7 @@ object Backup {
                 narrator = o.optString("narrator"),
                 sourceName = o.optString("sourceName"),
                 coverUrl = o.optString("coverUrl").ifEmpty { null },
-                coverColor = o.optLong("coverColor", 0xFFC79A4B),
+                coverColor = o.optLong("coverColor", 0xFF8A8A8A),
                 chapterCount = o.optInt("chapterCount"),
                 chapterIndex = o.optInt("chapterIndex"),
                 chapterTitle = o.optString("chapterTitle"),

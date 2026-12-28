@@ -91,8 +91,8 @@ class PlayerInstantTest {
         // 文稿+字幕已去掉（2026-12-26 用户）：无入口/全屏层/字幕行
         assertTrue(!player.contains("showTranscript"))
         assertTrue(!player.contains("currentSubtitle"))
-        // 往下 14dp、字大、强调金色（同日「往下点，字大点，强调色」）：
-        // 书名 28sp 浅金、章节 17sp 同色系稍浅
+        // 往下 14dp、字大、强调灰色（同日「往下点，字大点，强调色」）：
+        // 书名 28sp 浅灰、章节 17sp 同色系稍浅
         assertTrue(player.contains("Spacer(Modifier.height(14.dp))"))
         assertTrue(player.contains("color = playerAccent(), fontSize = 28.sp"))
         assertTrue(player.contains("playerAccent().copy(alpha = 0.85f), fontSize = 17.sp"))
@@ -176,8 +176,8 @@ class PlayerInstantTest {
         assertTrue(player.contains("active = skipOn, fg = fg,"))
         // 底部功能行不用金色（2026-12-26 用户「下面的金色去掉」）：
         // 经典选中前景满色+加粗（非纯白白字、纯白深字，走 playerFg），未选中 65%，
-        // 简洁徽标同前景色，两页均无开启态小点，无金色 activeColor
-        assertTrue(!player.contains("activeColor = Palette.HomeGoldLight"))
+        // 简洁徽标同前景色，两页均无开启态小点，无灰色 activeColor
+        assertTrue(!player.contains("activeColor = Palette.AccentLight"))
         assertTrue(player.contains("if (active) playerFg() else playerFg(0.65f)"))
         assertTrue(player.contains("badge, color = fg, fontSize = 10.sp"))
         assertTrue(!player.contains("Modifier.fillMaxWidth().padding(horizontal = 33.dp)"))
@@ -187,7 +187,7 @@ class PlayerInstantTest {
         assertTrue(!player.contains("Modifier.size(4.dp).clip(CircleShape).background(Color.White)"))
         // 克制动态取色（2026-12-26 用户点醒听书几百章不变、要耐看）：
         // 背景深neutral低饱和晕染，强调色只用进度，控键图标走 playerFg
-        // （非纯白白字、纯白深字）；纯白主题关动态取色：白底+深金强调
+        // （非纯白白字、纯白深字）；纯白主题关动态取色：白底+深灰强调
         assertTrue(player.contains("val animatedBg = if (pureWhite) Color.White else dynamicBackgroundColor(baseColor)"))
         assertTrue(player.contains("val fg = playerFg()"))
         assertTrue(player.contains("val accent = if (pureWhite) playerAccent() else dynamicAccentColor(baseColor, animatedBg)"))

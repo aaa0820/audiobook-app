@@ -96,11 +96,16 @@ object AvatarImage {
 
     /** 备份恢复：把备份里的头像 JPEG 字节写回私有目录，返回新文件名 */
     fun saveBytes(context: Context, bytes: ByteArray): String? {
-        if (bytes.isEmpty()) return null
+        // 头像是 512px JPEG（几十 KB）：超 2MB/边长超 4096 视为坏备份
+        if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return null
         // 先验是真图片再落盘，坏备份不覆盖现有头像
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+            bounds.outWidth > 4096 || bounds.outHeight > 4096
+        ) {
+            return null
+        }
         return runCatching {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             val name = "avatar_${System.currentTimeMillis()}.jpg"

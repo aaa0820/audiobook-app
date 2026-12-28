@@ -13,7 +13,6 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -59,6 +58,10 @@ import io.github.aaa0820.audiobook.data.XimalayaAuthor
 import io.github.aaa0820.audiobook.data.XimalayaCategory
 import io.github.aaa0820.audiobook.data.XimalayaFavorite
 import io.github.aaa0820.audiobook.data.XimalayaSubscription
+import io.github.aaa0820.audiobook.data.XimalayaUpdateEpisode
+import io.github.aaa0820.audiobook.data.mergeXimalayaSubscriptions
+import io.github.aaa0820.audiobook.data.normalizeEpochMs
+import io.github.aaa0820.audiobook.data.startOfDayMs
 import io.github.aaa0820.audiobook.data.XIMALAYA_HOME_CATEGORIES
 import io.github.aaa0820.audiobook.data.ximalayaAlbumIdFromUrl
 import io.github.aaa0820.audiobook.data.ximalayaUidFromCookie
@@ -143,9 +146,9 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalTime
 
-/** 底栏三入口 Home/Shelf/Profile（用户 2026-12-24 定，记录统计/历史/插件都进「我的」）；
+/** 底栏四入口 Home/Subscribe/Shelf/Profile（订阅页 2026-12-28 用户「单独加个订源」单独成页）；
  *  Sources/PlaybackSettings/Level/Achievement 是「我的」子页，全屏带返回 */
-enum class Screen { Home, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog, XimalayaLogin, XimalayaList, XimalayaAuthor }
+enum class Screen { Home, Subscribe, Shelf, Profile, ProfileEdit, Search, Detail, Player, Sources, PlaybackSettings, Level, Achievement, SourceLogin, DiagLog, XimalayaLogin, XimalayaList, XimalayaAuthor }
 
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
@@ -226,12 +229,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val searchListState = LazyListState()
     val profileListState = LazyListState()
 
+    /** 直达底栏订阅页指定分区（首页订阅更新/我的订阅计数共用，不再开第二套订阅列表） */
+    fun openSubscribeTab(tabIndex: Int) {
+        subscribeTab = tabIndex
+        selectTab(Screen.Subscribe)
+        if (tabIndex == 1 && ximalayaSubscriptions.isEmpty()) {
+            refreshSubscribeUpdates(force = true)
+        }
+    }
+
     fun selectTab(target: Screen) {
         tab = target
         backStack.clear()
         suppressBackPush = true
         screen = target
         suppressBackPush = false
+        if (target == Screen.Subscribe) refreshSubscribeUpdates()
     }
 
     /**
@@ -283,7 +296,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         suppressBackPush = true
         screen = target
         suppressBackPush = false
-        if (target == Screen.Home || target == Screen.Shelf || target == Screen.Profile) {
+        if (target == Screen.Home || target == Screen.Subscribe || target == Screen.Shelf || target == Screen.Profile) {
             tab = target
         }
         return true
@@ -302,11 +315,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 历史全部行（书+天一行），统计按此汇总 */
     val history = mutableStateListOf<HistoryEntity>()
 
-    /** 历史列表展示：按书取最新一行，updatedAt 降序 */
-    val historyBooks: List<HistoryEntity>
-        get() = history.groupBy { it.bookKey }
-            .map { (_, rows) -> rows.maxBy { it.updatedAt } }
-            .sortedByDescending { it.updatedAt }
+    /** 历史列表展示：按书取最新一行，updatedAt 降序（历史变更时才重算，重组不重复分组排序） */
+    private var historyBooksCache: List<HistoryEntity> = emptyList()
+    val historyBooks: List<HistoryEntity> get() = historyBooksCache
 
     /** 删一条播放历史（该书全部集记录） */
     fun deleteHistory(bookKey: String) {
@@ -330,6 +341,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             db.historyDao().observeHistory().collect { rows ->
                 history.clear(); history.addAll(rows)
+                historyBooksCache = rows.groupBy { it.bookKey }
+                    .map { (_, r) -> r.maxBy { it.updatedAt } }
+                    .sortedByDescending { it.updatedAt }
                 rows.forEach { bookCache[it.bookKey] = it.toBook() }
                 restoreLastPlayed(rows)
             }
@@ -341,23 +355,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var account by mutableStateOf(AccountState())
         private set
 
+    // 统计缓存：历史/账号/日期不变时重组不重算（旧实现每次读都全量 map+汇总）
+    private var statsCacheKey: String? = null
+    private var growthCache: io.github.aaa0820.audiobook.data.GrowthBreakdown? = null
+    private var statsCache: io.github.aaa0820.audiobook.data.ListenStats? = null
+    private var mineCache: io.github.aaa0820.audiobook.data.MineListenStats? = null
+    private fun statsKey(): String =
+        "${history.size}|${history.maxOfOrNull { it.updatedAt } ?: 0}|" +
+            "${account.finishedEpisodes}|${account.taskBonus}|${LocalDate.now().toEpochDay()}"
+    private fun ensureStatsCache() {
+        val key = statsKey()
+        if (key == statsCacheKey) return
+        statsCacheKey = key
+        val today = LocalDate.now().toEpochDay()
+        val items = history.map { it.toHistoryItem(today) }
+        growthCache = growthOf(items, account.finishedEpisodes, account.taskBonus)
+        statsCache = listenStats(items)
+        mineCache = mineListenStats(
+            history.map { ListenRow(it.dayEpoch, it.sourceName, it.bookKey, it.title, it.listenedSec) },
+            today,
+        )
+    }
+
     /** 成长值明细与等级：按真历史/听完集数/任务奖励真算（口径见 data/Level.kt） */
-    val growth get() = growthOf(
-        history.map { it.toHistoryItem(LocalDate.now().toEpochDay()) },
-        account.finishedEpisodes, account.taskBonus,
-    )
-    val stats get() = listenStats(
-        history.map { it.toHistoryItem(LocalDate.now().toEpochDay()) },
-    )
+    val growth get() = run { ensureStatsCache(); growthCache!! }
+    val stats get() = run { ensureStatsCache(); statsCache!! }
     val tasks get() = dailyTasks(stats.todaySec, account.finishedToday, account.shelfAddedToday)
 
     /** 「我的」页统计：历史「书+天」行真算（今日/近7天/累计/按源/按书排行） */
-    val mineStats get() = mineListenStats(
-        history.map {
-            ListenRow(it.dayEpoch, it.sourceName, it.bookKey, it.title, it.listenedSec)
-        },
-        LocalDate.now().toEpochDay(),
-    )
+    val mineStats get() = run { ensureStatsCache(); mineCache!! }
 
     init {
         viewModelScope.launch {
@@ -373,8 +399,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var ximalayaBusy by mutableStateOf(false)
         private set
-    /** 订阅/收藏列表页分区：0=订阅 1=收藏 */
-    var ximalayaListTab by mutableStateOf(0)
     val ximalayaSubscriptions = mutableStateListOf<XimalayaSubscription>()
     val ximalayaFavorites = mutableStateListOf<XimalayaFavorite>()
     var ximalayaSubsHasMore by mutableStateOf(false)
@@ -393,6 +417,133 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var ximalayaFavsPage = 0
     private var ximalayaFavsMaxPage = 0
+    /** 订阅页分区：0=听更新 1=订阅（2026-12-28 用户：历史收藏书签去了） */
+    var subscribeTab by mutableStateOf(0)
+    /** 订阅页顶部筛选词（筛更新/订阅） */
+    var subscribeQuery by mutableStateOf("")
+    /** 听更新时间线：订阅专辑近 14 天新集，发布时间降序 */
+    val ximalayaUpdates = mutableStateListOf<XimalayaUpdateEpisode>()
+    var ximalayaUpdatesBusy by mutableStateOf(false)
+        private set
+    private var ximalayaUpdatesAt = 0L
+    /** 刷新中又点强制刷新：记一笔，当前轮结束立即再刷，不吞点击 */
+    private var ximalayaUpdatesForcePending = false
+    /** 作者页请求序号：慢的旧请求回来不覆盖新作者 */
+    private var ximalayaAuthorSeq = 0
+
+    /**
+     * 刷新听更新：拉订阅第一页，未听/最近更新的前 8 本并发拉最新集，
+     * 只留近 14 天（接口没给发布时间的用订阅更新时间兜底留最新 1 集）。
+     * 10 分钟内不重复拉（force 除外）；未登录清空。
+     */
+    fun refreshSubscribeUpdates(force: Boolean = false) {
+        val current = ximalayaAccount
+        if (!current.loggedIn) {
+            ximalayaUpdates.clear()
+            return
+        }
+        if (ximalayaUpdatesBusy) {
+            if (force) ximalayaUpdatesForcePending = true
+            return
+        }
+        // 空结果也走缓存：近两周没新集时每次进订阅页不再重拉 1+16 个请求
+        if (!force && System.currentTimeMillis() - ximalayaUpdatesAt < HOME_CATEGORY_CACHE_MS &&
+            ximalayaUpdatesAt > 0
+        ) return
+        ximalayaUpdatesBusy = true
+        viewModelScope.launch {
+            // 首页刚拉过订阅第一页（10 分钟内）直接复用，少 1 个请求
+            val reused = if (!force && xmHomeUpdates.isNotEmpty() &&
+                System.currentTimeMillis() - xmHomeUpdatesAt < HOME_CATEGORY_CACHE_MS
+            ) {
+                xmHomeUpdates.toList() to ximalayaSubsHasMore
+            } else {
+                withContext(Dispatchers.IO) {
+                    XimalayaApi.fetchSubscriptions(current.cookie, 1)
+                }
+            }
+            if (reused == null) {
+                ximalayaUpdatesBusy = false
+                if (force) toast("订阅更新拉取失败，检查网络或重新登录")
+                if (ximalayaUpdatesForcePending) {
+                    ximalayaUpdatesForcePending = false
+                    refreshSubscribeUpdates(force = true)
+                }
+                return@launch
+            }
+            val (subs, hasMore) = reused
+            val sorted = subs.sortedWith(
+                compareByDescending<XimalayaSubscription> { it.unreadNum > 0 }
+                    .thenByDescending { normalizeEpochMs(it.lastUpdateAt) },
+            )
+            // 与订阅列表/首页更新共用一份数据：存量行字段刷新、后续页保留，
+            // 分页状态同步（旧实现不写 hasMore/page，订阅页「加载更多」永不出现）
+            val merged = mergeXimalayaSubscriptions(ximalayaSubscriptions, sorted)
+            ximalayaSubscriptions.clear(); ximalayaSubscriptions.addAll(merged)
+            if (ximalayaSubsPage < 1) ximalayaSubsPage = 1
+            ximalayaSubsHasMore = hasMore
+            xmHomeUpdates.clear(); xmHomeUpdates.addAll(sorted)
+            xmHomeUpdatesAt = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            val windowStart = startOfDayMs(now) - 13L * 24 * 3600 * 1000
+            val candidates = sorted.filter {
+                it.unreadNum > 0 || normalizeEpochMs(it.lastUpdateAt) >= windowStart ||
+                    it.lastUpdateAt == 0L
+            }.take(8)
+            val episodes = kotlinx.coroutines.coroutineScope {
+                candidates.map { sub ->
+                    async(Dispatchers.IO) {
+                        XimalayaApi.fetchAlbumLatestEpisodes(current.cookie, sub)
+                    }
+                }.flatMap { it.await() }
+            }
+            val fresh = episodes
+                .filter { it.publishedAt >= windowStart }
+                .sortedByDescending { it.publishedAt }
+                .distinctBy { it.albumId to it.trackId }
+                .take(60)
+            ximalayaUpdates.clear()
+            if (fresh.isNotEmpty()) {
+                ximalayaUpdates.addAll(fresh)
+            } else if (candidates.isNotEmpty() && episodes.isEmpty()) {
+                // 最新集接口全失败时用订阅行最新集名兜底（点开进详情，不假播）；
+                // 接口成功但近两周确无新集时如实为空，不拿旧集冒充更新
+                ximalayaUpdates.addAll(
+                    sorted.filter { it.latestTrackTitle.isNotBlank() }.take(20).map { sub ->
+                        XimalayaUpdateEpisode(
+                            albumId = sub.albumId, trackId = 0,
+                            albumTitle = sub.title, narrator = sub.narrator,
+                            coverUrl = sub.coverUrl, intro = sub.intro,
+                            episodeTitle = sub.latestTrackTitle,
+                            publishedAt = normalizeEpochMs(sub.lastUpdateAt),
+                        )
+                    },
+                )
+            }
+            ximalayaUpdatesAt = System.currentTimeMillis()
+            ximalayaUpdatesBusy = false
+            if (ximalayaUpdatesForcePending) {
+                ximalayaUpdatesForcePending = false
+                refreshSubscribeUpdates(force = true)
+            }
+        }
+    }
+
+    /** 听更新点集播放：集下标已知直接播该集，未知进详情 */
+    fun playXimalayaUpdate(ep: XimalayaUpdateEpisode) {
+        val source = sources.firstOrNull {
+            it.pluginId == "com.rumi.ximalaya" || it.name.contains("喜马")
+        }
+        if (source == null) {
+            toast("还没装喜马拉雅源，先在插件管理导入源包")
+            return
+        }
+        val book = XimalayaSubscription(
+            albumId = ep.albumId, title = ep.albumTitle, intro = ep.intro,
+            narrator = ep.narrator, coverUrl = ep.coverUrl,
+        ).toBook(source.key, source.name)
+        if (ep.chapterIndex >= 0) playBook(book, ep.chapterIndex, 0) else openDetail(book)
+    }
 
     // 必须在上面字段声明之后再订阅：viewModelScope 是 Main.immediate，
     // init 里 launch 会在构造期立即执行，字段还没赋值就是 null，
@@ -462,6 +613,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val cookies = pairs.map { (name, value) ->
                     okhttp3.Cookie.Builder().name(name).value(value)
                         .domain("ximalaya.com").path("/")
+                        // 登录 Cookie 只走 https，明文请求不带（防降级泄露）
+                        .secure()
                         .expiresAt(System.currentTimeMillis() + 180L * 24 * 3600 * 1000)
                         .build()
                 }
@@ -505,66 +658,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logoutXimalaya() {
         ximalayaAccount = XimalayaAccount()
+        // 账号相关状态全清：旧实现只清订阅/收藏，首页订阅更新与听更新
+        // 时间线还留着上一账号的数据，退出后仍可见
         ximalayaSubscriptions.clear()
         ximalayaFavorites.clear()
+        ximalayaUpdates.clear()
+        xmHomeUpdates.clear()
+        ximalayaAuthor = null
+        ximalayaAuthorError = null
+        ximalayaAuthorLoading = false
+        ximalayaAuthorSeq++
+        ximalayaSubsHasMore = false
+        ximalayaSubsPage = 0
+        ximalayaFavsPage = 0
+        ximalayaFavsMaxPage = 0
+        ximalayaSubCheckedAlbum = 0
+        ximalayaSubBusyAlbum = null
+        ximalayaUpdatesAt = 0
+        xmHomeUpdatesAt = 0
+        ximalayaMessage = null
         viewModelScope.launch { ximalayaStore.clear() }
+        // 同步给喜马源的 Cookie 与 WebView 登录态一并清，
+        // 否则源仍带旧账号、再进登录页会被旧 token 自动登回
+        runCatching { SourceData.clearCookiesFor(listOf("ximalaya.com")) }
+        runCatching {
+            android.webkit.CookieManager.getInstance()
+                .removeAllCookies(null)
+        }
         toast("已退出喜马拉雅登录")
     }
 
-    /** 打开订阅/收藏列表并拉第一页 */
-    fun openXimalayaList(tab: Int) {
-        ximalayaListTab = tab
+    /** 打开收藏列表并拉第一页（订阅已统一到底栏订阅页，不再双入口） */
+    fun openXimalayaFavorites() {
         screen = Screen.XimalayaList
         loadXimalayaList(reset = true)
     }
 
+    /** 底栏订阅页「订阅」分区加载下一页 */
+    fun loadMoreXimalayaSubscriptions() {
+        val current = ximalayaAccount
+        if (!current.loggedIn || ximalayaBusy || !ximalayaSubsHasMore) return
+        ximalayaBusy = true
+        viewModelScope.launch {
+            val page = ximalayaSubsPage + 1
+            val result = withContext(Dispatchers.IO) {
+                XimalayaApi.fetchSubscriptions(current.cookie, page)
+            }
+            if (result == null) {
+                toast("订阅列表拉取失败，检查网络或重新登录")
+            } else {
+                val merged = mergeXimalayaSubscriptions(ximalayaSubscriptions, result.first)
+                ximalayaSubscriptions.clear(); ximalayaSubscriptions.addAll(merged)
+                ximalayaSubsPage = page
+                ximalayaSubsHasMore = result.second
+            }
+            ximalayaBusy = false
+        }
+    }
+
+    /** 收藏列表分页（订阅分区已并入底栏订阅页，此页只剩收藏） */
     fun loadXimalayaList(reset: Boolean) {
         val current = ximalayaAccount
         if (!current.loggedIn || ximalayaBusy) return
         ximalayaBusy = true
         viewModelScope.launch {
-            if (ximalayaListTab == 0) {
-                val page = if (reset) 1 else ximalayaSubsPage + 1
-                val result = withContext(Dispatchers.IO) {
-                    XimalayaApi.fetchSubscriptions(current.cookie, page)
-                }
-                if (result == null) {
-                    toast("订阅列表拉取失败，检查网络或重新登录")
-                } else {
-                    if (reset) ximalayaSubscriptions.clear()
-                    val known = ximalayaSubscriptions.map { it.albumId }.toSet()
-                    ximalayaSubscriptions.addAll(result.first.filter { it.albumId !in known })
-                    ximalayaSubsPage = page
-                    ximalayaSubsHasMore = result.second
-                    if (reset) {
-                        saveXimalaya(
-                            ximalayaAccount.copy(
-                                subscriptionCount = maxOf(
-                                    ximalayaAccount.subscriptionCount,
-                                    ximalayaSubscriptions.size,
-                                ),
-                            ),
-                        )
-                    }
-                }
+            val page = if (reset) 1 else ximalayaFavsPage + 1
+            if (!reset && ximalayaFavsMaxPage in 1 until page) {
+                ximalayaBusy = false
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                XimalayaApi.fetchFavorites(current.cookie, page)
+            }
+            if (result == null) {
+                toast("收藏列表拉取失败，检查网络或重新登录")
             } else {
-                val page = if (reset) 1 else ximalayaFavsPage + 1
-                if (!reset && ximalayaFavsMaxPage in 1 until page) {
-                    ximalayaBusy = false
-                    return@launch
-                }
-                val result = withContext(Dispatchers.IO) {
-                    XimalayaApi.fetchFavorites(current.cookie, page)
-                }
-                if (result == null) {
-                    toast("收藏列表拉取失败，检查网络或重新登录")
-                } else {
-                    if (reset) ximalayaFavorites.clear()
-                    val known = ximalayaFavorites.map { it.trackId }.toSet()
-                    ximalayaFavorites.addAll(result.first.filter { it.trackId !in known })
-                    ximalayaFavsPage = page
-                    ximalayaFavsMaxPage = result.second
-                }
+                if (reset) ximalayaFavorites.clear()
+                val known = ximalayaFavorites.map { it.trackId }.toSet()
+                ximalayaFavorites.addAll(result.first.filter { it.trackId !in known })
+                ximalayaFavsPage = page
+                ximalayaFavsMaxPage = result.second
             }
             ximalayaBusy = false
         }
@@ -582,6 +755,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (ok) {
                 ximalayaSubscriptions.removeAll { it.albumId == sub.albumId }
+                xmHomeUpdates.removeAll { it.albumId == sub.albumId }
+                ximalayaUpdates.removeAll { it.albumId == sub.albumId }
                 saveXimalaya(
                     ximalayaAccount.copy(
                         subscriptionCount = (ximalayaAccount.subscriptionCount - 1)
@@ -635,8 +810,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val result = withContext(Dispatchers.IO) {
                     XimalayaApi.fetchSubscriptions(current.cookie, page)
                 } ?: break
-                val known = ximalayaSubscriptions.map { it.albumId }.toSet()
-                ximalayaSubscriptions.addAll(result.first.filter { it.albumId !in known })
+                val merged = mergeXimalayaSubscriptions(ximalayaSubscriptions, result.first)
+                ximalayaSubscriptions.clear(); ximalayaSubscriptions.addAll(merged)
                 if (result.first.any { it.albumId == albumId } || !result.second) break
                 page++
             }
@@ -731,6 +906,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun openXimalayaAuthor(book: Book) {
         val albumId = ximalayaAlbumId(book) ?: return
+        val seq = ++ximalayaAuthorSeq
         ximalayaAuthor = null
         ximalayaAuthorError = null
         ximalayaAuthorLoading = true
@@ -743,6 +919,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val author = if (uid > 0) {
                 withContext(Dispatchers.IO) { XimalayaApi.fetchAuthor(cookie, uid) }
             } else null
+            if (seq != ximalayaAuthorSeq) return@launch
             ximalayaAuthorLoading = false
             if (author == null) {
                 ximalayaAuthorError = "作者页拉取失败，检查网络再试"
@@ -1105,6 +1282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cacheUsageBytes = withContext(Dispatchers.IO) { prefetchManager.clearCache() }
             prefetchStates.clear()
             downloadedStates.clear()
+            manualDownloadKeys.clear()
         }
     }
 
@@ -1138,9 +1316,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val text = getApplication<Application>().contentResolver
-                        .openInputStream(uri)?.bufferedReader()?.readText()
+                    val input = getApplication<Application>().contentResolver
+                        .openInputStream(uri)
                         ?: throw IllegalArgumentException("读不到文件")
+                    val text = String(
+                        readBoundedBytes(input, 16 * 1024 * 1024, "备份文件过大，不像本软件的备份"),
+                        Charsets.UTF_8,
+                    )
                     Backup.decode(text)
                 }
             }
@@ -1634,8 +1816,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val app = getApplication<Application>()
-                    val bytes = app.contentResolver.openInputStream(uri)?.readBytes()
+                    val input = app.contentResolver.openInputStream(uri)
                         ?: throw IllegalArgumentException("读不到文件")
+                    val bytes = readBoundedBytes(
+                        input, 32 * 1024 * 1024, "插件包过大，不像 .yqp 文件",
+                    )
                     val parsed = YqpParser.parse(bytes)
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
                         .joinToString("") { "%02x".format(it) }.take(24)
@@ -1829,6 +2014,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             msg.contains("404") -> "找不到内容（404），链接可能已失效"
             else -> "请求失败，检查网络或链接后重试"
         }
+    }
+
+    /**
+     * 有界读流：超过 [maxBytes] 立即抛中文错，不全量读入内存
+     * （导入文件/备份/封面共用，防异常大文件撑爆）。
+     */
+    private fun readBoundedBytes(
+        input: java.io.InputStream,
+        maxBytes: Int,
+        tooLargeMessage: String,
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        input.use {
+            while (true) {
+                val read = it.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > maxBytes) {
+                    throw IllegalStateException(tooLargeMessage)
+                }
+            }
+        }
+        return out.toByteArray()
     }
 
     /**
@@ -2150,11 +2359,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importMusicFreeFile(uri: Uri) {
         runPluginTask("正在读取文件…") {
             val app = getApplication<Application>()
-            val bytes = app.contentResolver.openInputStream(uri)?.readBytes()
+            val input = app.contentResolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("读不到文件")
-            if (bytes.size > 4 * 1024 * 1024) {
-                throw IllegalStateException("文件太大，不像插件文件")
-            }
+            val bytes = readBoundedBytes(
+                input, 4 * 1024 * 1024, "文件太大，不像插件文件",
+            )
             val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
             when (sniffPluginFile(displayNameOf(uri), bytes)) {
                 PluginFileKind.SubscriptionJson -> {
@@ -2370,6 +2579,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 cookies += okhttp3.Cookie.Builder()
                                     .name(name).value(value)
                                     .domain(host).path("/")
+                                    .apply {
+                                        // https 登录页提取的 Cookie 只走 https，
+                                        // 不随明文源请求外发；http 登录页保持原样
+                                        if (login.url.startsWith("https://")) secure()
+                                    }
                                     .expiresAt(System.currentTimeMillis() + 180L * 24 * 3600 * 1000)
                                     .build()
                             }
@@ -2861,8 +3075,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             xmHomeUpdates.clear()
             return
         }
-        if (!force && System.currentTimeMillis() - xmHomeUpdatesAt < HOME_CATEGORY_CACHE_MS &&
-            xmHomeUpdates.isNotEmpty()
+        if (!force && xmHomeUpdatesAt > 0 &&
+            System.currentTimeMillis() - xmHomeUpdatesAt < HOME_CATEGORY_CACHE_MS
         ) return
         xmHomeUpdatesAt = System.currentTimeMillis()
         viewModelScope.launch {
@@ -2874,9 +3088,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .thenByDescending { it.lastUpdateAt },
             )
             xmHomeUpdates.clear(); xmHomeUpdates.addAll(sorted)
-            // 与订阅列表共用一份数据，详情订阅状态判定不重复拉
-            val known = ximalayaSubscriptions.map { it.albumId }.toSet()
-            ximalayaSubscriptions.addAll(sorted.filter { it.albumId !in known })
+            // 与订阅列表共用一份数据，详情订阅状态判定不重复拉；存量行字段刷新
+            val merged = mergeXimalayaSubscriptions(ximalayaSubscriptions, sorted)
+            ximalayaSubscriptions.clear(); ximalayaSubscriptions.addAll(merged)
+            if (ximalayaSubsPage < 1) ximalayaSubsPage = 1
+            ximalayaSubsHasMore = result.second
         }
     }
 
@@ -3402,7 +3618,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!response.isSuccessful) return null
             val body = response.body ?: return null
             if (body.contentLength() > 4L * 1024 * 1024) return null
-            body.bytes().takeIf { it.size <= 4 * 1024 * 1024 }
+            // 有界读：chunked 无 Content-Length 的大图也不全量读入
+            readBoundedBytes(body.byteStream(), 4 * 1024 * 1024, "封面过大")
         }
     }.getOrNull()
 
@@ -3417,7 +3634,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             timeout().timeout(5, java.util.concurrent.TimeUnit.SECONDS)
         }.execute().use { response ->
             if (!response.isSuccessful) return null
-            val bytes = response.body?.bytes() ?: return null
+            val body = response.body ?: return null
+            // 服务器忽略 Range 时只读前 1MB 截断（bounds 头在前面），
+            // 不把整图读入内存
+            val bytes = body.byteStream().use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                while (out.size() < 1024 * 1024) {
+                    val read = input.read(
+                        buffer, 0,
+                        minOf(buffer.size, 1024 * 1024 - out.size()),
+                    )
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
             decodeImageBounds(bytes)
         }
     }.getOrNull()
@@ -3551,11 +3783,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 others.map { source ->
                     async {
                         countPaidCall(source)
-                        val books = runCatching {
+                        val books = try {
                             kotlinx.coroutines.withTimeoutOrNull(30_000) {
                                 engine.search(source, cleanBookTitle(book.title), 1)
                             }
-                        }.getOrNull().orEmpty()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            null
+                        }.orEmpty()
                         matchSameBook(books, book)?.let {
                             DetailSwitchCandidate(source.key, source.name, it, source.paid)
                         }
@@ -3613,16 +3849,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailSwitchError = null
         detailSwitchJob?.cancel()
         detailSwitchJob = viewModelScope.launch {
-            val result = runCatching {
+            val result = try {
                 val (fullBook, chapters, desc) = fetchDetail(candidate.book)
                 require(chapters.isNotEmpty()) { "新源这本书还没有章节" }
                 val matched = matchChapterIndex(
                     chapters, resumeTitle, resumeIndex, originalCount,
                 ).takeIf { it >= 0 }
                     ?: resumeIndex.coerceIn(0, chapters.lastIndex)
-                Triple(fullBook, chapters, desc) to matched
+                Result.success(Triple(fullBook, chapters, desc) to matched)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
             }
             detailSwitchingKey = null
+            if (detailBook?.id != original.id) return@launch
             result.onSuccess { (detail, matched) ->
                 val (fullBook, chapters, desc) = detail
                 // 只换音频来源不换封面（同自动换源口径），源名显示新源
@@ -3676,8 +3917,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
-                if (isCurrent) {
-                    if (wasPlaying) {
+                // 拉目录期间用户可能已暂停/切书：以此刻状态为准，
+                // 不许按发起时的 wasPlaying 把已暂停的播放顶起来
+                if (isCurrent && playerBook?.id == original.id &&
+                    player.chapterIndex == resumeIndex
+                ) {
+                    if (wasPlaying && player.playing) {
                         // 同集断点续播新源，不跳播放页
                         launchPlay {
                             startChapter(switched, chapters, matched, resumePos)
@@ -4116,6 +4361,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     io.github.aaa0820.audiobook.player.DiagLog.log("introGuard done target=$introGuardTargetSec " +
                             "attempts=$introGuardResumeAttempts",
                     )
+                    if (PlaybackService.introGuardTargetSec == introGuardTargetSec) {
+                        PlaybackService.disarmIntroGuard()
+                    }
                     introGuardKey = null
                     introGuardTargetSec = 0
                     introGuardResumeAttempts = 0
@@ -4137,6 +4385,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     io.github.aaa0820.audiobook.player.DiagLog.log("introGuard giveUp target=$introGuardTargetSec " +
                             "attempts=$introGuardResumeAttempts elapsedMs=$elapsedMs",
                     )
+                    if (PlaybackService.introGuardTargetSec == introGuardTargetSec) {
+                        PlaybackService.disarmIntroGuard()
+                    }
                     introGuardKey = null
                     introGuardTargetSec = 0
                     introGuardResumeAttempts = 0
@@ -4205,7 +4456,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 待落盘的实际收听秒数（每秒 tick 累加，flush 时写历史） */
     private var pendingListenedSec = 0
     private var ticksSinceFlush = 0
+    /** 进度落盘串行锁：并发 flush 的读改写会互相覆盖 listenedSec/位置 */
+    private val flushMutex = kotlinx.coroutines.sync.Mutex()
     private var ensureChaptersJob: Job? = null
+    /** 本 VM 注册的服务回调引用：onCleared 只注销自己的，不误清新 VM 的 */
+    private var chapterJumpHandlerRef: ((Int) -> Unit)? = null
+    private var endedHandlerRef: ((String) -> Boolean)? = null
 
     /**
      * 播放列表为空时补拉目录（重启恢复断点/UI 重建认领服务媒体后
@@ -4276,11 +4532,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        controller.onPlayerEvent = { _, _, _, state, error ->
+        controller.onPlayerEvent = { _, _, _, state, error, eventMediaId ->
             maybeApplyPendingIntroSeek()
             if (state == Player.STATE_BUFFERING) scheduleBufferingSpinner()
             else clearBufferingSpinner()
             when {
+                error != null && eventMediaId != null &&
+                    mediaKeyLoaded != null && eventMediaId != mediaKeyLoaded -> {
+                    // 旧集迟到错误：不许归到新集头上触发重试/换源
+                    io.github.aaa0820.audiobook.player.DiagLog.log(
+                        "staleError ignored event=$eventMediaId loaded=$mediaKeyLoaded",
+                    )
+                }
+                error != null && playerLoading && eventMediaId != mediaKeyLoaded -> {
+                    // 新集装载中（mediaKeyLoaded 已清）的错误只能是旧媒体
+                    // 或同集重复报错，等装载结果，不提前换源
+                    io.github.aaa0820.audiobook.player.DiagLog.log(
+                        "loadingError ignored event=$eventMediaId loaded=$mediaKeyLoaded",
+                    )
+                }
                 error != null -> {
                     player = player.copy(playing = false)
                     val errBook = playerBook
@@ -4354,6 +4624,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 controller.playWhenReady && !player.playing && !playerLoading &&
                     mediaKeyLoaded != null &&
+                    controller.currentMediaId == mediaKeyLoaded &&
                     state != Player.STATE_ENDED -> {
                     // 通知栏/耳机等外部恢复播放同步回 UI（图标翻暂停态）
                     player = player.copy(playing = true)
@@ -4362,6 +4633,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 通知栏/锁屏/耳机上下集：服务自定义命令回调到这里解析同集直链
         PlaybackService.chapterJumpHandler = { delta -> jumpChapter(delta) }
+        chapterJumpHandlerRef = PlaybackService.chapterJumpHandler
         // 服务先接 ENDED 后交回界面：本集归界面管就接下（推进中/加载中
         // 也算接，tick 兜底会补），服务不抢；VM 被清时 onCleared 注销，
         // 服务凭队列快照兜底连播
@@ -4373,6 +4645,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
         }
+        endedHandlerRef = PlaybackQueueBridge.endedHandler
         // 连上服务先认领已装载媒体（UI 重建时服务可能还在播）
         viewModelScope.launch {
             controller.connected.collect { if (it) reconcileServicePlayback() }
@@ -4504,6 +4777,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         miniClosedByUser = false
         bookCache[book.id] = book
         if (childLockedNow()) {
+            // 先停正在播的旧书并按旧书落盘，再切到点的书，
+            // 否则 tick 守卫会把旧集位置写进新书进度
+            if (player.playing || playerLoading) {
+                cancelPendingIntroSeek()
+                playJob?.cancel()
+                controller.pause()
+                flushProgress()
+                player = player.copy(playing = false)
+                advancing = false
+            }
             playerBook = book
             playerLoading = false
             playerError = childLockText()
@@ -4527,6 +4810,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 positionSec.coerceAtLeast(0)
             }
             clearBufferingSpinner()
+            cancelPendingIntroSeek()
             endedHandledKey = null
             // 快路径也要补目录：认领服务媒体后章节可能还没回来
             if (!chapters.isNullOrEmpty() && playerChapters.size < chapters.size) {
@@ -4633,6 +4917,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         introNotice: Boolean = false,
         introSkip: Boolean = false,
     ) {
+        // 已被切集/暂停取消的旧任务：即使上游 runCatching 吞了
+        // CancellationException 进到这里，也不许改状态/装载旧集
+        currentCoroutineContext().ensureActive()
         val generation = playGeneration
         // 所有起播路径（点集/上下集/自动连播/换源重试）的共同入口：
         // 封面借搜先让路，起播后在下面补触发延迟跑
@@ -4710,6 +4997,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: throw IllegalStateException("拿不到这一集的播放地址，源可能已失效或需要登录")
         // 取址期间用户又切了集：本任务已作废，不许把旧集装进播放器覆盖新集
         if (generation != playGeneration) return
+        currentCoroutineContext().ensureActive()
         // 跳片头不带位置冷启动：0 秒静音起播，出声后再 seek 落点
         // （maybeApplyPendingIntroSeek），防未缓冲区间卡死不出声。
         // 续播位置（非跳片头）保持带位置装载，断点续播不回退到头。
@@ -4802,6 +5090,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         controller.stop()
         PlaybackQueueBridge.clear()
         mediaKeyLoaded = null
+        playerLoading = false
+        advancing = false
+        clearBufferingSpinner()
         player = player.copy(playing = false)
         playerBook = null
         playerChapterTitle = ""
@@ -4863,11 +5154,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     async {
                         switchTriedSources.add(source.key)
                         countPaidCall(source)
-                        val books = runCatching {
+                        val books = try {
                             kotlinx.coroutines.withTimeoutOrNull(30_000) {
                                 engine.search(source, book.title, 1)
                             }
-                        }.getOrNull().orEmpty()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            null
+                        }.orEmpty()
                         matchSameBook(books, book)?.let {
                             SwitchCandidate(source.key, source.name, it)
                         }
@@ -4877,7 +5172,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (switchForKey != contextKey) { switchingSource = false; return@launch }
             var switched = false
             for (candidate in found) {
-                val ok = runCatching {
+                currentCoroutineContext().ensureActive()
+                val ok = try {
                     val (fullBook, chapters, _) = fetchDetail(candidate.book)
                     val idx = matchChapterIndex(
                         chapters, failedTitle, failedIndex, failedCount,
@@ -4889,7 +5185,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         chapters, idx, resumePos,
                     )
                     true
-                }.getOrDefault(false)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    false
+                }
                 if (ok) {
                     switched = true
                     showSkipNotice("已换到「${candidate.sourceName}」继续播放") {
@@ -4898,6 +5198,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     break
                 }
             }
+            // 已被用户切集取消：不许把原书状态恢复覆盖新集
+            currentCoroutineContext().ensureActive()
             switchingSource = false
             playerLoading = false
             if (!switched) {
@@ -4935,6 +5237,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playJob?.cancel()
             switchJob?.cancel(); switchingSource = false
             playerLoading = false
+            advancing = false
             clearBufferingSpinner()
             player = player.copy(playing = false)
             controller.pause()
@@ -5061,7 +5364,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sleepMinutes = minutes, sleepRemainSec = minutes * 60,
             sleepEpisodes = 0, volume = 1f,
         )
-        controller.setVolume(1f)
+        if (pendingIntroSeekSec == 0 && pendingVolumeRestoreSec == 0) {
+            controller.setVolume(1f)
+        }
     }
 
     /** 定时按集数：播完 N 集停（N=1 即播完本集）；与分钟定时互斥，0=关闭 */
@@ -5070,7 +5375,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sleepEpisodes = episodes.coerceAtLeast(0),
             sleepMinutes = 0, sleepRemainSec = 0, volume = 1f,
         )
-        controller.setVolume(1f)
+        if (pendingIntroSeekSec == 0 && pendingVolumeRestoreSec == 0) {
+            controller.setVolume(1f)
+        }
         publishQueueSnapshot()
     }
 
@@ -5145,6 +5452,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (controller.playbackState == Player.STATE_ENDED) {
                         player = player.copy(playing = false, sleepEpisodes = 0)
                         controller.pause()
+                        PlaybackService.notifyAdvanceStopped()
                         showSkipNotice("目录刷新失败，已停在本集，点下一集重试") {
                             endRefreshKey = null
                             endRefreshAttempts.remove(key)
@@ -5167,6 +5475,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (controller.playbackState == Player.STATE_ENDED) {
                     player = player.copy(playing = false, sleepEpisodes = 0)
                     controller.pause()
+                    PlaybackService.notifyAdvanceStopped()
                     showSkipNotice("已是最后一集（共${chapters.size}集）") { togglePlay() }
                 } else {
                     player = player.copy(playing = controller.playWhenReady)
@@ -5203,6 +5512,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             player = player.copy(playing = false)
             controller.pause()
             flushProgress()
+            PlaybackService.notifyAdvanceStopped()
             showSkipNotice("定时到，已播完本集停下") { togglePlay() }
             return
         }
@@ -5240,6 +5550,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             player = player.copy(playing = false, sleepEpisodes = 0)
             controller.pause()
             flushProgress()
+            PlaybackService.notifyAdvanceStopped()
             showSkipNotice("已是最后一集（共${chapters.size}集）") { togglePlay() }
         }
     }
@@ -5278,6 +5589,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ticksSinceFlush = 0
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
+            flushMutex.lock()
+            try {
             db.shelfDao().get(book.coverKey)?.let { existing ->
                 db.shelfDao().upsert(
                     existing.copy(
@@ -5319,6 +5632,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         updatedAt = now,
                     ),
                 )
+            }
+            } finally {
+                flushMutex.unlock()
             }
         }
     }
@@ -5477,7 +5793,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     1f
                 }
                 player = player.copy(sleepRemainSec = remain, volume = vol)
-                controller.setVolume(vol)
+                // 跳片头静音期不许淡出音量把片头放出来
+                if (pendingIntroSeekSec == 0 && pendingVolumeRestoreSec == 0) {
+                    controller.setVolume(vol)
+                }
             }
 
             // 到片尾起点自动下一集（撤销过本集片尾则不再跳）
@@ -5713,21 +6032,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         prefetchManager.cachedAudio(book.id, idx, settings.audioQuality)
                     }
                 } else {
-                    runCatching {
+                    try {
                         withContext(JsPriority.Low) { chapterAudioProvider(book.id, idx) }
-                    }.getOrNull()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        null
+                    }
                 }
             }
             val result = if (chapters.size >= 2) {
-                runCatching {
+                try {
                     skipAnalyzer.analyze(chapters) { partial ->
                         // 两集先锁定：第二集开始前就能跳，不等第三集验证
                         lockSkipDetection(book.id, partial)
                     }
-                }.getOrNull()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    null
+                }
             } else {
                 null
             }
+            currentCoroutineContext().ensureActive()
             if (playerBook?.id != book.id) return@launch
             if (result?.usable == true) {
                 lockSkipDetection(book.id, result)
@@ -5884,16 +6212,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         manualDownloadKeys.add(key)
         downloadedStates[key] = PrefetchState(PrefetchStatus.Downloading, 0f)
+        val quality = settings.audioQuality
         viewModelScope.launch {
             val audio = runCatching {
                 resolveChapterAudio(book.id, chapter.index)
             }.getOrNull()
+            // 取址期间用户已取消下载/清缓存：不许把下载复活
+            if (key !in manualDownloadKeys) return@launch
             if (audio == null) {
                 downloadedStates[key] = PrefetchState(PrefetchStatus.Failed)
                 downloadMessage = "下载失败：拿不到播放地址，源可能已失效"
                 return@launch
             }
-            prefetchManager.downloadChapter(book.id, chapter.index, audio, settings.audioQuality)
+            prefetchManager.downloadChapter(book.id, chapter.index, audio, quality)
         }
     }
 
@@ -5967,9 +6298,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        PlaybackService.chapterJumpHandler = null
+        if (PlaybackService.chapterJumpHandler === chapterJumpHandlerRef) {
+            PlaybackService.chapterJumpHandler = null
+        }
         // 界面没人接 ENDED 了：注销接管回调，服务凭队列快照兜底连播
-        PlaybackQueueBridge.endedHandler = null
+        // （只注销自己注册的：新 VM 已注册时旧 VM 清除不许误清）
+        if (PlaybackQueueBridge.endedHandler === endedHandlerRef) {
+            PlaybackQueueBridge.endedHandler = null
+        }
         flushProgress()
         runCatching { getApplication<Application>().unregisterReceiver(noisyReceiver) }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)

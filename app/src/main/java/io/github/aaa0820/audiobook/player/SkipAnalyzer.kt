@@ -59,6 +59,9 @@ class SkipAnalyzer(
                     }.getOrNull()?.let { Fingerprint.fromPcm(it.samples, it.sampleRate) }
                 }
                 val tail = async {
+                    // 时长未知无法定位集尾：不拿开头窗口冒充片尾分析，
+                    // 否则片头共同段可能被误锁成片尾秒数
+                    if (ep.durationSec <= 0) return@async null
                     val tailStart = (ep.durationSec - Fingerprint.WINDOW_SEC).coerceAtLeast(0)
                     runCatching {
                         extractor.extract(ep.url, ep.headers, tailStart, Fingerprint.WINDOW_SEC)

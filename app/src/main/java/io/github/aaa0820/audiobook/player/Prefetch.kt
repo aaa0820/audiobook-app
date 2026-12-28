@@ -68,6 +68,7 @@ class MutableLruEvictor(maxBytes: Long) : CacheEvictor {
         var d = a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp)
         if (d == 0) d = a.key.compareTo(b.key)
         if (d == 0) d = a.position.compareTo(b.position)
+        if (d == 0) d = a.length.compareTo(b.length)
         d
     }
     private var currentSize = 0L
@@ -100,20 +101,30 @@ class MutableLruEvictor(maxBytes: Long) : CacheEvictor {
         evict(cache, if (length > 0) length else 0L)
     }
 
-    /** 改上限；调小时立刻按 LRU 清掉超出部分，不等下次写入 */
-    @Synchronized
+    /**
+     * 改上限；调小时按 LRU 清掉超出部分，不等下次写入。
+     * 修剪是文件删除，调用方多在主线程（设置收集/改设置），
+     * 故上限立即生效、删除动作丢后台串行执行，不顿主线程。
+     */
     fun setMaxBytes(bytes: Long) {
-        maxBytes = bytes
-        cache?.let { evict(it, 0L) }
+        synchronized(this) { maxBytes = bytes }
+        val c = synchronized(this) { cache } ?: return
+        trimExecutor.execute { synchronized(this) { evict(c, 0L) } }
     }
 
     private fun evict(cache: Cache, requiredSpace: Long) {
-        while (currentSize + requiredSpace > maxBytes && spans.isNotEmpty()) {
-            // removeSpan 会回调 onSpanRemoved 更新 currentSize/spans；
-            // 被锁定的 span 删不掉（大小不变）时停下，下次写入再试，不死循环
-            val before = currentSize
-            cache.removeSpan(spans.first())
-            if (currentSize >= before) break
+        // removeSpan 会回调 onSpanRemoved 更新 currentSize/spans；
+        // 被锁定的 span（正在播）删不掉时跳过它继续淘汰后面的，
+        // 原先一遇锁定就停，缓存可长期超上限
+        for (span in spans.toList()) {
+            if (currentSize + requiredSpace <= maxBytes) break
+            runCatching { cache.removeSpan(span) }
+        }
+    }
+
+    private companion object {
+        val trimExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "cache-trim").apply { isDaemon = true }
         }
     }
 }
@@ -199,7 +210,7 @@ object PrefetchCache {
                     ?: headersByHost[request.url.host]
                 // 登录 Cookie：applyTo 含 audio 的源，音频请求对匹配域名带 Cookie
                 val cookie = io.github.aaa0820.audiobook.data.SourceData
-                    .audioCookieHeader(request.url.host)
+                    .audioCookieHeader(request.url.host).takeIf { request.url.isHttps }
                 if (headers.isNullOrEmpty() && cookie == null) {
                     chain.proceed(request)
                 } else {
@@ -345,7 +356,11 @@ data class ResolvedAudio(
 class PrefetchManager(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var scheduleJob: Job? = null
-    private val resolved = ConcurrentHashMap<String, ResolvedAudio>()
+    // 地址表进程内共享：界面与服务各有一个 PrefetchManager 实例，
+    // 原先各存一份、落盘文件后写覆盖先写，服务兜底连播时读到的是
+    // 自己那份旧快照（界面刚预解析的下一集地址看不见，兜底白等重试）
+    private val resolved: ConcurrentHashMap<String, ResolvedAudio>
+        get() = sharedResolved
     /**
      * 已解析地址落盘（filesDir/resolved-audio.json，上限 300 条）：
      * 原先只在内存，进程被杀/重启后地址全丢——音频明明在 SimpleCache 里，
@@ -355,10 +370,15 @@ class PrefetchManager(private val context: Context) {
      * 旧地址只在全/部分缓冲命中时作上游续拉用，失效有重试兜底。
      */
     private val resolvedFile = File(context.filesDir, "resolved-audio.json")
-    @Volatile private var resolvedLoaded = false
+    private var resolvedLoaded: Boolean
+        get() = sharedResolvedLoaded
+        set(value) { sharedResolvedLoaded = value }
 
-    @Synchronized
     private fun ensureResolvedLoaded() {
+        if (resolvedLoaded) return
+        // 锁共享表而非实例：两个 Manager 并发首读时后到者等读完，
+        // 不许看到 loaded=true 却读到半空表
+        synchronized(sharedResolved) {
         if (resolvedLoaded) return
         resolvedLoaded = true
         runCatching {
@@ -392,13 +412,19 @@ class PrefetchManager(private val context: Context) {
                 PrefetchCache.registerHeaders(url, headers)
             }
         }
+        }
     }
 
     private fun persistResolved() {
-        val snapshot = resolved.entries
-            .sortedByDescending { it.value.resolvedAtMs }
-            .take(RESOLVED_DISK_MAX_ENTRIES)
-        scope.launch {
+        // 串行落盘 + 执行时取快照 + 合并排队：原先每次 put 都 launch
+        // 并发 writeText 同一文件，互相截断成坏 JSON、旧快照覆盖新地址；
+        // clearCache 删文件后排队中的旧写还会把地址表复活
+        if (!persistQueued.compareAndSet(false, true)) return
+        persistExecutor.execute {
+            persistQueued.set(false)
+            val snapshot = resolved.entries
+                .sortedByDescending { it.value.resolvedAtMs }
+                .take(RESOLVED_DISK_MAX_ENTRIES)
             runCatching {
                 val arr = JSONArray()
                 snapshot.forEach { (key, r) ->
@@ -418,15 +444,32 @@ class PrefetchManager(private val context: Context) {
                             ),
                     )
                 }
-                resolvedFile.writeText(arr.toString())
+                // 原子写：先写临时文件再改名，进程被杀不留半截 JSON
+                val tmp = File(resolvedFile.parentFile, resolvedFile.name + ".tmp")
+                tmp.writeText(arr.toString())
+                if (!tmp.renameTo(resolvedFile)) {
+                    resolvedFile.writeText(arr.toString())
+                    tmp.delete()
+                }
             }
         }
+    }
+
+    /** 清地址表落盘：与 persist 同队列串行，删在旧写之后、新写之前 */
+    private fun persistResolvedDelete() {
+        persistExecutor.execute { runCatching { resolvedFile.delete() } }
     }
 
     /** 登记地址统一入口：内存+落盘+请求头注册，三处不漏 */
     private fun putResolved(key: String, audio: ChapterAudio) {
         ensureResolvedLoaded()
         resolved[key] = ResolvedAudio(audio, System.currentTimeMillis())
+        // 内存表与落盘同上限：原先内存无上限，长会话逐集累积不释放
+        if (resolved.size > RESOLVED_DISK_MAX_ENTRIES) {
+            resolved.entries.sortedBy { it.value.resolvedAtMs }
+                .take(resolved.size - RESOLVED_DISK_MAX_ENTRIES)
+                .forEach { resolved.remove(it.key) }
+        }
         PrefetchCache.registerHeaders(audio.url, audio.headers)
         persistResolved()
     }
@@ -436,6 +479,22 @@ class PrefetchManager(private val context: Context) {
 
     /** 状态回调（UI 层镜像到 Compose state）：key=bookId:chapterIndex */
     var onStateChanged: ((String, PrefetchState?) -> Unit)? = null
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * 状态回调统一切主线程：下载监听/预取协程在后台线程触发，
+     * UI 侧回调里改 Compose state 与普通集合（manualDownloadKeys），
+     * 后台直改与主线程读写竞态。
+     */
+    private fun emitState(key: String, state: PrefetchState?) {
+        val cb = onStateChanged ?: return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            cb(key, state)
+        } else {
+            mainHandler.post { cb(key, state) }
+        }
+    }
 
     private val downloadManager: DownloadManager by lazy {
         DownloadManager(
@@ -470,14 +529,14 @@ class PrefetchManager(private val context: Context) {
                     if (download.state == Download.STATE_COMPLETED ||
                         download.state == Download.STATE_FAILED
                     ) activeKeys.remove(key)
-                    onStateChanged?.invoke(key, state)
+                    emitState(key, state)
                 }
 
                 override fun onDownloadRemoved(
                     downloadManager: DownloadManager,
                     download: Download,
                 ) {
-                    onStateChanged?.invoke(download.request.id, null)
+                    emitState(download.request.id, null)
                 }
             })
             resumeDownloads()
@@ -521,7 +580,7 @@ class PrefetchManager(private val context: Context) {
             }.getOrDefault(false)
             if (!completed) {
                 runCatching { downloadManager.removeDownload(key) }
-                onStateChanged?.invoke(key, null)
+                emitState(key, null)
             }
             activeKeys.remove(key)
         }
@@ -539,7 +598,7 @@ class PrefetchManager(private val context: Context) {
                 // 已完整缓冲/地址未过期：不重复走源取址（JS 单线程，
                 // 重复取址会堵住用户点集的取址排队）
                 if (cachedAudio(bookId, index, quality) != null) {
-                    onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Cached, 100f))
+                    emitState(key, PrefetchState(PrefetchStatus.Cached, 100f))
                     continue
                 }
                 // 预取取址明确低优先级（只此一处）：排队中的预取不堵
@@ -559,11 +618,11 @@ class PrefetchManager(private val context: Context) {
                 if (key in manualKeys) continue
                 if (wifiOnly && !wifi) {
                     // 流量保护：只预取地址，不下音频
-                    onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.AddressOnly))
+                    emitState(key, PrefetchState(PrefetchStatus.AddressOnly))
                     continue
                 }
                 activeKeys.add(key)
-                onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Downloading, 0f))
+                emitState(key, PrefetchState(PrefetchStatus.Downloading, 0f))
                 runCatching {
                     downloadManager.addDownload(
                         DownloadRequest.Builder(key, Uri.parse(audio.url))
@@ -571,7 +630,7 @@ class PrefetchManager(private val context: Context) {
                             .build(),
                     )
                 }.onFailure {
-                    onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Failed))
+                    emitState(key, PrefetchState(PrefetchStatus.Failed))
                 }
             }
         }
@@ -606,12 +665,12 @@ class PrefetchManager(private val context: Context) {
             downloadManager.currentDownloads.map { it.request.id }
                 .forEach { id -> runCatching { downloadManager.removeDownload(id) } }
         }
-        (activeKeys + manualKeys).forEach { key -> onStateChanged?.invoke(key, null) }
+        (activeKeys + manualKeys).forEach { key -> emitState(key, null) }
         activeKeys.clear()
         manualKeys.clear()
         ensureResolvedLoaded()
         resolved.clear()
-        runCatching { resolvedFile.delete() }
+        persistResolvedDelete()
         PrefetchCache.clear(context)
         return PrefetchCache.usageBytes(context)
     }
@@ -634,7 +693,7 @@ class PrefetchManager(private val context: Context) {
         manualKeys.add(key)
         // 已是预取任务时转手动管理，免得换书/跳集调度把它取消掉
         activeKeys.remove(key)
-        onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Downloading, 0f))
+        emitState(key, PrefetchState(PrefetchStatus.Downloading, 0f))
         runCatching {
             downloadManager.addDownload(
                 DownloadRequest.Builder(key, Uri.parse(audio.url))
@@ -643,7 +702,7 @@ class PrefetchManager(private val context: Context) {
             )
         }.onFailure {
             manualKeys.remove(key)
-            onStateChanged?.invoke(key, PrefetchState(PrefetchStatus.Failed))
+            emitState(key, PrefetchState(PrefetchStatus.Failed))
         }
     }
 
@@ -658,7 +717,7 @@ class PrefetchManager(private val context: Context) {
         manualKeys.remove(key)
         activeKeys.remove(key)
         runCatching { downloadManager.removeDownload(key) }
-        onStateChanged?.invoke(key, null)
+        emitState(key, null)
     }
 
     /**
@@ -709,7 +768,7 @@ class PrefetchManager(private val context: Context) {
             activeKeys.remove(key)
             runCatching { downloadManager.removeDownload(key) }
             runCatching { PrefetchCache.getCache(context).removeResource(key) }
-            onStateChanged?.invoke(key, null)
+            emitState(key, null)
         }
     }
 
@@ -849,13 +908,27 @@ class PrefetchManager(private val context: Context) {
         ) {
             return cached.audio
         }
-        val audio = provider?.let { runCatching { it(bookId, chapterIndex) }.getOrNull() }
-            ?: return cached?.audio
+        val audio = provider?.let {
+            try {
+                it(bookId, chapterIndex)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                null
+            }
+        } ?: return cached?.audio
         putResolved(key, audio)
         return audio
     }
 
     companion object {
+        private val sharedResolved = ConcurrentHashMap<String, ResolvedAudio>()
+        @Volatile private var sharedResolvedLoaded = false
+        private val persistQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val persistExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "resolved-persist").apply { isDaemon = true }
+        }
+
         /** 直链有效期假设 10 分钟，临播超过则刷新校验 */
         const val ADDRESS_TTL_MS = 10 * 60 * 1000L
 

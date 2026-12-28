@@ -81,8 +81,12 @@ object AdvanceLocks {
         nowMs: Long,
     ): Boolean {
         if (eventMediaId.isNullOrEmpty() || eventMediaId != currentMediaId) return false
-        if (sinceStartMs < START_GRACE_MS) return false
-        if (lastAdvanceAtMs > 0 && nowMs - lastAdvanceAtMs < DEDUP_MS) return false
+        // 负值=系统时钟回拨：宽限/去重判定失效时放行（集 ID 锁仍在），
+        // 否则 ENDED 被永久拒绝、服务延迟复查还会每 1.7 秒空转
+        if (sinceStartMs in 0 until START_GRACE_MS) return false
+        if (lastAdvanceAtMs > 0 && nowMs >= lastAdvanceAtMs &&
+            nowMs - lastAdvanceAtMs < DEDUP_MS
+        ) return false
         return true
     }
 }

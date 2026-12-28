@@ -29,13 +29,17 @@ class StyleConsistencyTest {
     fun semanticColorsAndBottomPaddingUseTokens() {
         val outsideTheme = ui.listFiles { f -> f.extension == "kt" && f.name != "Theme.kt" }
             .orEmpty().joinToString("\n") { it.readText() }
-        // 2026-12-25 用户「风格色统一」：全 App 一套米白金，UI 层不写死颜色，
+        // 2026-12-25 用户「风格色统一」：全 App 一套中性灰，UI 层不写死颜色，
         // 例外色（站源图标/免费VIP徽章/详情源名蓝标签）也收在 Palette 里
         assertFalse("UI 层无写死颜色", outsideTheme.contains("Color(0xFF"))
         val theme = File(ui, "Theme.kt").readText()
-        assertTrue("主色统一金", theme.contains("Primary = Color(0xFFC79A4B)"))
-        assertTrue("底色统一米白", theme.contains("Bg = Color(0xFFF8F4EC)"))
+        assertTrue("主色统一灰", theme.contains("Primary = Color(0xFF737373)"))
+        assertTrue("底色统一浅灰", theme.contains("Bg = Color(0xFFF7F7F7)"))
         assertFalse("旧红橙主色已删", theme.contains("Primary = Color(0xFFF04E30)"))
+        // 去金色（2026-12-28 用户「把里面的金色元素都去掉」）：金色 hex 只许旧占位映射一处
+        assertEquals("金色 hex 仅旧占位映射", 1, theme.split("0xFFC79A4B").size - 1)
+        listOf("0xFF9A7422", "0xFFDCBE82", "0xFFE6CF9E", "0xFFF6ECD7", "0xFFF8F4EC")
+            .forEach { assertFalse("金色/米色已删 $it", theme.contains(it)) }
         assertFalse("旧语义杂色已删", listOf("AccentOrange", "HomeTabRed", "PlayerAccent",
             "QuickGreen", "QuickPurple", "Palette.Warning").any { uiText().contains(it) })
         assertFalse(outsideTheme.contains("bottom = 232.dp"))
@@ -54,7 +58,7 @@ class StyleConsistencyTest {
         assertTrue("取色小图", cover.contains(".size(128)"))
         assertFalse("无引用取色函数已删", cover.contains("fun rememberCoverColor("))
         // 2026-12-25 详情页照 ts-agk 图：左竖封面96×124/右书名作者标签胶囊/
-        // 播放量+集数/金竖条简介可展开；播放量只详情页显示（用户更正），
+        // 播放量+集数/灰竖条简介可展开；播放量只详情页显示（用户更正），
         // 首页与搜索维持不显示；标签/集数/简介只用真数据
         assertTrue("详情竖封面量图尺寸", detail.contains("Cover(book, 104.dp, 148.dp"))
         // 用户问「这一样吗」后对齐：标签收紧两排排满/深色标签照图采样色；
@@ -69,13 +73,13 @@ class StyleConsistencyTest {
         assertTrue("详情播放量只此一处", detail.contains("detailPlaysText(book.playsCount, book.plays)"))
         val home = File(ui, "HomeShelf.kt").readText()
         assertFalse("首页不显示播放量", home.contains("detailPlaysText"))
-        assertTrue("详情简介金竖条可展开", detail.contains("\"简介\"") &&
-            detail.contains("Palette.HomeGold") && detail.contains("\"收起\""))
+        assertTrue("详情简介灰竖条可展开", detail.contains("\"简介\"") &&
+            detail.contains("Palette.Accent") && detail.contains("\"收起\""))
         // 换源入口沿革：12-25 删、12-28 用户重新要加并定在源名标签上，
         // 右上胶囊去掉不重复（DetailManualSwitchRemovedTest 另行断言弹层/保进度）
         assertTrue("换源在源名标签", detail.contains("SourceSwitchChip(book.sourceName)"))
         assertFalse("右上无换源胶囊", detail.contains("右上浅色胶囊"))
-        // 2026-12-25 详情目录区照 ts-agk 图：简介收起3行、金竖条「章节列表 (N集)」+
+        // 2026-12-25 详情目录区照 ts-agk 图：简介收起3行、灰竖条「章节列表 (N集)」+
         // 正序/倒序胶囊、集行序号+免费/VIP徽章+时长+播放三角、无白卡同底；
         // 用户更正「片头片尾不要」：详情不加秒数框/保存（播放器跳片头设置保留）；
         // 下载入口长按集行，目录定位当前/上次听到集
@@ -109,10 +113,10 @@ class StyleConsistencyTest {
 
     @Test
     fun homeIsTsAgkStyleWithoutCommercialBlocks() {
-        // 2026-12-25 照 ts-agk 参考图：米白底金强调/左站源胶囊/搜索框/右设置钮/
-        // 两排分类胶囊/金竖条分区标题/三列紧凑封面网格+VIP免费徽章；商业元素不加
+        // 2026-12-25 照 ts-agk 参考图：浅灰底灰强调/左站源胶囊/搜索框/右设置钮/
+        // 两排分类胶囊/灰竖条分区标题/三列紧凑封面网格+VIP免费徽章；商业元素不加
         val home = File(ui, "HomeShelf.kt").readText()
-        assertTrue("米白底", home.contains("background(Palette.HomeBg)"))
+        assertTrue("浅灰底", home.contains("background(Palette.HomeBg)"))
         // 用户拍板「喜马挪左边，右边改设置」：左站源胶囊/中搜索/右设置钮，耳机等级钮去掉
         assertFalse("首页无耳机等级钮", home.contains("Icons.Rounded.Headphones") ||
             home.contains("vm.screen = Screen.Level"))
@@ -168,15 +172,15 @@ class StyleConsistencyTest {
             home.contains("fontSize = 12.sp, lineHeight = 16.sp"))
         assertTrue("设置齿轮16dp", home.contains(
             "Icons.Rounded.Settings, contentDescription = \"设置\",\n" +
-            "                        tint = Palette.HomeGoldText, modifier = Modifier.size(16.dp)"))
+            "                        tint = Palette.AccentText, modifier = Modifier.size(16.dp)"))
         val plugin = File(ui, "PluginScreen.kt").readText()
         assertFalse("插件页无设置齿轮（设置只在首页顶行）", plugin.contains("Screen.PlaybackSettings"))
         // 2026-12-25 用户「插件按照这个」：插件行照选择站源浮层行样式，
-        // 彩色短名图标+粗名+一行灰说明+开关，当前源金边框+当前徽章+对勾，
+        // 彩色短名图标+粗名+一行灰说明+开关，当前源灰边框+当前徽章+对勾，
         // 展开/拖动/批量/导入功能保留
         assertTrue("插件行照选择站源样式", plugin.contains("sourceIconColors(source)") &&
             plugin.contains("homeSourceShortName(source.name)") &&
-            plugin.contains(".height(60.dp)") && plugin.contains("Palette.HomeGoldSoft"))
+            plugin.contains(".height(60.dp)") && plugin.contains("Palette.AccentSoft"))
         assertTrue("插件当前源徽章对勾", plugin.contains("\"当前\"") &&
             plugin.contains("Icons.Rounded.Check"))
         assertTrue("插件功能保留", plugin.contains("SourceLoginAndSettings(vm, source)") &&
@@ -194,8 +198,8 @@ class StyleConsistencyTest {
             mine.contains("\"插件管理\"") || mine.contains("\"播放历史\"") ||
             mine.contains("\"等级与成就\""))
         assertTrue("我的页真统计", mine.contains("vm.mineStats"))
-        // 用户「听友这块同色调」：头像行金色渐变，不走等级绿框/蓝灰头像底
-        assertTrue("我的头像行同金色调", mine.contains("MineAvatar(vm.account.nickname, vm.avatarFile)") &&
+        // 用户「听友这块同色调」：头像行灰色渐变，不走等级绿框/蓝灰头像底
+        assertTrue("我的头像行同灰色调", mine.contains("MineAvatar(vm.account.nickname, vm.avatarFile)") &&
             !mine.contains("Avatar(vm.account.nickname, vm.account.avatarColor"))
         // 用户「听友点进去换头像和名字」：头像行整行进编辑资料，
         // 不再点头像弹菜单/点昵称弹改名框，相机角标只作提示无独立点击
@@ -224,15 +228,15 @@ class StyleConsistencyTest {
         assertTrue("每日目标真设置", mine.contains("DAILY_GOAL_OPTIONS") &&
             mine.contains("dailyGoalMinutes = m"))
         assertTrue("两排胶囊真分类拆分", home.contains("homeCategoryRows(categories)"))
-        assertTrue("金竖条分区标题", home.contains("HomeSectionHead("))
+        assertTrue("灰竖条分区标题", home.contains("HomeSectionHead("))
         assertTrue("封面网格照参考图比例", home.contains("aspectRatio(0.75f)"))
         assertFalse("首页单网格无排行榜分区", home.contains("HomeSectionBlock"))
         assertFalse("旧横幅轮播已删", home.contains("HomeBanner"))
         assertFalse("旧分类按钮白卡已删", home.contains("HomeCategoryButtons"))
         assertFalse("旧红下划线页签已删", home.contains("HomeCategoryTab"))
         val theme = File(ui, "Theme.kt").readText()
-        assertTrue("首页米白", theme.contains("HomeBg = Color(0xFFF8F4EC)"))
-        assertTrue("首页金色", theme.contains("HomeGold = Color(0xFFC79A4B)"))
+        assertTrue("首页浅灰", theme.contains("HomeBg = Color(0xFFF7F7F7)"))
+        assertTrue("首页灰色强调", theme.contains("Accent = Color(0xFF737373)"))
         assertFalse("首页不加领现金/会员/刷歌/公告", home.contains("领现金入口") ||
             home.contains("会员条") || home.contains("刷歌入口") || home.contains("公告条入口"))
         // 徽章只认源声明，未声明不显示
@@ -292,8 +296,8 @@ class StyleConsistencyTest {
             detail.split("softWrap = false").size - 1 >= 3,
         )
         assertTrue(
-            "纯白主题详情底栏走金色不加深",
-            detail.contains("if (Palette.isPureWhite) Palette.HomeGold"),
+            "纯白主题详情底栏走浅灰不加深",
+            detail.contains("if (Palette.isPureWhite) Palette.Accent"),
         )
     }
 }

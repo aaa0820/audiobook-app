@@ -32,7 +32,7 @@ object XimalayaApi {
         val req = builder.build()
         return runCatching {
             client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+                if (resp.isSuccessful) readBounded(resp.body) else null
             }
         }.getOrNull()
     }
@@ -46,9 +46,26 @@ object XimalayaApi {
             .build()
         return runCatching {
             client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+                if (resp.isSuccessful) readBounded(resp.body) else null
             }
         }.getOrNull()
+    }
+
+
+    /** 响应体上限读（接口分页返回远小于 8MB，超限当失败不撑内存） */
+    private fun readBounded(body: okhttp3.ResponseBody?): String? {
+        if (body == null) return null
+        val out = java.io.ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                if (out.size() > 8 * 1024 * 1024) return null
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     private fun retOk(json: String?, vararg ok: Int): Boolean {
@@ -94,6 +111,26 @@ object XimalayaApi {
             "https://mobile.ximalaya.com/mobile/others/ca/album/track/$albumId/true/1/1",
         ) ?: return null
         return parseXimalayaAlbumAnchor(json)
+    }
+
+    /**
+     * 订阅专辑最新集（听更新时间线）：先拉第一页 20 集探总集数，
+     * 总数 <=20 时这一页就是全部（1 次请求，旧 size=1 探针要 2 次），
+     * 否则再拉最后一页 20 集，集下标按页位置算。失败返回空表。
+     */
+    fun fetchAlbumLatestEpisodes(
+        cookie: String,
+        sub: XimalayaSubscription,
+    ): List<XimalayaUpdateEpisode> {
+        val base = "https://mobile.ximalaya.com/mobile/others/ca/album/track/${sub.albumId}/true"
+        val pageSize = 20
+        val probe = get(cookie, "$base/1/$pageSize") ?: return emptyList()
+        val total = parseXimalayaTrackTotal(probe)
+        if (total <= 0) return emptyList()
+        if (total <= pageSize) return parseXimalayaAlbumTracks(probe, sub, 0)
+        val lastPage = (total + pageSize - 1) / pageSize
+        val json = get(cookie, "$base/$lastPage/$pageSize") ?: return emptyList()
+        return parseXimalayaAlbumTracks(json, sub, (lastPage - 1) * pageSize)
     }
 
     /** 本人资料：昵称/头像/uid，登录态失效返回 null */
