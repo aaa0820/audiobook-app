@@ -59,4 +59,24 @@ class MiniPluginFixTest {
         assertTrue(vm.contains("快路径：只是启停/当前源/排序/付费标记变了"))
         assertTrue(vm.contains("if (patched != cur) sources[i] = patched"))
     }
+
+    @Test
+    fun pluginRowsNotStaleRememberCache() {
+        val plugin = read(
+            "src/main/java/io/github/aaa0820/audiobook/ui/PluginScreen.kt",
+        )
+        // v1.0.114 真机「还是点不动」根因：remember 以 vm.sources 列表
+        // 对象为 key 永不失效，行里 enabled 是旧副本，点按每次都发同一值。
+        // orderedSources 必须现算，不能 remember 缓存源对象列表。
+        assertFalse(plugin.contains("remember(orderedKeys, vm.sources)"))
+        assertTrue(plugin.contains("val orderedSources = run {"))
+        // 点按乐观更新内存 + 落盘（回调链本身没问题）
+        val vm = read(
+            "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
+        )
+        val setEnabled = vm.substringAfter("fun setSourceEnabled(")
+            .substringBefore("fun setCurrentSource(")
+        assertTrue(setEnabled.contains("sources[i] = sources[i].copy(enabled = enabled)"))
+        assertTrue(setEnabled.contains("db.sourceDao().setEnabled(key, enabled)"))
+    }
 }

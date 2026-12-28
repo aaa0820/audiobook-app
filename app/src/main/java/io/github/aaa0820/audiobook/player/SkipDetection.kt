@@ -98,6 +98,31 @@ fun outroTriggerReady(
     return positionSec >= outroPoint && positionSec < durationSec
 }
 
+/**
+ * 跳片头守卫判定（纯函数，可单测，2026-12-28「跳完了，片头也不播放」：
+ * 第360集落点00:23暂停）：延迟 seek 落点后 playWhenReady 被外部打停
+ * （音频焦点/耳机/系统面），旧逻辑只把 UI 同步成暂停、无人恢复，
+ * 跳完就停在落点。守卫窗内（[INTRO_GUARD_WINDOW_MS]）非用户暂停
+ * 自动 resume，封顶 [INTRO_GUARD_MAX_RESUMES] 次防与来电等持续打断
+ * 死磕；真出声且位置到落点即守卫完成。用户点暂停/手动 seek/
+ * 定时/拔耳机走 cancelPendingIntroSeek 清守卫，不会被顶起来。
+ */
+const val INTRO_GUARD_WINDOW_MS = 30_000L
+const val INTRO_GUARD_MAX_RESUMES = 3
+
+/** 守卫完成：真出声且位置已到落点附近 */
+fun introGuardDone(isPlaying: Boolean, positionSec: Float, targetSec: Int): Boolean =
+    isPlaying && positionSec >= targetSec - 2f
+
+/** 守卫窗内被打停：该自动恢复播放 */
+fun introGuardShouldResume(
+    elapsedMs: Long,
+    playWhenReady: Boolean,
+    resumeAttempts: Int,
+): Boolean = !playWhenReady &&
+    elapsedMs in 0 until INTRO_GUARD_WINDOW_MS &&
+    resumeAttempts < INTRO_GUARD_MAX_RESUMES
+
 object Fingerprint {
     const val FRAME_MS = 100
 

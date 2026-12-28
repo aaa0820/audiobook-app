@@ -39,9 +39,12 @@ object AdvanceLogic {
     /**
      * 已在已加载列表末尾、播完要不要先刷新目录：
      * 已知总集数比已加载多（部分前缀/旧缓存）必刷新；
-     * 免费源目录缓存过期也刷新（连载书可能刚更新）；
+     * 免费源到末尾一律刷新一次确认（2026-12-28 v1.0.114 仍停：
+     * 原先靠目录缓存年龄>30分钟才刷，但起播每集都把缓存时间戳
+     * 刷成现在，年龄永远只有一集时长，刷新永不触发、播完就停。
+     * 末尾一集才刷一次，成本可忽略，不再看年龄）；
      * 付费源只在确定有更多集时刷新，不白扣积分；
-     * 同一集只刷新一次，刷新完仍是末尾就真停。
+     * 同一集刷新成功确认仍是末尾就真停（失败重试由调用方计数封顶）。
      */
     fun shouldRefreshAtEnd(
         loadedCount: Int,
@@ -52,8 +55,7 @@ object AdvanceLogic {
     ): Boolean {
         if (alreadyRefreshed) return false
         if (knownTotal > loadedCount) return true
-        if (paidSource) return false
-        return cacheAgeMs > END_REFRESH_STALE_MS
+        return !paidSource
     }
 
     /**

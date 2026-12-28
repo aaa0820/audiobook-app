@@ -3,7 +3,11 @@ package io.github.aaa0820.audiobook
 import io.github.aaa0820.audiobook.player.CommonSegmentFinder
 import io.github.aaa0820.audiobook.player.Fingerprint
 import io.github.aaa0820.audiobook.player.MAX_SKIP_SEC
+import io.github.aaa0820.audiobook.player.INTRO_GUARD_MAX_RESUMES
+import io.github.aaa0820.audiobook.player.INTRO_GUARD_WINDOW_MS
 import io.github.aaa0820.audiobook.player.adjustedSkipSec
+import io.github.aaa0820.audiobook.player.introGuardDone
+import io.github.aaa0820.audiobook.player.introGuardShouldResume
 import io.github.aaa0820.audiobook.player.outroTriggerReady
 import io.github.aaa0820.audiobook.player.safeIntroStartSec
 import org.junit.Assert.assertEquals
@@ -194,5 +198,32 @@ class SkipDetectionTest {
         assertTrue(!outroTriggerReady(60f, 600f, 60, 30, isPlaying = true))
         assertTrue(outroTriggerReady(575f, 600f, 60, 30, isPlaying = true))
         assertTrue(!outroTriggerReady(600f, 600f, 60, 30, isPlaying = true))
+    }
+
+    @Test
+    fun introGuardResumesAfterLandingPause() {
+        // 2026-12-28「跳完了，片头也不播放」第360集落点00:23暂停：
+        // seek 后被外部打停，守卫窗内自动恢复；真出声到落点完成
+        assertTrue(introGuardShouldResume(1_000, playWhenReady = false, 0))
+        assertTrue(
+            introGuardShouldResume(
+                INTRO_GUARD_WINDOW_MS - 1, playWhenReady = false,
+                INTRO_GUARD_MAX_RESUMES - 1,
+            ),
+        )
+        // 还在播/缓冲（playWhenReady=true）不干预
+        assertTrue(!introGuardShouldResume(1_000, playWhenReady = true, 0))
+        // 窗口过期或恢复封顶：放弃，不与来电等持续打断死磕
+        assertTrue(
+            !introGuardShouldResume(INTRO_GUARD_WINDOW_MS, playWhenReady = false, 0),
+        )
+        assertTrue(
+            !introGuardShouldResume(1_000, playWhenReady = false, INTRO_GUARD_MAX_RESUMES),
+        )
+        // 完成判定：真出声且位置到落点附近；缓冲中/位置没到不算完成
+        assertTrue(introGuardDone(isPlaying = true, 23f, 23))
+        assertTrue(introGuardDone(isPlaying = true, 21.5f, 23))
+        assertTrue(!introGuardDone(isPlaying = false, 23f, 23))
+        assertTrue(!introGuardDone(isPlaying = true, 5f, 23))
     }
 }

@@ -165,6 +165,18 @@ class PlaybackGuardTest {
         assert(vm.contains("cancelPendingIntroSeek()")) {
             "用户暂停/seek 未取消延迟跳片头，音量可能不恢复"
         }
+        // 2026-12-28「跳完了，片头也不播放」落点00:23暂停：seek 后
+        // 被外部打停守卫自动恢复，用户主动暂停清守卫不被顶起
+        assert(vm.contains("introGuardShouldResume(")) { "跳片头守卫未接线" }
+        assert(vm.contains("introGuardKey = targetKey")) { "seek 落点未立守卫" }
+        assert(vm.contains("introGuardKey = null")) { "守卫未清理" }
+        assert(vm.contains("introGuardKey == null")) {
+            "守卫期内外部暂停同步仍把 UI 打成暂停"
+        }
+        val controller = File(root, "player/PlayerController.kt").readText()
+        assert(controller.contains("onPlayWhenReadyChanged")) {
+            "playWhenReady 被打停不上报，守卫只能等 tick"
+        }
     }
 
     @Test
@@ -210,21 +222,22 @@ class PlaybackGuardTest {
         assertTrue(AdvanceLogic.hasNext(352, 353, 900))
         assertTrue(AdvanceLogic.hasNext(352, 900, 900))
         assertFalse(AdvanceLogic.hasNext(899, 900, 900))
-        // 末尾刷新：已知更多集必刷；免费源缓存过期刷；付费源不白刷；
-        // 同集只刷一次
+        // 末尾刷新：已知更多集必刷；免费源到末尾一律刷一次确认
+        // （v1.0.114 仍停：靠缓存年龄判定，起播每集刷时间戳年龄
+        // 永远只有一集时长，刷新永不触发）；付费源不白刷；同集只刷一次
         assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 900, 0, false, false))
         assertTrue(
             AdvanceLogic.shouldRefreshAtEnd(
                 353, 353, AdvanceLogic.END_REFRESH_STALE_MS + 1, false, false,
             ),
         )
+        assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 353, 60_000, false, false))
         assertFalse(
             AdvanceLogic.shouldRefreshAtEnd(
                 353, 353, AdvanceLogic.END_REFRESH_STALE_MS + 1, true, false,
             ),
         )
         assertFalse(AdvanceLogic.shouldRefreshAtEnd(353, 900, 0, false, true))
-        assertFalse(AdvanceLogic.shouldRefreshAtEnd(353, 353, 60_000, false, false))
         // ENDED tick 兜底：集尾+未处理+没暂停才补推进
         assertTrue(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, true, false))
         assertFalse(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, false, false))
@@ -238,6 +251,16 @@ class PlaybackGuardTest {
             "播完在列表末尾未刷新目录就停"
         }
         assert(vm.contains("AdvanceLogic.endedWatchdogReady")) { "ENDED 无 tick 兜底" }
+        // v1.0.114 仍停追加守卫：起播不刷目录时间戳、末尾刷新超时+
+        // 失败重试封顶、推进加载卡死自愈、真末尾明示、诊断日志
+        assert(!vm.contains("chaptersCache[book.id] = chapters; chaptersCacheAt")) {
+            "起播仍刷目录时间戳，末尾刷新判定失效"
+        }
+        assert(vm.contains("withTimeoutOrNull(25_000)")) { "末尾刷新无超时，挂住永久停集尾" }
+        assert(vm.contains("endRefreshAttempts")) { "刷新失败无重试计数" }
+        assert(vm.contains("watchdog reset stuck advance")) { "推进加载卡死无自愈" }
+        assert(vm.contains("已是最后一集")) { "真末尾停下不明示原因" }
+        assert(vm.contains("AdvanceDiag")) { "连播无诊断日志点" }
         assert(vm.contains("fun hasNextChapter()")) { "下一集放行未按已知总集数" }
         val player = File(root, "ui/PlayerScreen.kt").readText()
         assert(player.contains("enabled = hasNextChapter")) { "下一集按钮仍按已加载列表灰死" }

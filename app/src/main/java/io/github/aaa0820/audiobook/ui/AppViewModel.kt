@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -81,7 +82,11 @@ import io.github.aaa0820.audiobook.player.PrefetchState
 import io.github.aaa0820.audiobook.player.PrefetchStatus
 import io.github.aaa0820.audiobook.player.SkipAnalyzer
 import io.github.aaa0820.audiobook.player.SkipDetection
+import io.github.aaa0820.audiobook.player.INTRO_GUARD_MAX_RESUMES
+import io.github.aaa0820.audiobook.player.INTRO_GUARD_WINDOW_MS
 import io.github.aaa0820.audiobook.player.adjustedSkipSec
+import io.github.aaa0820.audiobook.player.introGuardDone
+import io.github.aaa0820.audiobook.player.introGuardShouldResume
 import io.github.aaa0820.audiobook.player.outroTriggerReady
 import io.github.aaa0820.audiobook.player.safeIntroStartSec
 import io.github.aaa0820.audiobook.source.DiscoverCategory
@@ -638,6 +643,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (childLockedNow()) {
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
+            cancelPendingIntroSeek()
             controller.pause(); flushProgress()
             showSkipNotice(childLockText())
             return
@@ -654,6 +660,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { settingsStore.saveNightPauseFiredDate(today) }
                 pausedAtMs = System.currentTimeMillis()
                 player = player.copy(playing = false)
+                cancelPendingIntroSeek()
                 controller.pause(); flushProgress()
                 showSkipNotice(
                     "夜间暂停：已到 " + PlaybackGuard.fmtClock(
@@ -3217,6 +3224,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 已 seek 待恢复音量的落点秒数，0=无 */
     private var pendingVolumeRestoreSec = 0
     private var pendingVolumeRestoreAtMs = 0L
+    /**
+     * 跳片头守卫（2026-12-28「跳完了，片头也不播放」第360集落点00:23
+     * 暂停）：seek 落点后 playWhenReady 被外部打停（音频焦点/耳机/
+     * 系统面）时旧逻辑只同步 UI 暂停、无人恢复。守卫窗内自动 resume
+     * （封顶次数见 introGuardShouldResume），真出声到落点即完成；
+     * 用户点暂停/手动 seek/定时/拔耳机/切集走 cancelPendingIntroSeek
+     * 清守卫，主动暂停不被顶起来。
+     */
+    private var introGuardKey: String? = null
+    private var introGuardTargetSec = 0
+    private var introGuardSinceMs = 0L
+    private var introGuardResumeAttempts = 0
+    private var introGuardLastResumeMs = 0L
 
     /** 取消延迟跳片头并恢复音量（用户暂停/手动 seek/切集/关闭时） */
     private fun cancelPendingIntroSeek() {
@@ -3226,6 +3246,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pendingIntroSeekSec = 0
         pendingIntroSeekKey = null
         pendingVolumeRestoreSec = 0
+        introGuardKey = null
+        introGuardTargetSec = 0
+        introGuardResumeAttempts = 0
     }
 
     /**
@@ -3234,6 +3257,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 由播放事件与每秒 tick 双路调用。
      */
     private fun maybeApplyPendingIntroSeek() {
+        // 跳片头守卫：落点后被外部打停自动恢复，真出声到落点完成，
+        // 窗口过期/恢复次数封顶仍停就放弃并恢复音量（不与来电死磕）
+        val guardKey = introGuardKey
+        if (guardKey != null) {
+            val nowMs = System.currentTimeMillis()
+            val elapsedMs = nowMs - introGuardSinceMs
+            when {
+                controller.currentMediaId != guardKey -> {
+                    introGuardKey = null
+                    introGuardTargetSec = 0
+                }
+                introGuardDone(
+                    controller.isPlaying,
+                    controller.positionMs / 1000f,
+                    introGuardTargetSec,
+                ) -> {
+                    Log.d(
+                        "AdvanceDiag",
+                        "introGuard done target=$introGuardTargetSec " +
+                            "attempts=$introGuardResumeAttempts",
+                    )
+                    introGuardKey = null
+                    introGuardTargetSec = 0
+                    introGuardResumeAttempts = 0
+                }
+                introGuardShouldResume(
+                    elapsedMs, controller.playWhenReady, introGuardResumeAttempts,
+                ) && nowMs - introGuardLastResumeMs >= 1_000 -> {
+                    introGuardResumeAttempts++
+                    introGuardLastResumeMs = nowMs
+                    Log.d(
+                        "AdvanceDiag",
+                        "introGuard resume attempt=$introGuardResumeAttempts " +
+                            "target=$introGuardTargetSec state=${controller.playbackState}",
+                    )
+                    controller.resume()
+                    player = player.copy(playing = true)
+                }
+                elapsedMs >= INTRO_GUARD_WINDOW_MS ||
+                    (!controller.playWhenReady &&
+                        introGuardResumeAttempts >= INTRO_GUARD_MAX_RESUMES) -> {
+                    Log.d(
+                        "AdvanceDiag",
+                        "introGuard giveUp target=$introGuardTargetSec " +
+                            "attempts=$introGuardResumeAttempts elapsedMs=$elapsedMs",
+                    )
+                    introGuardKey = null
+                    introGuardTargetSec = 0
+                    introGuardResumeAttempts = 0
+                    if (pendingVolumeRestoreSec > 0) {
+                        pendingVolumeRestoreSec = 0
+                        controller.setVolume(1f)
+                    }
+                }
+            }
+        }
         if (pendingVolumeRestoreSec > 0) {
             val posSec = controller.positionMs / 1000f
             if (posSec >= pendingVolumeRestoreSec - 2f ||
@@ -3249,12 +3328,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val waitedMs = System.currentTimeMillis() - pendingIntroSeekAtMs
         if (!controller.isPlaying && waitedMs < 5_000) return
         val target = pendingIntroSeekSec
+        val targetKey = pendingIntroSeekKey
         pendingIntroSeekSec = 0
         pendingIntroSeekKey = null
         controller.seekTo(target.toLong())
         controller.resume()
+        player = player.copy(playing = true)
         pendingVolumeRestoreSec = target
         pendingVolumeRestoreAtMs = System.currentTimeMillis()
+        // 立守卫：seek 后被外部打停自动恢复，直到真出声到落点
+        introGuardKey = targetKey
+        introGuardTargetSec = target
+        introGuardSinceMs = System.currentTimeMillis()
+        introGuardResumeAttempts = 0
+        introGuardLastResumeMs = 0L
+        Log.d("AdvanceDiag", "introSeek applied target=$target key=$targetKey")
     }
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
@@ -3264,6 +3352,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var endedHandledKey: String? = null
     /** 已在列表末尾刷新过目录的集 key：同集只刷新一次，仍末尾就真停 */
     private var endRefreshKey: String? = null
+    /** 末尾刷新失败重试计数（key=bookId:chapterIndex）：拉目录失败/超时
+     *  不算确认末尾，清标记让 tick 兜底重试，封顶 3 次防死循环刷源 */
+    private val endRefreshAttempts = mutableMapOf<String, Int>()
     private var lastFinishedKey: String? = null
     private var suppressOutroKey: String? = null
     private var pausedAtMs: Long = 0L
@@ -3387,11 +3478,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val staleEnded = System.currentTimeMillis() - lastStartAtMs < 2_500 &&
                         controller.durationMs > 0 &&
                         controller.positionMs < controller.durationMs - 3_000
+                    Log.d(
+                        "AdvanceDiag",
+                        "ENDED idx=${player.chapterIndex} loaded=${playerChapters.size} " +
+                            "known=${playerBook?.chapterCount} stale=$staleEnded " +
+                            "key=$mediaKeyLoaded loading=$playerLoading advancing=$advancing " +
+                            "sleepEp=${player.sleepEpisodes} pwr=${controller.playWhenReady}",
+                    )
                     if (!staleEnded && mediaKeyLoaded != null && !playerLoading && !advancing) {
                         advanceToNext(fromOutro = false)
                     }
                 }
                 !controller.playWhenReady && player.playing && !playerLoading &&
+                    introGuardKey == null &&
                     System.currentTimeMillis() - lastStartAtMs >= 2_500 &&
                     mediaKeyLoaded != null && controller.currentMediaId == mediaKeyLoaded -> {
                     // 通知栏/耳机等外部暂停同步回 UI
@@ -3604,6 +3703,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 已被更新的切集取代：旧集迟到异常（取消被 runCatching 吞掉后
                 // 抛的取址失败等）不许把新集打成暂停/触发换源
                 if (generation != playGeneration) return@launch
+                Log.d(
+                    "AdvanceDiag",
+                    "launchPlay failed idx=${player.chapterIndex} err=${e.message}",
+                )
                 playerLoading = false
                 if (controller.playbackState != Player.STATE_BUFFERING) {
                     clearBufferingSpinner()
@@ -3639,9 +3742,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         playerBook = book
         playerChapters = chapters
-        // 部分前缀不进完整缓存；补全完成时 loadDetail 会换完整目录并缓存
+        // 部分前缀不进完整缓存；补全完成时 loadDetail 会换完整目录并缓存。
+        // 时间戳只在真拉目录时写（fetchDetail/loadDetail）：起播每集刷新
+        // 时间戳会让目录年龄永远只有一集时长，末尾刷新判定失效播完就停
         if (!(detailPartialLoading && detailBook?.id == book.id)) {
-            chaptersCache[book.id] = chapters; chaptersCacheAt[book.id] = System.currentTimeMillis()
+            chaptersCache[book.id] = chapters
+            if (chaptersCacheAt[book.id] == null) {
+                chaptersCacheAt[book.id] = System.currentTimeMillis()
+            }
         }
         bookCache[book.id] = book
         playerChapterTitle = chapter.title
@@ -4041,41 +4149,96 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshChaptersThenPlay(book: Book, targetIndex: Int): Boolean {
         val key = "${book.id}:${player.chapterIndex}"
         val cacheAgeMs = System.currentTimeMillis() - (chaptersCacheAt[book.id] ?: 0L)
+        // 已知总集数取最新：playerBook 的 chapterCount 是起播时旧值，
+        // 详情刷新回来的全集数在 bookCache 里，只看旧值会误判真末尾
+        val knownTotal = maxOf(
+            book.chapterCount, bookCache[book.id]?.chapterCount ?: 0,
+        )
         val should = AdvanceLogic.shouldRefreshAtEnd(
             loadedCount = playerChapters.size,
-            knownTotal = book.chapterCount,
+            knownTotal = knownTotal,
             cacheAgeMs = cacheAgeMs,
             paidSource = pointsSaverApplies(sourceByKey(book.sourceKey)),
             alreadyRefreshed = endRefreshKey == key,
+        )
+        Log.d(
+            "AdvanceDiag",
+            "refreshAtEnd should=$should target=$targetIndex loaded=${playerChapters.size} " +
+                "known=$knownTotal cacheAgeMs=$cacheAgeMs attempts=${endRefreshAttempts[key] ?: 0}",
         )
         if (!should) return false
         endRefreshKey = key
         playerLoading = true
         scheduleBufferingSpinner()
         launchPlay {
-            val chapters = runCatching {
-                fetchDetail(book, forceNetwork = true).second
+            // 拉目录设超时：JS 单线程队列被后台任务堵住时无超时会
+            // 永久停在集尾转圈，ENDED/tick 兜底又被 playerLoading 挡住
+            val fetched = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                    fetchDetail(book, forceNetwork = true)
+                }
             }.getOrNull()
+            val chapters = fetched?.second
+            Log.d(
+                "AdvanceDiag",
+                "refreshAtEnd result chapters=${chapters?.size} target=$targetIndex " +
+                    "state=${controller.playbackState}",
+            )
             if (!chapters.isNullOrEmpty() && playerBook?.id == book.id) {
                 playerChapters = chapters
+                fetched?.first?.let { full ->
+                    if (full.chapterCount > (playerBook?.chapterCount ?: 0)) {
+                        playerBook = playerBook?.copy(chapterCount = full.chapterCount)
+                    }
+                }
             }
             if (!chapters.isNullOrEmpty() && targetIndex in chapters.indices &&
                 playerBook?.id == book.id
             ) {
+                endRefreshAttempts.remove(key)
                 startChapter(
                     book, chapters, targetIndex, effectiveIntroSec(),
                     introSkip = true,
                 )
+            } else if (chapters.isNullOrEmpty()) {
+                // 拉目录失败/超时不算确认末尾：清标记+handled，
+                // tick ENDED 兜底会重试推进（封顶 3 次），不静默停
+                val attempts = (endRefreshAttempts[key] ?: 0) + 1
+                endRefreshAttempts[key] = attempts
+                advancing = false
+                playerLoading = false
+                clearBufferingSpinner()
+                if (attempts < 3 && controller.playbackState == Player.STATE_ENDED) {
+                    endRefreshKey = null
+                    endedHandledKey = null
+                    player = player.copy(playing = true)
+                } else {
+                    if (controller.playbackState == Player.STATE_ENDED) {
+                        player = player.copy(playing = false, sleepEpisodes = 0)
+                        controller.pause()
+                        showSkipNotice("目录刷新失败，已停在本集，点下一集重试") {
+                            endRefreshKey = null
+                            endRefreshAttempts.remove(key)
+                            endedHandledKey = null
+                            advanceToNext(fromOutro = false)
+                        }
+                    } else {
+                        player = player.copy(playing = controller.playWhenReady)
+                    }
+                }
+                flushProgress()
             } else {
-                // 刷新完仍是真末尾（或拉目录失败）：已播完才停下；
+                // 刷新成功仍无下一集：真末尾。已播完才停下并明示原因；
                 // 片尾触发/手动点下一集时本集还在播，让它播到真结尾
                 // 再由 ENDED 停，不直接掐断
+                endRefreshAttempts.remove(key)
                 advancing = false
                 playerLoading = false
                 clearBufferingSpinner()
                 if (controller.playbackState == Player.STATE_ENDED) {
                     player = player.copy(playing = false, sleepEpisodes = 0)
                     controller.pause()
+                    showSkipNotice("已是最后一集（共${chapters.size}集）") { togglePlay() }
                 } else {
                     player = player.copy(playing = controller.playWhenReady)
                 }
@@ -4109,6 +4272,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val fromIndex = player.chapterIndex
+        Log.d(
+            "AdvanceDiag",
+            "advance fromOutro=$fromOutro idx=$fromIndex loaded=${playerChapters.size} " +
+                "known=${book.chapterCount} sleepEp=${player.sleepEpisodes}",
+        )
         val outroSec = effectiveOutroSec()
         val fromDuration = effectiveDurationSec().toInt()
         val chapters = playerChapters.toList()
@@ -4132,10 +4300,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } else if (!refreshChaptersThenPlay(book, fromIndex + 1)) {
+            // 不刷新就停只剩两种：付费源确定无更多集、或本集已刷新确认过。
+            // 明示原因，不再静默暂停让用户以为连播坏了
+            Log.d("AdvanceDiag", "advance stop no-refresh idx=$fromIndex")
             advancing = false
             player = player.copy(playing = false, sleepEpisodes = 0)
             controller.pause()
             flushProgress()
+            showSkipNotice("已是最后一集（共${chapters.size}集）") { togglePlay() }
         }
     }
 
@@ -4243,7 +4415,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     p = p.copy(positionSec = posSec)
                 }
                 p = p.copy(
-                    playing = controller.playWhenReady &&
+                    // 跳片头守卫期内被打停正自动恢复，UI 不先闪成暂停
+                    playing = (controller.playWhenReady || introGuardKey == key) &&
                         controller.playbackState != Player.STATE_ENDED,
                 )
                 player = p
@@ -4311,6 +4484,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ) {
                 advancing = false
             }
+            // 推进中加载卡死自愈：末尾刷新/取址挂住时 playerLoading 一直
+            // true，ENDED 事件与上面兜底全被挡，集尾永久暂停。状态仍
+            // ENDED 且旧集媒体还在（新集装载会先清 mediaKeyLoaded，
+            // 不会误伤正常切集）、推进超 30 秒，就重置标记让兜底重试
+            if (advancing && playerLoading && mediaKeyLoaded != null &&
+                controller.currentMediaId == mediaKeyLoaded &&
+                controller.playbackState == Player.STATE_ENDED &&
+                System.currentTimeMillis() - advancingSinceMs > 30_000
+            ) {
+                Log.d("AdvanceDiag", "watchdog reset stuck advance idx=${player.chapterIndex}")
+                advancing = false
+                playerLoading = false
+                clearBufferingSpinner()
+                endedHandledKey = null
+                endRefreshKey = null
+            }
             if (!advancing && !playerLoading && mediaKeyLoaded != null &&
                 controller.currentMediaId == mediaKeyLoaded &&
                 controller.playbackState == Player.STATE_ENDED &&
@@ -4338,6 +4527,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         playing = false, volume = 1f,
                     )
                     pausedAtMs = System.currentTimeMillis()
+                    cancelPendingIntroSeek()
                     controller.pause()
                     controller.setVolume(1f)
                     flushProgress()
@@ -4775,6 +4965,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!shouldPause || !player.playing) return
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
+            cancelPendingIntroSeek()
             controller.pause()
             flushProgress()
         }
@@ -4803,6 +4994,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!settings.pauseOnBluetoothDisconnect || !player.playing) return
             pausedAtMs = System.currentTimeMillis()
             player = player.copy(playing = false)
+            cancelPendingIntroSeek()
             controller.pause()
             flushProgress()
         }

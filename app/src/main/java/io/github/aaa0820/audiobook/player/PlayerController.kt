@@ -93,6 +93,10 @@ class PlayerController(private val context: Context) {
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = emit(null)
         override fun onPlaybackStateChanged(playbackState: Int) = emit(null)
+        // playWhenReady 被外部打停（焦点/耳机/系统面）也要即时上报：
+        // 跳片头守卫靠它立刻恢复，不等每秒 tick（2026-12-28 落点暂停）
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+            emit(null)
         override fun onPlayerError(error: PlaybackException) =
             emit(playbackErrorMessage(error.errorCode))
 

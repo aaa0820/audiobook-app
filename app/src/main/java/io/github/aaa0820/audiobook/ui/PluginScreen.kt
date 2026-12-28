@@ -133,7 +133,12 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
             runCatching { listState.scrollToItem(index) }
         }
     }
-    val orderedSources = remember(orderedKeys, vm.sources) {
+    // 不能用 remember 缓存（key 放 vm.sources）：vm.sources 是同一个
+    // SnapshotStateList 对象、key 永不变，缓存里一直是旧 InstalledSource
+    // 副本——点开关内存和 DB 都翻了，行里 enabled 还是旧值，开关像点不动
+    // （2026-12-28 v1.0.114 真机录屏）。直接每次重组现算（几十个源，
+    // 读 vm.sources 本身订阅变更，补丁后立即重组翻转）。
+    val orderedSources = run {
         val byKey = vm.sources.associateBy { it.key }
         val orderedKeySet = orderedKeys.toSet()
         orderedKeys.mapNotNull { byKey[it] } +
