@@ -119,7 +119,7 @@ fun ProfileEditScreen(vm: AppViewModel, padding: PaddingValues) {
             ) {
                 Text(
                     nameText.trim().take(1).ifEmpty { "听" },
-                    color = Palette.AccentText, fontSize = 36.sp, fontWeight = FontWeight.Bold,
+                    color = Palette.OnPrimary, fontSize = 36.sp, fontWeight = FontWeight.Bold,
                 )
                 val previewModel: Any? = pendingAvatar
                     ?: if (pendingClear) null else vm.avatarFile

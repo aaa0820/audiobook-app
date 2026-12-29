@@ -74,14 +74,15 @@ class DarkThemeTest {
             assertTrue(Palette.isPureWhite)
             assertTrue(!Palette.isDark)
             assertTrue("纯白默认文字应为深色", (seen?.red ?: 1f) < 0.3f)
-            // 全部浅色+去金色（2026-12-28 用户）：主色/强调浅灰，按钮字深灰保对比
-            assertTrue("纯白主色应为浅色", Palette.Primary.red > 0.85f)
-            assertTrue("纯白强调应为浅灰", Palette.Accent.red > 0.85f)
-            assertTrue("纯白按钮字应为深灰", Palette.OnPrimary.red < 0.5f)
+            // 纯白底+砖红强调（2026-12-28 用户选砖红）：选中浅砖红底，
+            // 关键按钮/进度砖红白字，其余仍全部浅色
+            assertEquals("纯白主色砖红", Color(0xFFB5503C), Palette.Primary)
+            assertEquals("纯白强调砖红", Color(0xFFB5503C), Palette.Accent)
+            assertEquals("纯白按钮字白", Color.White, Palette.OnPrimary)
             assertTrue("纯白次层应为浅色", Palette.Surface2.red > 0.9f)
-            // 去金色：主色/强调三通道相等为真中性灰，不带暖色偏
-            listOf(Palette.Primary, Palette.Accent, Palette.AccentLight, Palette.AccentText, Palette.AccentSoft)
-                .forEach { c -> assertTrue("应为中性灰 $c", c.red == c.green && c.green == c.blue) }
+            // 选中底浅砖红不刺眼：三通道红>绿>蓝且整体浅
+            assertTrue(Palette.AccentSoft.red > 0.9f && Palette.AccentSoft.red > Palette.AccentSoft.green)
+            assertTrue(Palette.AccentText.red > Palette.AccentText.green)
         }
         // 播放页纯白接线：白底+深字前景+动态背景关闭；前景走 Palette.Text
         // （纯白档即 0xFF1A1A1A，见 Theme.apply），不写死颜色（StyleConsistencyTest 守卫）
@@ -93,7 +94,7 @@ class DarkThemeTest {
         // 设置入口有纯白档
         val profile = File("src/main/java/io/github/aaa0820/audiobook/ui/ProfileScreen.kt").readText()
         assertTrue(profile.contains("ThemeMode.PureWhite -> \"纯白\""))
-        // 纯白不留黑块：播放页轻提示/选中芯片浅色，换源弹层浅底
+        // 纯白播放页轻提示/选中芯片浅色，换源弹层浅底
         assertTrue(player.contains("if (Palette.isPureWhite) Palette.Surface2"))
         assertTrue(player.contains("activeColor: Color = if (Palette.isPureWhite) Palette.Primary"))
         val detail = File("src/main/java/io/github/aaa0820/audiobook/ui/SearchDetail.kt").readText()

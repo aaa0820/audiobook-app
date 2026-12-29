@@ -146,12 +146,12 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 首页（2026-12-25 照用户发的 ts-agk 网页版听书截图复刻）：
- * 浅灰底+灰色强调；顶行左白色胶囊站源切换（当前源短名，点开「选择站源」弹窗直接换源，
+ * 浅灰底+砖红强调；顶行左白色胶囊站源切换（当前源短名，点开「选择站源」弹窗直接换源，
  * 2026-12-25 用户照 ts-agk 弹窗图要求，插件管理入口在弹窗底部）、
  * 中间大圆角搜索框、右白色设置钮（齿轮，设置唯一入口，点进设置页；
  * 2026-12-25 用户拍板「喜马挪左边，右边改设置」，原左耳机等级钮去掉，
  * 等级走「我的」头像行）；
- * 搜索下两排横滑分类胶囊（白底、选中浅灰底深灰字）：第一排「热门推荐」
+ * 搜索下两排横滑分类胶囊（白底、选中浅砖红底砖红字）：第一排「热门推荐」
  * （源默认分类）+频道类真分类，第二排题材类真分类，两排不重复、不编造二级分类，
  * 源分类太少时第二排自动隐藏；下方单个灰色竖条标题+三列长网格连续滚动分页
  * （2026-12-25 用户长截图定版：不再小编精选/排行榜等重复分区）
@@ -985,7 +985,7 @@ internal fun sourceIconColors(source: InstalledSource): List<Color> {
     return palettes[idx]
 }
 
-/** 分类胶囊（照参考图）：白底细边、选中浅灰底+深灰字+灰边 */
+/** 分类胶囊（照参考图）：白底细边、选中浅砖红底+砖红字+砖红边 */
 @Composable
 private fun HomeCategoryPill(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
@@ -1009,7 +1009,7 @@ private fun HomeCategoryPill(label: String, active: Boolean, onClick: () -> Unit
     }
 }
 
-/** 分区标题（照参考图）：灰色竖条+粗黑标题，右侧可选查看全部 */
+/** 分区标题（照参考图）：砖红竖条+粗黑标题，右侧可选查看全部 */
 @Composable
 private fun HomeSectionHead(title: String, onMore: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {

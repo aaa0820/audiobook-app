@@ -7,6 +7,8 @@ import io.github.aaa0820.audiobook.player.INTRO_GUARD_MAX_RESUMES
 import io.github.aaa0820.audiobook.player.INTRO_GUARD_WINDOW_MS
 import io.github.aaa0820.audiobook.player.adjustedSkipSec
 import io.github.aaa0820.audiobook.player.introGuardDone
+import io.github.aaa0820.audiobook.player.IntroSeekDecision
+import io.github.aaa0820.audiobook.player.introSeekDecision
 import io.github.aaa0820.audiobook.player.introGuardRemainingSec
 import io.github.aaa0820.audiobook.player.introGuardShouldResume
 import io.github.aaa0820.audiobook.player.outroTriggerReady
@@ -231,5 +233,17 @@ class SkipDetectionTest {
         assertTrue(introGuardRemainingSec(0L, 1_798_440_081_000L) == 0L)
         assertTrue(introGuardRemainingSec(1_000L, 2_000L) == 0L)
         assertTrue(introGuardRemainingSec(91_000L, 1_000L) == 90L)
+    }
+
+    @Test
+    fun introSeekWaitsForBuffer() {
+        // 2026-12-28 374集：introSeek后无pwr=false，seek进未缓冲
+        // 区间BUFFERING停落点像暂停。缓冲没到落点+2秒不许seek
+        assertTrue(introSeekDecision(1f, 10f, 23) == IntroSeekDecision.Wait)
+        assertTrue(introSeekDecision(1f, 24.9f, 23) == IntroSeekDecision.Wait)
+        assertTrue(introSeekDecision(1f, 25f, 23) == IntroSeekDecision.Seek)
+        // 位置自然播到落点：直接恢复音量，不seek
+        assertTrue(introSeekDecision(22.6f, 23f, 23) == IntroSeekDecision.Unmute)
+        assertTrue(introSeekDecision(30f, 30f, 23) == IntroSeekDecision.Unmute)
     }
 }

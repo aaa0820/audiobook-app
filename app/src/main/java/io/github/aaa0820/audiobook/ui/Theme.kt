@@ -29,7 +29,8 @@ import io.github.aaa0820.audiobook.data.ThemeMode
 
 /**
  * 简单干净（用户第一优先级）+ 全 App 风格色统一（2026-12-25 用户定「风格色统一」）：
- * 所有页面同一套色——浅色中性灰底+灰色强调、深色中性黑底+浅灰强调，
+ * 所有页面同一套色——浅色/纯白中性底+砖红强调、深色中性黑底+浅砖红强调
+ * （2026-12-28 用户选砖红：只用选中态/关键按钮/进度/小徽章，正文仍中性不刺眼），
  * 文字/卡片/描边/选中态/开关/进度条/按钮全走 Palette，不再各页写死旧红橙主色。
  * 例外只留：站源图标彩色方块、免费绿徽章、详情源名蓝标签、封面图本身。
  *
@@ -52,34 +53,33 @@ object Palette {
         private set
     var Muted by mutableStateOf(Color(0xFF8A8A8A))
         private set
-    var Primary by mutableStateOf(Color(0xFF737373))
+    var Primary by mutableStateOf(Color(0xFFB5503C))
         private set
-    /** 主色按钮上的字/图标：纯白主题主色浅灰用深灰字保对比，深色浅灰主色用近黑字，其余白字 */
+    /** 主色按钮上的字/图标：浅色/纯白砖红底白字（5.0:1），深色浅砖红底近黑字 */
     var OnPrimary by mutableStateOf(Color.White)
         private set
     /**
-     * 主色作前景（文字/图标/进度/开关滑块边）时用：浅色/深色与 Primary 同值，
-     * 纯白档 Primary 是浅灰底色（E8，作字在白底仅 1.23:1 近乎隐形），
-     * 前景改深灰 404040（10.3:1）；按钮底仍走 Primary 浅灰不留深色块。
+     * 主色作前景（文字/图标/进度/开关滑块边）时用：浅色/纯白与 Primary 同为砖红
+     * （白底 5.0:1），深色提亮浅砖红保深底对比。
      */
-    var PrimaryText by mutableStateOf(Color(0xFF737373))
+    var PrimaryText by mutableStateOf(Color(0xFFB5503C))
         private set
-    var PrimaryContainer by mutableStateOf(Color(0xFFF0F0F0))
+    var PrimaryContainer by mutableStateOf(Color(0xFFF7E8E4))
         private set
     var Outline by mutableStateOf(Color(0xFFE5E5E5))
         private set
-    /** 首页中性灰底+灰色强调（2026-12-28 用户「把里面的金色元素都去掉」），深色走中性黑+浅灰 */
+    /** 首页中性底+砖红强调（2026-12-28 去金色后用户选砖红），深色走中性黑+浅砖红 */
     var HomeBg by mutableStateOf(Color(0xFFF7F7F7))
         private set
-    var Accent by mutableStateOf(Color(0xFF737373))
+    var Accent by mutableStateOf(Color(0xFFB5503C))
         private set
-    var AccentLight by mutableStateOf(Color(0xFFBFBFBF))
+    var AccentLight by mutableStateOf(Color(0xFFE3B7AC))
         private set
     /** 简洁页取色失败回退深灰（固定深色基调） */
     val DynamicFallback = Color(0xFF2B2B30)
-    var AccentText by mutableStateOf(Color(0xFF404040))
+    var AccentText by mutableStateOf(Color(0xFFA84A36))
         private set
-    var AccentSoft by mutableStateOf(Color(0xFFF0F0F0))
+    var AccentSoft by mutableStateOf(Color(0xFFF7E8E4))
         private set
     var HomeOutline by mutableStateOf(Color(0xFFE5E5E5))
         private set
@@ -94,15 +94,16 @@ object Palette {
     var DetailSourceChipFg by mutableStateOf(Color(0xFF2B6CB0))
         private set
     /** VIP/付费徽章底（字走 HomeBadgeVip） */
-    var BadgeVipBg by mutableStateOf(Color(0xFFF0F0F0))
+    var BadgeVipBg by mutableStateOf(Color(0xFFF7E8E4))
         private set
     /** 免费徽章（例外保留绿，深色照参考图采样） */
     var BadgeFreeBg by mutableStateOf(Color(0xFFE2F5EC))
         private set
     var BadgeFreeFg by mutableStateOf(Color(0xFF159A6C))
         private set
-    /** 封面徽章：VIP 灰 / 免费绿 */
-    val HomeBadgeVip = Color(0xFF737373)
+    /** 封面徽章：付费砖红字（浅砖红底）/ 免费绿；深色提亮 */
+    var HomeBadgeVip by mutableStateOf(Color(0xFFA84A36))
+        private set
     val HomeBadgeFree = Color(0xFF1DB584)
     var isDark by mutableStateOf(false)
         private set
@@ -113,9 +114,9 @@ object Palette {
     val Danger = Color(0xFFB5503C)
     /** 排行前三名次字（浅灰圆底上） */
     val RankText = Color(0xFF404040)
-    /** 收听类型分析环形图：灰色深浅区分，不再彩虹色 */
+    /** 收听类型分析环形图：首色砖红强调，其余灰阶区分，不再彩虹色 */
     val ChartColors = listOf(
-        Color(0xFF737373), Color(0xFF404040), Color(0xFFBFBFBF),
+        Color(0xFFB5503C), Color(0xFF404040), Color(0xFFBFBFBF),
         Color(0xFF8A8A8A), Color(0xFF595959), Color(0xFF404040),
     )
     /** 站源图标底色（例外保留多彩，照参考图；按源名稳定取色在 HomeShelf） */
@@ -154,24 +155,26 @@ object Palette {
             Text = Color(0xFF1A1A1A)
             Text2 = Color(0xFF595959)
             Muted = Color(0xFF8A8A8A)
-            // 全部浅色（2026-12-28 用户）：主色浅灰，不留深色块，字走 OnPrimary 深灰
-            Primary = Color(0xFFE8E8E8)
-            OnPrimary = Color(0xFF333333)
-            PrimaryText = Color(0xFF404040)
-            PrimaryContainer = Color(0xFFF2F2F2)
+            // 纯白底+砖红强调（2026-12-28 用户选砖红）：选中浅砖红底，
+            // 关键按钮/进度砖红，其余仍全部浅色不刺眼
+            Primary = Color(0xFFB5503C)
+            OnPrimary = Color.White
+            PrimaryText = Color(0xFFB5503C)
+            PrimaryContainer = Color(0xFFF7E8E4)
             Outline = Color(0xFFE5E5E5)
             DetailChipBg = Color(0xFFF2F2F2)
             DetailChipFg = Color(0xFF404040)
             DetailSourceChipBg = Color(0xFFE3EEF9)
             DetailSourceChipFg = Color(0xFF2B6CB0)
-            BadgeVipBg = Color(0xFFF2F2F2)
+            BadgeVipBg = Color(0xFFF7E8E4)
+            HomeBadgeVip = Color(0xFFA84A36)
             BadgeFreeBg = Color(0xFFE2F5EC)
             BadgeFreeFg = Color(0xFF159A6C)
             HomeBg = Color(0xFFFFFFFF)
-            Accent = Color(0xFFE8E8E8)
-            AccentLight = Color(0xFFF0F0F0)
-            AccentText = Color(0xFF404040)
-            AccentSoft = Color(0xFFF5F5F5)
+            Accent = Color(0xFFB5503C)
+            AccentLight = Color(0xFFE3B7AC)
+            AccentText = Color(0xFFA84A36)
+            AccentSoft = Color(0xFFF7E8E4)
             HomeOutline = Color(0xFFE5E5E5)
         } else if (dark) {
             Bg = Color(0xFF161618)
@@ -180,23 +183,24 @@ object Palette {
             Text = Color(0xFFF5F5F5)
             Text2 = Color(0xFFA6A6A6)
             Muted = Color(0xFF8A8A8A)
-            Primary = Color(0xFFA6A6A6)
+            Primary = Color(0xFFD97B66)
             OnPrimary = Color(0xFF1A1A1A)
-            PrimaryText = Color(0xFFA6A6A6)
-            PrimaryContainer = Color(0xFF2B2B2B)
+            PrimaryText = Color(0xFFE08A74)
+            PrimaryContainer = Color(0xFF3A2622)
             Outline = Color(0xFF333333)
             DetailChipBg = Color(0xFF2B2B2B)
             DetailChipFg = Color(0xFFD9D9D9)
             DetailSourceChipBg = Color(0xFF1B2B44)
             DetailSourceChipFg = Color(0xFF5EA8E8)
-            BadgeVipBg = Color(0xFF2B2B2B)
+            BadgeVipBg = Color(0xFF3A2622)
+            HomeBadgeVip = Color(0xFFE08A74)
             BadgeFreeBg = Color(0xFF063F2C)
             BadgeFreeFg = Color(0xFF2ED3A3)
             HomeBg = Color(0xFF161618)
-            Accent = Color(0xFFA6A6A6)
-            AccentLight = Color(0xFFBFBFBF)
-            AccentText = Color(0xFFD9D9D9)
-            AccentSoft = Color(0xFF2B2B2B)
+            Accent = Color(0xFFD97B66)
+            AccentLight = Color(0xFF8A4A3C)
+            AccentText = Color(0xFFE8A08D)
+            AccentSoft = Color(0xFF3A2622)
             HomeOutline = Color(0xFF333333)
         } else {
             Bg = Color(0xFFF7F7F7)
@@ -205,33 +209,33 @@ object Palette {
             Text = Color(0xFF1A1A1A)
             Text2 = Color(0xFF595959)
             Muted = Color(0xFF8A8A8A)
-            Primary = Color(0xFF737373)
+            Primary = Color(0xFFB5503C)
             OnPrimary = Color.White
-            PrimaryText = Color(0xFF737373)
-            PrimaryContainer = Color(0xFFF0F0F0)
+            PrimaryText = Color(0xFFB5503C)
+            PrimaryContainer = Color(0xFFF7E8E4)
             Outline = Color(0xFFE5E5E5)
             DetailChipBg = Color(0xFFF0F0F0)
             DetailChipFg = Color(0xFF404040)
             DetailSourceChipBg = Color(0xFFE3EEF9)
             DetailSourceChipFg = Color(0xFF2B6CB0)
-            BadgeVipBg = Color(0xFFF0F0F0)
+            BadgeVipBg = Color(0xFFF7E8E4)
+            HomeBadgeVip = Color(0xFFA84A36)
             BadgeFreeBg = Color(0xFFE2F5EC)
             BadgeFreeFg = Color(0xFF159A6C)
             HomeBg = Color(0xFFF7F7F7)
-            Accent = Color(0xFF737373)
-            AccentLight = Color(0xFFBFBFBF)
-            AccentText = Color(0xFF404040)
-            AccentSoft = Color(0xFFF0F0F0)
+            Accent = Color(0xFFB5503C)
+            AccentLight = Color(0xFFE3B7AC)
+            AccentText = Color(0xFFA84A36)
+            AccentSoft = Color(0xFFF7E8E4)
             HomeOutline = Color(0xFFE5E5E5)
         }
     }
 }
 
 private fun lightScheme() = lightColorScheme(
-    // primary 是 M3 组件前景色（TextButton 字/滑杆/开关/进度），走 PrimaryText；
-    // 纯白档 onPrimary 配深灰前景用白字（浅灰按钮底上的字仍走 Palette.OnPrimary）
+    // primary 是 M3 组件前景色（TextButton 字/滑杆/开关/进度），走 PrimaryText 砖红
     primary = Palette.PrimaryText,
-    onPrimary = if (Palette.isPureWhite) Color.White else Palette.OnPrimary,
+    onPrimary = Palette.OnPrimary,
     primaryContainer = Palette.PrimaryContainer,
     onPrimaryContainer = Palette.AccentText,
     background = Palette.Bg,

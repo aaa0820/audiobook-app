@@ -29,11 +29,11 @@ class StyleConsistencyTest {
     fun semanticColorsAndBottomPaddingUseTokens() {
         val outsideTheme = ui.listFiles { f -> f.extension == "kt" && f.name != "Theme.kt" }
             .orEmpty().joinToString("\n") { it.readText() }
-        // 2026-12-25 用户「风格色统一」：全 App 一套中性灰，UI 层不写死颜色，
+        // 2026-12-25 用户「风格色统一」+12-28 砖红强调：UI 层不写死颜色，
         // 例外色（站源图标/免费VIP徽章/详情源名蓝标签）也收在 Palette 里
         assertFalse("UI 层无写死颜色", outsideTheme.contains("Color(0xFF"))
         val theme = File(ui, "Theme.kt").readText()
-        assertTrue("主色统一灰", theme.contains("Primary = Color(0xFF737373)"))
+        assertTrue("主色统一砖红", theme.contains("Primary = Color(0xFFB5503C)"))
         assertTrue("底色统一浅灰", theme.contains("Bg = Color(0xFFF7F7F7)"))
         assertFalse("旧红橙主色已删", theme.contains("Primary = Color(0xFFF04E30)"))
         // 去金色（2026-12-28 用户「把里面的金色元素都去掉」）：金色 hex 只许旧占位映射一处
@@ -228,7 +228,7 @@ class StyleConsistencyTest {
         assertTrue("每日目标真设置", mine.contains("DAILY_GOAL_OPTIONS") &&
             mine.contains("dailyGoalMinutes = m"))
         assertTrue("两排胶囊真分类拆分", home.contains("homeCategoryRows(categories)"))
-        assertTrue("灰竖条分区标题", home.contains("HomeSectionHead("))
+        assertTrue("砖红竖条分区标题", home.contains("HomeSectionHead("))
         assertTrue("封面网格照参考图比例", home.contains("aspectRatio(0.75f)"))
         assertFalse("首页单网格无排行榜分区", home.contains("HomeSectionBlock"))
         assertFalse("旧横幅轮播已删", home.contains("HomeBanner"))
@@ -236,7 +236,7 @@ class StyleConsistencyTest {
         assertFalse("旧红下划线页签已删", home.contains("HomeCategoryTab"))
         val theme = File(ui, "Theme.kt").readText()
         assertTrue("首页浅灰", theme.contains("HomeBg = Color(0xFFF7F7F7)"))
-        assertTrue("首页灰色强调", theme.contains("Accent = Color(0xFF737373)"))
+        assertTrue("首页砖红强调", theme.contains("Accent = Color(0xFFB5503C)"))
         assertFalse("首页不加领现金/会员/刷歌/公告", home.contains("领现金入口") ||
             home.contains("会员条") || home.contains("刷歌入口") || home.contains("公告条入口"))
         // 徽章只认源声明，未声明不显示

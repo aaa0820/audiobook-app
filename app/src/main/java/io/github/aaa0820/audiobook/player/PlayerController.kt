@@ -190,6 +190,8 @@ class PlayerController(private val context: Context) {
     val isPlaying: Boolean get() = controller?.isPlaying == true
     val playWhenReady: Boolean get() = controller?.playWhenReady == true
     val positionMs: Long get() = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    /** 已缓冲到位置：跳片头 seek 前核对落点已缓冲，防 seek 进未缓冲区间卡死 */
+    val bufferedPositionMs: Long get() = controller?.bufferedPosition?.coerceAtLeast(0L) ?: 0L
     val durationMs: Long get() = controller?.duration?.takeIf { it > 0 } ?: 0L
     val playbackState: Int get() = controller?.playbackState ?: Player.STATE_IDLE
     /** 服务里当前 MediaItem 的 mediaId（无媒体为 null），UI 核对状态归属防串集 */

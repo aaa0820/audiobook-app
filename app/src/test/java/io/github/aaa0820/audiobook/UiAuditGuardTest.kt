@@ -15,8 +15,8 @@ import kotlin.math.min
 
 /**
  * 界面+性能审查分项 C 守卫（2026-12-28）：
- * 纯白档全部浅色后，Primary/Accent 是浅灰底色，作前景（字/图标/进度）
- * 在白底只有 1.23:1 近乎隐形——前景必须走 Palette.PrimaryText；
+ * 前景（字/图标/进度）必须走 Palette.PrimaryText（砖红，白底 5.0:1），
+ * 不直接拿 Primary/Accent 当字色（深色档底色与前景色不同值）；
  * 列表行去重防重复 key 崩、聚合 derivedStateOf 防陈旧/反复比较、
  * 设置页拆 Lazy item、滑杆松手落盘、日志/分享图 IO 不上主线程。
  */
@@ -35,9 +35,9 @@ class UiAuditGuardTest {
 
     @Test
     fun primaryTextReadableInAllThemes() {
-        // 纯白：按钮底仍浅灰（全部浅色），前景深灰可读，按钮字对底可读
+        // 纯白：砖红强调，前景/按钮字对底可读
         Palette.apply(dark = false, pureWhite = true)
-        assertTrue("纯白主色底仍浅色", Palette.Primary.red > 0.85f)
+        assertTrue("纯白主色砖红", Palette.Primary.red > Palette.Primary.green)
         assertTrue(
             "纯白前景对白底 >=4.5:1，实际 ${contrast(Palette.PrimaryText, Palette.Bg)}",
             contrast(Palette.PrimaryText, Palette.Bg) >= 4.5f,

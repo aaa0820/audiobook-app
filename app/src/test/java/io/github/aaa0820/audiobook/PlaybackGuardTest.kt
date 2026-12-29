@@ -124,14 +124,23 @@ class PlaybackGuardTest {
         assert(vm.contains("controller.currentMediaId == mediaKeyLoaded")) {
             "外部暂停同步应核对媒体归属"
         }
-        // 通知控件五键顺序：上一集/后退15/快进15/下一集槽位
+        // 通知控件五键顺序（2026-12-28 换位）：后退15/上一集/暂停/下一集/快进15，
+        // 上下集靠中间（BACK/FORWARD 槽），±15 在外侧（SECONDARY 槽）
         val service = File(root, "player/PlaybackService.kt").readText()
-        val prevIdx = service.indexOf("SLOT_BACK_SECONDARY")
-        val replayIdx = service.indexOf("SLOT_BACK)")
-        val forwardIdx = service.indexOf("SLOT_FORWARD)")
-        val nextIdx = service.indexOf("SLOT_FORWARD_SECONDARY")
-        assert(prevIdx in 0 until replayIdx && replayIdx < forwardIdx && forwardIdx < nextIdx) {
-            "通知控件槽位顺序应为上一集/后退15/快进15/下一集"
+        val replayIdx = service.indexOf("SLOT_BACK_SECONDARY")
+        val prevIdx = service.indexOf("SLOT_BACK)")
+        val nextIdx = service.indexOf("SLOT_FORWARD)")
+        val forwardIdx = service.indexOf("SLOT_FORWARD_SECONDARY")
+        assert(replayIdx in 0 until prevIdx && prevIdx < nextIdx && nextIdx < forwardIdx) {
+            "通知控件槽位顺序应为后退15/上一集/下一集/快进15"
+        }
+        // provider 拼装同序：seekBack 在上一集前、下一集在 seekForward 前
+        val provider = service.substringAfter("FiveButtonNotificationProvider(")
+        assert(provider.indexOf("seekBack?.let") in 0 until provider.indexOf("\"上一集\"")) {
+            "通知 provider 后退15 应在上一集前"
+        }
+        assert(provider.indexOf("\"下一集\"") in 0 until provider.indexOf("seekForward?.let")) {
+            "通知 provider 下一集应在快进15前"
         }
         // ±15 必须走自定义命令：默认 provider 过滤 Player 命令按钮只剩三键
         assert(service.contains("setSessionCommand(SessionCommand(ACTION_SEEK_BACK_15")) {
@@ -162,6 +171,12 @@ class PlaybackGuardTest {
         assert(vm.contains("outroTriggerReady(")) { "片尾判定未走守卫" }
         assert(vm.contains("staleEnded")) { "切集迟到 ENDED 未守卫" }
         assert(vm.contains("bufferingStuckTicks")) { "缓冲卡死看门狗缺失" }
+        // 374集：缓冲看门狗原地seek重置加载、每6秒seek永远缓冲不完
+        assert(!vm.contains("controller.seekTo(posNow.toLong())")) {
+            "缓冲看门狗不许原地seek重置加载"
+        }
+        assert(vm.contains("introSeekDecision(")) { "跳片头未等缓冲到落点" }
+        assert(vm.contains("bufferedPositionMs")) { "未核对已缓冲位置" }
         assert(vm.contains("lastStartAtMs = System.currentTimeMillis()")) {
             "起播时刻未记录，迟到事件守卫无从判断"
         }
@@ -193,6 +208,7 @@ class PlaybackGuardTest {
         assert(vm.contains("DiagLog.log(")) { "诊断事件未落盘" }
         val service = File(root, "player/PlaybackService.kt").readText()
         assert(service.contains("serviceGuard forcePlay")) { "服务侧强制恢复未接线" }
+        assert(service.contains("maybeFallbackIntroSeek()")) { "服务兜底跳片头未等缓冲" }
         assert(service.contains("PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS")) {
             "焦点丢失未区分处理"
         }

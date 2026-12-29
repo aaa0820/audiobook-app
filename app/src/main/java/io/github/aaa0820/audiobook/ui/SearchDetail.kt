@@ -520,7 +520,7 @@ private fun AggSearchPane(
     }
 }
 
-/** 左侧源行：选中浅蓝底+风格色字，未选中浅灰底，失败/无结果弱化不消失 */
+/** 左侧源行：选中浅砖红底+砖红字，未选中浅灰底，失败/无结果弱化不消失 */
 @Composable
 private fun AggSourceRow(
     label: String,
@@ -686,7 +686,7 @@ internal fun detailPlaysText(playsCount: Long, plays: String): String? {
 
 /**
  * 详情页（2026-12-25 照 ts-agk 详情图）：左竖封面、右书名/作者/标签胶囊/
- * 播放量+集数，分隔线后灰竖条「简介」可展开收起，下接目录区+底部双按钮。
+ * 播放量+集数，分隔线后砖红竖条「简介」可展开收起，下接目录区+底部双按钮。
  * 播放量只在详情页显示（用户更正「显示」），首页/搜索维持不显示；
  * 标签/集数/简介只用源真数据，没有不编造。
  */
@@ -1066,7 +1066,7 @@ fun DetailContent(
 
             item {
                 // 章节列表照 ts-agk 图（2026-12-25）：与页面同底、无白卡，
-                // 灰竖条「章节列表 (N集)」+ 右侧深色胶囊正序/倒序；片头片尾框用户说不要，不加
+                // 砖红竖条「章节列表 (N集)」+ 右侧深色胶囊正序/倒序；片头片尾框用户说不要，不加
                 Column(
                     Modifier.fillMaxWidth().background(Palette.HomeBg)
                         .padding(horizontal = 15.dp)

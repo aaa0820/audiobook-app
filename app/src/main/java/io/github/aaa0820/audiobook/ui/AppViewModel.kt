@@ -4410,8 +4410,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (pendingIntroSeekSec <= 0) return
         if (mediaKeyLoaded == null || controller.currentMediaId != pendingIntroSeekKey) return
-        val waitedMs = System.currentTimeMillis() - pendingIntroSeekAtMs
-        if (!controller.isPlaying && waitedMs < 5_000) return
+        // 缓冲没追上落点不 seek：374集日志 introSeek 后无 pwr=false，
+        // 不是被打停，是 seek 进未缓冲区间 BUFFERING 停在落点。
+        // 静音继续播等缓冲；位置自然到落点直接恢复音量（不 seek 不卡）。
+        // 旧「5秒没出声也 seek 兜底」正是把慢源推进未缓冲区的元凶，删掉。
+        when (io.github.aaa0820.audiobook.player.introSeekDecision(
+            controller.positionMs / 1000f,
+            controller.bufferedPositionMs / 1000f,
+            pendingIntroSeekSec,
+        )) {
+            io.github.aaa0820.audiobook.player.IntroSeekDecision.Wait -> return
+            io.github.aaa0820.audiobook.player.IntroSeekDecision.Unmute -> {
+                io.github.aaa0820.audiobook.player.DiagLog.log(
+                    "introSeek unmute pos=${controller.positionMs / 1000} " +
+                        "target=$pendingIntroSeekSec",
+                )
+                pendingIntroSeekSec = 0
+                pendingIntroSeekKey = null
+                controller.setVolume(1f)
+                controller.resume()
+                player = player.copy(playing = true)
+                return
+            }
+            io.github.aaa0820.audiobook.player.IntroSeekDecision.Seek -> Unit
+        }
+        if (!controller.isPlaying &&
+            controller.playbackState == Player.STATE_BUFFERING
+        ) return
         val target = pendingIntroSeekSec
         val targetKey = pendingIntroSeekKey
         pendingIntroSeekSec = 0
@@ -4429,7 +4454,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player = player.copy(playing = true)
         pendingVolumeRestoreSec = target
         pendingVolumeRestoreAtMs = System.currentTimeMillis()
-        io.github.aaa0820.audiobook.player.DiagLog.log("introSeek applied target=$target key=$targetKey")
+        io.github.aaa0820.audiobook.player.DiagLog.log("introSeek applied target=$target buffered=${controller.bufferedPositionMs / 1000} key=$targetKey")
     }
     /** 正在自动进下一集（防片尾触发与 STATE_ENDED 双重推进） */
     private var advancing = false
@@ -5718,7 +5743,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (bufferingStuckTicks >= 6) {
                     bufferingStuckTicks = 0
-                    controller.seekTo(posNow.toLong())
+                    // 不许原地 seek：seek 会重置正在进行的加载，
+                    // 每6秒 seek 一次慢源永远缓冲不完、停在落点像暂停
+                    // （374集）。只 resume 让 ExoPlayer 把这一段拉完，
+                    // 真失败会走 error 自愈重试/换源。
+                    io.github.aaa0820.audiobook.player.DiagLog.log(
+                        "bufferingStuck pos=${posNow.toInt()} " +
+                            "buffered=${controller.bufferedPositionMs / 1000} resumeOnly",
+                    )
                     controller.resume()
                 }
             } else {

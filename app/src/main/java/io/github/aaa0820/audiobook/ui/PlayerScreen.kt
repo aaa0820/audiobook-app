@@ -1819,7 +1819,7 @@ private fun Chip(
         Modifier.clip(RoundedCornerShape(999.dp))
             .background(
                 if (active) {
-                    // 纯白全部浅色：选中芯片浅灰底，不用深色/黑块
+                    // 纯白选中芯片砖红底白字（强调色）
                     if (Palette.isPureWhite) Palette.Primary else activeColor
                 } else inactiveColor,
             )

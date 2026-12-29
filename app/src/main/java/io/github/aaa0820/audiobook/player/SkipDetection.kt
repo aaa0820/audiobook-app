@@ -128,6 +128,23 @@ fun introGuardPastLanding(positionSec: Float, targetSec: Int): Boolean =
     targetSec > 0 && positionSec >= targetSec + 5f
 
 /** 守卫窗内被打停：该自动恢复播放 */
+/** 跳片头落点决策：缓冲没到落点不许 seek（2026-12-28 374集日志：
+ * introSeek 后无 pwr=false、守卫没被打停，是 seek 进未缓冲区间
+ * BUFFERING 停在落点不出声，看着像暂停）。静音继续播等缓冲追上
+ * 落点再 seek；位置自然播到落点就直接恢复音量不 seek。 */
+enum class IntroSeekDecision { Wait, Seek, Unmute }
+
+fun introSeekDecision(
+    positionSec: Float,
+    bufferedSec: Float,
+    targetSec: Int,
+): IntroSeekDecision = when {
+    targetSec <= 0 -> IntroSeekDecision.Unmute
+    positionSec >= targetSec - 0.5f -> IntroSeekDecision.Unmute
+    bufferedSec >= targetSec + 2f -> IntroSeekDecision.Seek
+    else -> IntroSeekDecision.Wait
+}
+
 fun introGuardShouldResume(
     elapsedMs: Long,
     playWhenReady: Boolean,

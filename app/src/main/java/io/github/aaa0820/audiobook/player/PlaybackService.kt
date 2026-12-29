@@ -83,6 +83,52 @@ class PlaybackService : MediaSessionService() {
     /** 服务自己的预解析缓存入口（与界面共用落盘 resolved-audio.json） */
     private val servicePrefetch by lazy { PrefetchManager(this) }
 
+    /** 服务兜底跳片头推进：静音播等缓冲到落点再 seek，
+     *  位置自然到落点直接恢复音量；500ms 轮询直到处理完 */
+    private fun maybeFallbackIntroSeek() {
+        val pending = fallbackIntroPending ?: return
+        if (player.currentMediaItem?.mediaId != pending.first) {
+            fallbackIntroPending = null
+            player.volume = 1f
+            return
+        }
+        when (introSeekDecision(
+            player.currentPosition / 1000f,
+            player.bufferedPosition / 1000f,
+            pending.second,
+        )) {
+            IntroSeekDecision.Wait ->
+                mainHandler.postDelayed({ maybeFallbackIntroSeek() }, 500L)
+            IntroSeekDecision.Unmute -> {
+                fallbackIntroPending = null
+                player.volume = 1f
+                player.play()
+                DiagLog.log("serviceAdvance introUnmute target=${pending.second}")
+            }
+            IntroSeekDecision.Seek -> {
+                if (!player.isPlaying &&
+                    player.playbackState == Player.STATE_BUFFERING
+                ) {
+                    mainHandler.postDelayed({ maybeFallbackIntroSeek() }, 500L)
+                    return
+                }
+                fallbackIntroPending = null
+                armIntroGuard(pending.second)
+                player.seekTo(pending.second * 1000L)
+                player.play()
+                mainHandler.postDelayed({
+                    if (player.currentMediaItem?.mediaId == pending.first) {
+                        player.volume = 1f
+                    }
+                }, 1_000L)
+                DiagLog.log(
+                    "serviceAdvance introSeek target=${pending.second} " +
+                        "buffered=${player.bufferedPosition / 1000}",
+                )
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 预缓冲缓存数据源：已预下载的集按 customCacheKey 命中 SimpleCache 秒开，
@@ -189,23 +235,9 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                // 服务兜底跳片头：真出声后先武装守卫再 seek 落点，
-                // 与界面侧同一口径（静音起播、防未缓冲区间冷启动卡死）
-                val pending = fallbackIntroPending
-                if (isPlaying && pending != null &&
-                    player.currentMediaItem?.mediaId == pending.first
-                ) {
-                    fallbackIntroPending = null
-                    armIntroGuard(pending.second)
-                    player.seekTo(pending.second * 1000L)
-                    player.play()
-                    mainHandler.postDelayed({
-                        if (player.currentMediaItem?.mediaId == pending.first) {
-                            player.volume = 1f
-                        }
-                    }, 1_000L)
-                    DiagLog.log("serviceAdvance introSeek target=${pending.second}")
-                }
+                // 服务兜底跳片头：缓冲追上落点才 seek（与界面侧同一
+                // 口径，seek 进未缓冲区间会 BUFFERING 停在落点像暂停）
+                if (isPlaying) maybeFallbackIntroSeek()
                 if (isPlaying && introGuardUntilMs > 0 &&
                     player.currentPosition / 1000 >= introGuardTargetSec + 5
                 ) {
@@ -560,30 +592,32 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun mediaButtonPreferences(): List<CommandButton> = listOf(
-        // 五键排布（2026-12-27 用户「控件也不行」）：上一集 / 后退15秒 /
-        // 播放暂停（系统居中）/ 快进15秒 / 下一集，锁屏/vivo 原子同序
-        CommandButton.Builder()
-            .setDisplayName("上一集")
-            .setIconResId(R.drawable.ic_notif_prev)
-            .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
-            .build(),
+        // 五键排布（2026-12-28 用户换位）：后退15秒 / 上一集 /
+        // 播放暂停（系统居中）/ 下一集 / 快进15秒，上下集靠中间，
+        // ±15 在外侧；槽位 BACK/FORWARD 给上下集（紧凑视图取上下集+暂停），
+        // SECONDARY 给 ±15，锁屏/vivo 原子同序
         CommandButton.Builder()
             .setDisplayName("后退15秒")
             .setIconResId(R.drawable.ic_notif_replay15)
             .setSessionCommand(SessionCommand(ACTION_SEEK_BACK_15, Bundle.EMPTY))
-            .setSlots(CommandButton.SLOT_BACK)
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
             .build(),
         CommandButton.Builder()
-            .setDisplayName("快进15秒")
-            .setIconResId(R.drawable.ic_notif_forward15)
-            .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD_15, Bundle.EMPTY))
-            .setSlots(CommandButton.SLOT_FORWARD)
+            .setDisplayName("上一集")
+            .setIconResId(R.drawable.ic_notif_prev)
+            .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .setSlots(CommandButton.SLOT_BACK)
             .build(),
         CommandButton.Builder()
             .setDisplayName("下一集")
             .setIconResId(R.drawable.ic_notif_next)
             .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            .setSlots(CommandButton.SLOT_FORWARD)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("快进15秒")
+            .setIconResId(R.drawable.ic_notif_forward15)
+            .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD_15, Bundle.EMPTY))
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
             .build(),
     )
@@ -757,11 +791,11 @@ class PlaybackService : MediaSessionService() {
 
 
 /**
- * 五键通知 provider：上一集 / 后退15 / 播放暂停 / 快进15 / 下一集。
+ * 五键通知 provider：后退15 / 上一集 / 播放暂停 / 下一集 / 快进15（上下集靠中间）。
  * 默认 getMediaButtons 只拼上一集/播放/下一集 + 尾部自定义按钮，
  * ±15 用 Player 命令时在 createNotification 就被过滤（只剩三键），
  * 且自定义按钮排在下一集之后顺序也错。故 ±15 走自定义 SessionCommand，
- * 这里按固定顺序拼五键；紧凑视图仍取上一集/播放/下一集（下标 0/2/4）。
+ * 这里按固定顺序拼五键；紧凑视图按槽位取上一集/播放/下一集。
  */
 @UnstableApi
 private class FiveButtonNotificationProvider(
@@ -780,6 +814,7 @@ private class FiveButtonNotificationProvider(
             it.sessionCommand?.customAction == PlaybackService.ACTION_SEEK_FORWARD_15
         }
         val buttons = ImmutableList.builder<CommandButton>()
+        seekBack?.let { buttons.add(it) }
         buttons.add(
             CommandButton.Builder()
                 .setDisplayName("上一集")
@@ -787,7 +822,6 @@ private class FiveButtonNotificationProvider(
                 .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                 .build(),
         )
-        seekBack?.let { buttons.add(it) }
         buttons.add(
             CommandButton.Builder()
                 .setDisplayName(if (showPauseButton) "暂停" else "播放")
@@ -801,7 +835,6 @@ private class FiveButtonNotificationProvider(
                 .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
                 .build(),
         )
-        seekForward?.let { buttons.add(it) }
         buttons.add(
             CommandButton.Builder()
                 .setDisplayName("下一集")
@@ -809,6 +842,7 @@ private class FiveButtonNotificationProvider(
                 .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                 .build(),
         )
+        seekForward?.let { buttons.add(it) }
         return buttons.build()
     }
 }

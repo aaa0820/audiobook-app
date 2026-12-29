@@ -352,7 +352,7 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
 private val MINE_SOURCE_COLORS get() = Palette.ChartColors
 
 /**
- * 「我的」头像：浅灰环 + 自定义头像图（无图时灰色渐变底+昵称首字），
+ * 「我的」头像：浅砖红环 + 自定义头像图（无图时砖红渐变底+昵称首字），
  * 右下小相机角标只作提示；整行一个入口进编辑资料，头像本身不单独点击。
  */
 @Composable
@@ -373,8 +373,8 @@ private fun MineAvatar(nickname: String, avatarFile: java.io.File?) {
         ) {
             Text(
                 nickname.take(1).ifEmpty { "听" },
-                // 纯白档渐变近白，白字隐形；AccentText 三档都可读
-                color = Palette.AccentText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                // 砖红渐变底上走 OnPrimary（浅色白字/深色近黑字）保对比
+                color = Palette.OnPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold,
             )
             if (avatarFile != null) {
                 AsyncImage(
