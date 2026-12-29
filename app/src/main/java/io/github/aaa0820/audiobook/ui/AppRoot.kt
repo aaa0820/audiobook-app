@@ -273,6 +273,7 @@ internal fun setPlayerImmersive(window: Window, hide: Boolean) {
 private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
     val book = vm.currentBook ?: return
     val context = LocalContext.current
+    // 预加载播放器大图：迷你条在时先把 1080 大封面烘进缓存，点进播放页首帧即出图
     androidx.compose.runtime.LaunchedEffect(book.coverUrl) {
         book.coverUrl?.let { url ->
             coil.Coil.imageLoader(context).enqueue(
