@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import kotlinx.coroutines.asCoroutineDispatcher
 import androidx.media3.common.Player
 import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.AppDatabase
@@ -4946,7 +4947,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var ticksSinceFlush = 0
     /** 进度落盘串行锁：并发 flush 的读改写会互相覆盖 listenedSec/位置 */
     private val flushMutex = kotlinx.coroutines.sync.Mutex()
-    private val flushDispatcher = kotlinx.coroutines.asCoroutineDispatcher(
+    private val flushDispatcher = asCoroutineDispatcher(
         java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "flush-progress").apply { isDaemon = true }
         },
