@@ -58,8 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1264,7 +1264,6 @@ fun DetailContent(
                 Button(
                     onClick = onToggleShelf,
                     modifier = Modifier.weight(if (showSubscribe) 1.0f else 0.92f).height(50.dp),
-                    // 默认 contentPadding 横向 24dp×2，三按钮时把文字挤成竖排，必须收窄
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -1281,10 +1280,8 @@ fun DetailContent(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         if (shelfAdded) "已加入" else "加入书架",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, softWrap = false,
                     )
                 }
                 if (showSubscribe) {
@@ -1315,20 +1312,14 @@ fun DetailContent(
                                 subscribed -> "已订阅"
                                 else -> "订阅"
                             },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, softWrap = false,
                         )
                     }
                 }
                 Button(
                     onClick = {
-                        onPlay(
-                            shelfChapterIndex,
-                            shelfPositionSec,
-                            chapters.ifEmpty { null },
-                        )
+                        onPlay(shelfChapterIndex, shelfPositionSec, chapters.ifEmpty { null })
                     },
                     modifier = Modifier.weight(1.12f).height(50.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),

@@ -1,5 +1,7 @@
 package io.github.aaa0820.audiobook.ui
 
+import io.github.aaa0820.audiobook.data.cleanBookTitle
+
 import android.app.Activity
 import android.os.Build
 import android.view.Window
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,9 +32,11 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -69,10 +74,12 @@ import dev.chrisbanes.haze.hazeSource
  * 订阅页 2026-12-28 用户「单独加个订源」单独成页），迷你播放器默认左下悬浮胶囊。
  * 详情/播放器与「我的」子页（历史/插件/播放设置/等级/成就）全屏带返回，不带底栏。
  *
- * 底栏磨砂（用户 2026-12-24 定，只底栏、其他页不加重毛玻璃）：内容层全屏延伸到
- * 底栏下方并注册为 Haze source，底栏独立圆角卡覆盖其上做背景模糊+高不透明底，胶囊白色悬浮其上方左侧，
- * 滚动时封面/文字在底栏下透出模糊；图标文字在模糊层之上绘制，对比不受影响，
- * 选中态仍风格色。各列表 contentPadding 底部留 232dp，滚到底最后一项不被底栏压住。
+ * 底栏照漫读（Yomari）样式（2026-12-29 用户「把底栏变成漫读那样式的」+参考图）：
+ * 左侧悬浮毛玻璃胶囊四入口 + 右侧分离的同高圆形搜索按钮（搜索唯一入口，
+ * 首页顶行不再放搜索框防重复），距边/距底 14dp、间距 10dp、高 64dp，
+ * 选中是 56dp 整圆浅砖红填充包住图标+文字、砖红字（漫读为蓝色，听书走砖红强调）。
+ * 内容层全屏延伸到停靠区下方并注册为 Haze source，滚动时封面在毛玻璃下透出模糊；
+ * 图标文字在模糊层之上绘制。各列表 contentPadding 底部留 232dp 不被压住。
  * Haze 1.5.1：Android 12L(API 32)+ 真模糊，API 32 以下（含 minSdk 23）自动回退
  * 半透明 scrim（fallbackTint），不崩、不黑屏。
  */
@@ -146,59 +153,91 @@ fun AppRoot(vm: AppViewModel) {
             }
         }
         if (showChrome) {
-            // 底栏分层（2026-12-24 用户真机：整块磨砂糊、书名透出）：底栏独立圆角卡，
-            // 磨砂底 alpha 0.88 只透模糊不透文字，
-            // 细边框定界，选中态胶囊底。内容底部 padding 232dp 不被盖。
-            Column(
+            // 漫读式停靠区：悬浮毛玻璃胶囊（四入口）+ 右侧独立圆形搜索钮，
+            // 两者同高 64dp、同毛玻璃/描边/阴影（照 Yomari .bottom-dock/.bottom-nav/.nav-search-btn 量）
+            val dockGlass = HazeStyle(
+                backgroundColor = Color.Transparent,
+                tint = HazeTint(Palette.Surface.copy(alpha = 0.55f)),
+                blurRadius = 20.dp,
+                noiseFactor = 0.04f,
+                fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.94f)),
+            )
+            Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    Modifier.fillMaxWidth().height(60.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .hazeEffect(
-                            state = hazeState,
-                            style = HazeStyle(
-                                backgroundColor = Color.Transparent,
-                                tint = HazeTint(Palette.Surface.copy(alpha = 0.88f)),
-                                blurRadius = 24.dp,
-                                noiseFactor = 0.04f,
-                                fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.96f)),
-                            ),
-                        )
-                        .border(0.7.dp, Palette.Outline, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    Modifier.weight(1f).height(64.dp)
+                        .shadow(14.dp, RoundedCornerShape(999.dp), clip = false)
+                        .clip(RoundedCornerShape(999.dp))
+                        .hazeEffect(state = hazeState, style = dockGlass)
+                        .border(1.dp, Palette.Outline.copy(alpha = 0.9f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NavItem("首页", Icons.Rounded.Home, vm.tab == Screen.Home) {
+                    NavItem("首页", Icons.Rounded.Home, vm.tab == Screen.Home && vm.screen != Screen.Search) {
                         vm.selectTab(Screen.Home)
                     }
-                    NavItem("订阅", Icons.Rounded.Headphones, vm.tab == Screen.Subscribe) {
+                    NavItem("订阅", Icons.Rounded.Headphones, vm.tab == Screen.Subscribe && vm.screen != Screen.Search) {
                         vm.selectTab(Screen.Subscribe)
                     }
-                    NavItem("书架", Icons.Rounded.MenuBook, vm.tab == Screen.Shelf) {
+                    NavItem("书架", Icons.Rounded.MenuBook, vm.tab == Screen.Shelf && vm.screen != Screen.Search) {
                         vm.selectTab(Screen.Shelf)
                     }
-                    NavItem("我的", Icons.Rounded.Person, vm.tab == Screen.Profile) {
+                    NavItem("我的", Icons.Rounded.Person, vm.tab == Screen.Profile && vm.screen != Screen.Search) {
                         vm.selectTab(Screen.Profile)
                     }
                 }
+                // 圆形搜索按钮：搜索唯一入口（首页顶行搜索框已撤，防重复入口）
+                val searchActive = vm.screen == Screen.Search
+                Box(
+                    Modifier.size(64.dp)
+                        .shadow(14.dp, CircleShape, clip = false)
+                        .clip(CircleShape)
+                        .hazeEffect(state = hazeState, style = dockGlass)
+                        .background(
+                            if (searchActive) Palette.AccentSoft.copy(alpha = 0.9f)
+                            else Color.Transparent
+                        )
+                        .border(
+                            1.dp,
+                            if (searchActive) Palette.Accent.copy(alpha = 0.22f)
+                            else Palette.Outline.copy(alpha = 0.9f),
+                            CircleShape,
+                        )
+                        .semantics {
+                            role = Role.Button
+                            selected = searchActive
+                        }
+                        .clickable { vm.screen = Screen.Search },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Search, contentDescription = "搜索",
+                        tint = if (searchActive) Palette.AccentText else Palette.Text,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
         }
-        // 迷你播放器默认就是左下悬浮胶囊（用户 2026-12-24「直接这样」，不再用整条条形）：
-        // 白色圆角胶囊 / 左圆封面 / 中间播放键+进度环 / 右 × 关闭，悬浮底栏上方左侧。
+        // 迷你播放条照参考录屏（2026-12-29 用户「看这个」指底部播放栏）：
+        // 整宽悬浮胶囊，圆封面+集名/书名+暂停/下一集；无进度线、无关闭钮，
+        // 尺寸照参考图缩小（用户「去掉，我看我们的有点大」）。
         if (showChrome && vm.currentBook != null) {
             MiniCapsule(
                 vm,
                 // zIndex+独立图层：压在磨砂底栏/Haze 内容层之上，
                 // 防每秒 tick 重组时被内容层盖住闪烁（2026-12-28 录屏）
-                Modifier.align(Alignment.BottomStart)
+                Modifier.align(Alignment.BottomCenter)
                     .zIndex(2f)
                     .graphicsLayer { }
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, bottom = 84.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 84.dp),
             )
         }
     }
@@ -233,8 +272,6 @@ internal fun setPlayerImmersive(window: Window, hide: Boolean) {
 @Composable
 private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
     val book = vm.currentBook ?: return
-    // 预加载播放器大图：点胶囊进全屏时封面已在缓存，不先出字后出图。
-    // sharpen 与播放页同请求形状（Transformation+INEXACT），否则缓存条目对不上白预加载
     val context = LocalContext.current
     androidx.compose.runtime.LaunchedEffect(book.coverUrl) {
         book.coverUrl?.let { url ->
@@ -244,37 +281,42 @@ private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
         }
     }
     val chapter = vm.currentChapter
-    // 照参考图量：胶囊约屏宽 1/3、高 56dp（132x56dp），圆封面 46dp、
-    // 播放进度环 38dp、× 触区 30dp；白色底+轻阴影，悬浮不占满整行。
-    Row(
+    // 照参考图量（921px宽≈360dp）：播放条高约50dp、圆封面约38-40dp，
+    // 集名粗体一行+书名灰字一行，右暂停/下一集。无进度线、无×。
+    Box(
         modifier
             .shadow(8.dp, RoundedCornerShape(999.dp), clip = false)
             .clip(RoundedCornerShape(999.dp))
-            .background(Palette.Surface)
+            .background(Palette.Surface.copy(alpha = 0.96f))
             .border(0.7.dp, Palette.Outline, RoundedCornerShape(999.dp))
-            .height(56.dp)
-            .padding(start = 5.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .clickable { vm.openPlayer() },
     ) {
-        // 点封面进全屏播放器；播放键直接播放/暂停不进播放器（整行不设点击防抢键）
-        Box(Modifier.size(46.dp).clip(CircleShape).clickable { vm.openPlayer() }) {
-            Cover(book, 46.dp, 46.dp, titleSize = 0, contentDescription = book.title)
-        }
-        Spacer(Modifier.width(6.dp))
-        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(
-                progress = {
-                    val dur = vm.player.durationSec.takeIf { it > 0 }
-                        ?: chapter?.durationSec?.toFloat() ?: 0f
-                    if (dur > 0) (vm.player.positionSec / dur).coerceIn(0f, 1f) else 0f
-                },
-                modifier = Modifier.size(38.dp),
-                color = Palette.Text,
-                trackColor = Palette.Surface2,
-                strokeWidth = 2.5.dp,
-            )
+        Row(
+            Modifier.fillMaxWidth().height(52.dp)
+                .padding(start = 6.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(40.dp).clip(CircleShape)) {
+                Cover(book, 40.dp, 40.dp, titleSize = 0, contentDescription = book.title)
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    chapter?.title?.takeIf { it.isNotBlank() } ?: cleanBookTitle(book.title),
+                    color = Palette.Text, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    cleanBookTitle(book.title) +
+                        if (vm.player.playing) "" else " · 已暂停",
+                    color = Palette.Muted, fontSize = 11.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable { vm.togglePlay() },
+                Modifier.size(38.dp).clip(CircleShape).clickable { vm.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (vm.playerBuffering) {
@@ -285,19 +327,20 @@ private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
                 } else Icon(
                     if (vm.player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (vm.player.playing) "暂停" else "播放",
-                    tint = Palette.Text, modifier = Modifier.size(20.dp),
+                    tint = Palette.Text, modifier = Modifier.size(24.dp),
                 )
             }
-        }
-        Spacer(Modifier.width(2.dp))
-        Box(
-            Modifier.size(30.dp).clip(CircleShape).clickable { vm.closeMiniPlayer() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Rounded.Close, contentDescription = "关闭播放器",
-                tint = Palette.Muted, modifier = Modifier.size(18.dp),
-            )
+            Box(
+                Modifier.size(36.dp).clip(CircleShape)
+                    .clickable(enabled = vm.hasNextChapter()) { vm.jumpChapter(1) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.SkipNext, contentDescription = "下一集",
+                    tint = if (vm.hasNextChapter()) Palette.Text else Palette.Muted,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
     }
 }
@@ -309,27 +352,44 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    Column(
-        Modifier.weight(1f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (active) Palette.AccentSoft else Color.Transparent)
+    // 照漫读 .nav-pill：选中整圆 56dp 浅砖红填充+砖红细环，图标+文字一起包住；
+    // 未选中深字半粗（参考图黑图标黑字），压在毛玻璃上也读得清
+    val fg = if (active) Palette.AccentText else Palette.Text.copy(alpha = 0.82f)
+    Box(
+        Modifier.weight(1f).fillMaxHeight()
+            .clip(RoundedCornerShape(999.dp))
             .semantics {
                 role = Role.Tab
                 selected = active
             }
-            .clickable(onClick = onClick).padding(vertical = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon, contentDescription = null,
-            tint = if (active) Palette.AccentText else Palette.Muted,
-            modifier = Modifier.size(23.dp),
-        )
-        Text(
-            label, fontSize = 11.sp,
-            color = if (active) Palette.AccentText else Palette.Muted,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-        )
+        Column(
+            Modifier.size(56.dp)
+                .clip(CircleShape)
+                .background(
+                    if (active) Palette.AccentSoft.copy(alpha = 0.9f) else Color.Transparent
+                )
+                .border(
+                    1.dp,
+                    if (active) Palette.Accent.copy(alpha = 0.22f) else Color.Transparent,
+                    CircleShape,
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        ) {
+            Icon(
+                icon, contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(23.dp),
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                label, fontSize = 11.sp, lineHeight = 12.sp,
+                color = fg,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            )
+        }
     }
 }
-

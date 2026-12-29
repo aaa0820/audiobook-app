@@ -219,7 +219,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
         contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 10.dp, bottom = UiTokens.BottomContentPadding),
     ) {
         item {
-            // 顶行：左站源胶囊（弹窗直接换源）、中搜索框、右设置钮（设置唯一入口）
+            // 顶行：左站源胶囊（弹窗直接换源）、右设置钮（设置唯一入口）；搜索在底栏圆形钮
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 左胶囊：当前源短名 ⇄（文字在前符号在后，用户指出反了），点开选择站源弹窗直接换源。
                 // 宽度与下方第一排「热门推荐」胶囊对齐（14dp 内边距×2+4字×12sp≈76dp），
@@ -245,7 +245,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                SearchCapsule(Modifier.weight(1f)) { vm.screen = Screen.Search }
+                Spacer(Modifier.weight(1f)) // 搜索已移到底栏圆形钮（漫读样式），顶行不重复放搜索框
                 Spacer(Modifier.width(8.dp))
                 // 右设置钮：白胶囊与顶行同高，设置唯一入口
                 Box(
@@ -450,7 +450,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 内置喜马首页（2026-12-28 用户定：首页喜马发现、其他源保留切换，源只播放）：
- * 顶行源胶囊显「喜马」点开切源、搜索、设置；分类胶囊两排横滑
+ * 顶行源胶囊显「喜马」点开切源、右设置；搜索在底栏圆形钮；分类胶囊两排横滑
  * （热门推荐/排行榜/男频女频/题材/频道，官网真分类）；登录后顶部
  * 「订阅更新」横滑（未听徽章真数据），未登录不显示不冒充；
  * 下方 3 列网格同源首页样式，点书走已装喜马源详情/播放。
@@ -505,7 +505,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                SearchCapsule(Modifier.weight(1f)) { vm.screen = Screen.Search }
+                Spacer(Modifier.weight(1f)) // 搜索已移到底栏圆形钮（漫读样式），顶行不重复放搜索框
                 Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier.size(34.dp).clip(RoundedCornerShape(999.dp))

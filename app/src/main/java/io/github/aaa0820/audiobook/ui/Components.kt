@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -156,27 +155,6 @@ fun Cover(
                 )
             }
         }
-    }
-}
-
-/** 顶部只保留一个胶囊：搜索入口 */
-@Composable
-fun SearchCapsule(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(34.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(Palette.Surface)
-            .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
-            .semantics { role = Role.Button }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("搜索有声书...", color = Palette.Muted, fontSize = 12.sp)
     }
 }
 

@@ -32,10 +32,12 @@ class HomeCategoryTabsTest {
         val root = File("src/main/java/io/github/aaa0820/audiobook")
         val home = File(root, "ui/HomeShelf.kt").readText()
         val vm = File(root, "ui/AppViewModel.kt").readText()
-        // 搜索框之后紧跟分类胶囊，热门推荐胶囊回默认分类
-        val searchIdx = home.indexOf("SearchCapsule")
+        // 顶行（源胶囊）之后紧跟分类胶囊，热门推荐胶囊回默认分类；
+        // 搜索已移到底栏圆形钮，首页不再有搜索框（2026-12-29 漫读式底栏）
+        val sourceIdx = home.indexOf("Icons.Rounded.SwapHoriz")
         val tabIdx = home.indexOf("HomeCategoryPill(\"热门推荐\"")
-        assert(searchIdx in 0 until tabIdx) { "分类胶囊应在搜索框下方" }
+        assert(!home.contains("SearchCapsule")) { "首页不应再有顶部搜索框" }
+        assert(sourceIdx in 0 until tabIdx) { "分类胶囊应在顶行下方" }
         assert(home.contains("vm.selectHomeAll()")) { "热门推荐应回默认分类" }
         assert(home.contains("vm.selectHomeCategory(cat)")) { "点胶囊应真过滤" }
         assert(home.contains("homeCategoryRows(categories)")) { "胶囊应由真分类拆分" }

@@ -89,4 +89,19 @@ class MiniPluginFixTest {
         assertTrue(setEnabled.contains("sources[i] = sources[i].copy(enabled = enabled)"))
         assertTrue(setEnabled.contains("db.sourceDao().setEnabled(key, enabled)"))
     }
+
+    @Test
+    fun miniPlayerBarMatchesReferenceRecording() {
+        // 2026-12-29 参考录屏底部播放栏：整宽悬浮、集名/书名、暂停/下一集；
+        // 用户「去掉，我看我们的有点大」：无进度线、无×，高52dp/封面40dp
+        val root = read("src/main/java/io/github/aaa0820/audiobook/ui/AppRoot.kt")
+        val mini = root.substringAfter("private fun MiniCapsule")
+        assertFalse(mini.contains("LinearProgressIndicator"))
+        assertFalse(mini.contains("vm.closeMiniPlayer()"))
+        assertTrue(mini.contains(".height(52.dp)"))
+        assertTrue(mini.contains("Modifier.size(40.dp)"))
+        assertTrue(root.contains("chapter?.title"))
+        assertTrue(root.contains("cleanBookTitle(book.title)"))
+        assertTrue(root.contains("vm.jumpChapter(1)"))
+    }
 }

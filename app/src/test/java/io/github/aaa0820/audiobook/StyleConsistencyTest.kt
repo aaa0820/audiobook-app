@@ -157,9 +157,19 @@ class StyleConsistencyTest {
             home.contains("source.capabilities.take(3)"))
         assertTrue("右设置钮进设置页（唯一入口）", home.contains("Icons.Rounded.Settings") &&
             home.contains("vm.screen = Screen.PlaybackSettings"))
-        assertTrue("顶行顺序左源中搜右设置",
-            home.indexOf("Icons.Rounded.SwapHoriz") < home.indexOf("SearchCapsule(") &&
-            home.indexOf("SearchCapsule(") < home.indexOf("Icons.Rounded.Settings"))
+        // 2026-12-29 底栏改漫读样式：搜索移到底栏右侧圆形钮，顶行左源右设置、无重复搜索框
+        assertTrue("顶行左源右设置无搜索框",
+            !home.contains("SearchCapsule(") &&
+            home.indexOf("Icons.Rounded.SwapHoriz") < home.indexOf("Icons.Rounded.Settings"))
+        val dockRoot = File(ui, "AppRoot.kt").readText()
+        assertTrue("漫读式底栏胶囊+圆形搜索钮",
+            dockRoot.contains(".height(64.dp)") &&
+            dockRoot.contains("RoundedCornerShape(999.dp)") &&
+            dockRoot.contains("Modifier.size(64.dp)") &&
+            dockRoot.contains("Icons.Rounded.Search, contentDescription = \"搜索\"") &&
+            dockRoot.contains("vm.screen = Screen.Search") &&
+            dockRoot.contains("Modifier.size(56.dp)") &&
+            dockRoot.contains("Palette.AccentSoft.copy(alpha = 0.9f)"))
         // 用户指出「喜马和那个符号反了」：胶囊内文字在前、⇄符号在后
         assertTrue("源胶囊文字在前符号在后",
             home.indexOf("homeSourceShortName(source?.name)") <
