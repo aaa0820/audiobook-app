@@ -12,7 +12,6 @@ import java.net.UnknownHostException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
@@ -377,7 +376,9 @@ suspend fun <T> withTimeoutCancellingCalls(
 ): T? = coroutineScope {
     val startedAtMs = System.currentTimeMillis()
     val deferred = async { block() }
-    deferred.invokeOnCancellation { registry.cancelAll() }
+    deferred.invokeOnCompletion { cause ->
+        if (cause is kotlinx.coroutines.CancellationException) registry.cancelAll()
+    }
     val watchdog = launch {
         delay(timeoutMs)
         registry.cancelAll()
