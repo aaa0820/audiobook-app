@@ -4947,11 +4947,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var ticksSinceFlush = 0
     /** 进度落盘串行锁：并发 flush 的读改写会互相覆盖 listenedSec/位置 */
     private val flushMutex = kotlinx.coroutines.sync.Mutex()
-    private val flushDispatcher = asCoroutineDispatcher(
+    private val flushDispatcher =
         java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "flush-progress").apply { isDaemon = true }
-        },
-    )
+        }.asCoroutineDispatcher()
     private var ensureChaptersJob: Job? = null
     /** 本 VM 注册的服务回调引用：onCleared 只注销自己的，不误清新 VM 的 */
     private var chapterJumpHandlerRef: ((Int) -> Unit)? = null
