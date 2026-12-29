@@ -57,7 +57,19 @@ android {
     }
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     buildFeatures { compose = true }
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // Robolectric 运行时拉 android-all 走 repo1 直连，
+                // 默认中央仓域名 CI 上偶发拉取失败整批红
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://repo1.maven.org/maven2",
+                )
+            }
+        }
+    }
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
         // 封面超分 libcover_sr.so 原始 5.1MB，legacy packaging 让 .so 在

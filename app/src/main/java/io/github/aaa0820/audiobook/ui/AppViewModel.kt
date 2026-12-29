@@ -4279,7 +4279,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             startChapter(switched, chapters, matched, resumePos)
                         }
                     } else {
-                        // 暂停中：卸旧源媒体，点播放走新源同集断点
+                        // 暂停中：卸旧源媒体，点播放走新源同集断点；
+                        // 旧源队列快照/取址闭包一并作废，服务不兜底旧源
+                        PlaybackQueueBridge.clear()
                         controller.stop()
                         mediaKeyLoaded = null
                         playerBook = switched
