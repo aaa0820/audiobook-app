@@ -231,7 +231,7 @@ class PointsSaverTest {
         val quickJs = File(
             "src/main/java/io/github/aaa0820/audiobook/source/QuickJsSourceEngine.kt",
         ).readText()
-        assertTrue(quickJs.contains("PaidCallCounter.withSource(source.key)"))
+        assertTrue(quickJs.contains("PaidCallCounter.withSourceSuspend(source.key)"))
         assertTrue(quickJs.contains("sourceKey = source.key"))
 
         val declarative = File(

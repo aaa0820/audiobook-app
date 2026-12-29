@@ -85,7 +85,7 @@ class MiniPluginFixTest {
         val root = read("src/main/java/io/github/aaa0820/audiobook/ui/AppRoot.kt")
         val mini = root.substringAfter("private fun MiniCapsule")
         assertFalse(mini.contains("LinearProgressIndicator"))
-        assertTrue(mini.contains(".height(52.dp)"))
+        assertTrue(mini.contains(".height(UiTokens.MiniPlayerHeight)"))
         assertTrue(mini.contains("Modifier.size(40.dp)"))
         assertTrue(root.contains("chapter?.title"))
         assertTrue(root.contains("cleanBookTitle(book.title)"))

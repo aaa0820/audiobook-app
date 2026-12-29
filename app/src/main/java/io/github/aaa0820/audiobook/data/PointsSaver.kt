@@ -42,7 +42,7 @@ object PointsSaver {
         return squashed.contains("api.vsaa.cn", ignoreCase = true)
     }
 
-    private val UNICODE_ESCAPE = Regex("""\\\\u([0-9a-fA-F]{4})""")
+    private val UNICODE_ESCAPE = Regex("""\\u([0-9a-fA-F]{4})""")
 
     /** 有效付费标记：手动覆盖优先，否则用自动判定 */
     fun effectivePaid(autoPaid: Boolean, paidOverride: Int): Boolean =

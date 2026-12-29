@@ -161,7 +161,7 @@ class StyleConsistencyTest {
             home.contains(".height(52.dp)") &&
             home.contains("hazeEffect(state = hazeState, style = capsuleGlass)") &&
             home.contains("Modifier.size(42.dp)") &&
-            home.contains("Color(0xFFA67C40)") && home.contains("Color(0xFF7E5E2E)") &&
+            home.contains("Palette.CapsuleBrownStart") && home.contains("Palette.CapsuleBrownEnd") &&
             home.contains("top = 78.dp") &&
             home.contains("fontSize = 16.sp") &&
             home.contains("Icons.Rounded.KeyboardArrowDown") &&

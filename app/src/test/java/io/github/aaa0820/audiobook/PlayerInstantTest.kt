@@ -170,7 +170,8 @@ class PlayerInstantTest {
         assertTrue(player.contains("SimpleSkipPrevIcon"))
         assertTrue(player.contains("SimpleSkipNextIcon"))
         assertTrue(player.contains("Modifier.size(32.dp)"))
-        assertTrue(player.contains("touchSize = 48.dp, iconSize = 23.dp"))
+        assertTrue(player.contains("2 -> 40.dp; 1 -> 44.dp; else -> 48.dp"))
+        assertTrue(player.contains("2 -> 20.dp; 1 -> 22.dp; else -> 23.dp"))
         assertEquals(2, player.split("Spacer(Modifier.width(18.dp))").size - 1)
         // 底部五纯图标无小字：定时/倍速/目录/跳过头尾/…，定时/跳过开启态只靠图标变白、无小点，
         // 跳过长按快速开关；音效图标只在更多弹层行里出现
