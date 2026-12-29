@@ -67,6 +67,8 @@ android {
                     "robolectric.dependency.repo.url",
                     "https://repo1.maven.org/maven2",
                 )
+                // 单测整批超时兜底：挂住时快速红并出注解，不占满 CI
+                it.timeout.set(java.time.Duration.ofMinutes(10))
             }
         }
     }

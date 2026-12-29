@@ -400,6 +400,7 @@ suspend fun <T> withTimeoutCancellingCalls(
         }
     } finally {
         watchdog.cancel()
+        deferred.cancel()
     }
 }
 
