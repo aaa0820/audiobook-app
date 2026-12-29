@@ -105,10 +105,11 @@ class UiAuditGuardTest {
     @Test
     fun settingsLazySplitAndSliderCommitsOnFinish() {
         val profile = src("ProfileScreen.kt")
-        // 设置页不再整页一个 Lazy item（旧写法屏外全组合）
+        // 设置展开在我的页：六组各一个 Lazy item，不再整页一个 item（屏外全组合）
+        val mine = src("MineScreen.kt")
         assertTrue(
-            "设置页 Lazy item >=7，实际 ${profile.split("        item {").size - 1}",
-            profile.split("        item {").size - 1 >= 7,
+            "我的页设置 Lazy item >=7，实际 ${mine.split("        item {").size - 1}",
+            mine.split("        item {").size - 1 >= 7,
         )
         assertTrue(profile.contains("onValueChangeFinished"))
         assertFalse(
