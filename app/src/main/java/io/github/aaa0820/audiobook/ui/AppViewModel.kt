@@ -4517,9 +4517,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     resumePos = freshPos
                     if (!freshTitle.isNullOrEmpty()) resumeTitle = freshTitle
                     matched = matchChapterIndex(
-                        chapters, resumeTitle, resumeIndex, originalCount,
+                        detail.second, resumeTitle, resumeIndex, originalCount,
                     ).takeIf { it >= 0 }
-                        ?: resumeIndex.coerceIn(0, chapters.lastIndex)
+                        ?: resumeIndex.coerceIn(0, detail.second.lastIndex)
                 }
                 val (fullBook, chapters, desc) = detail
                 // 只换音频来源不换封面（同自动换源口径），源名显示新源

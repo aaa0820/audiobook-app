@@ -201,7 +201,7 @@ class QuickJsSourceEngine : SourceEngine {
         // 不切线程会在主线程抛 NetworkOnMainThreadException（真机已复现）。
         val result = withSourceTimeout(source, entry) { registry ->
             withContext(jsDispatcher) {
-              SyncHttpBridge.withCallRegistry(registry) {
+              SyncHttpBridge.withCallRegistrySuspend(registry) {
                 // 付费计数归属：上下文必须设在 JS 线程上（协程切线程不传播
                 // ThreadLocal），脚本内 http 请求据此记到本源；hostCall 另显式传 key
                 PaidCallCounter.withSourceSuspend(source.key) {
