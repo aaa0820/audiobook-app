@@ -742,7 +742,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var ximalayaLoggedOut = false
     private val ximalayaUnsubInFlight = mutableSetOf<Long>()
     private val ximalayaUnfavInFlight = mutableSetOf<Long>()
-        private set
     val ximalayaSubscriptions = mutableStateListOf<XimalayaSubscription>()
     val ximalayaFavorites = mutableStateListOf<XimalayaFavorite>()
     var ximalayaSubsHasMore by mutableStateOf(false)
@@ -4519,7 +4518,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 源已删不回退当前无关源取数（串台+泄漏书目给无关插件）；
         // 仅显式无源书（sourceKey 空）才用当前源
         val source = sourceByKey(book.sourceKey)
-            ?: if (book.sourceKey.isBlank()) currentSource else null
+            ?: (if (book.sourceKey.isBlank()) currentSource else null)
             ?: throw IllegalStateException("这本书的源已被删除，重新导入源或换源后再试")
         // 详情缓存全源复用（付费不重复扣分、免费重复进详情零等待），
         // 手动重试/后台刷新/追更走 forceNetwork 拉新
@@ -4947,10 +4946,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var ticksSinceFlush = 0
     /** 进度落盘串行锁：并发 flush 的读改写会互相覆盖 listenedSec/位置 */
     private val flushMutex = kotlinx.coroutines.sync.Mutex()
-    private val flushDispatcher =
+    private val flushDispatcher = kotlinx.coroutines.asCoroutineDispatcher(
         java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "flush-progress").apply { isDaemon = true }
-        }.let { kotlinx.coroutines.asCoroutineDispatcher(it) }
+        },
+    )
     private var ensureChaptersJob: Job? = null
     /** 本 VM 注册的服务回调引用：onCleared 只注销自己的，不误清新 VM 的 */
     private var chapterJumpHandlerRef: ((Int) -> Unit)? = null
@@ -5305,7 +5305,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chapters ?: return null
         val chapter = chapters.getOrNull(chapterIndex) ?: return null
         val source = sourceByKey(book.sourceKey)
-            ?: if (book.sourceKey.isBlank()) currentSource else null
+            ?: (if (book.sourceKey.isBlank()) currentSource else null)
             ?: return null
         // 已解析地址复用：付费插件 2 小时（省积分，下载/重播不重复扣分），
         // 免费源 10 分钟。原先免费源不复用，预取/跳片头分析/重播每回都

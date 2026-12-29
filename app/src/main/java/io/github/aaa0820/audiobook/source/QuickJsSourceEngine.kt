@@ -188,7 +188,7 @@ class QuickJsSourceEngine : SourceEngine {
             withContext(jsDispatcher) {
                 // 付费计数归属：上下文必须设在 JS 线程上（协程切线程不传播
                 // ThreadLocal），脚本内 http 请求据此记到本源；hostCall 另显式传 key
-                PaidCallCounter.withSource(source.key) {
+                PaidCallCounter.withSourceSuspend(source.key) {
                     val code = buildJsCode(fields, loadScript(source), entry)
                     val quickJs = QuickJs.create(jsDispatcher)
                     try {

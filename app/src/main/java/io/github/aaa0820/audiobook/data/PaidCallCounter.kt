@@ -74,6 +74,18 @@ object PaidCallCounter {
         }
     }
 
+    /** suspend 版 withSource：块内可调挂起函数（如 QuickJS evaluate），
+     *  仍在当前线程设 ThreadLocal，JS 单线程 dispatcher 上安全 */
+    suspend fun <T> withSourceSuspend(sourceKey: String, block: suspend () -> T): T {
+        val previous = currentSource.get()
+        currentSource.set(sourceKey)
+        try {
+            return block()
+        } finally {
+            if (previous == null) currentSource.remove() else currentSource.set(previous)
+        }
+    }
+
     /** 当前线程上下文里的归属源 key，没有则为空串 */
     fun currentSourceKey(): String = currentSource.get().orEmpty()
 
