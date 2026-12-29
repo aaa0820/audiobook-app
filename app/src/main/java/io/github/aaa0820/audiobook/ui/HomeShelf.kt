@@ -215,7 +215,7 @@ private fun SourceSwitchCapsule(label: String, hazeState: HazeState, onClick: ()
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFFA67C40), Color(0xFF7E5E2E)),
+                        listOf(Palette.CapsuleBrownStart, Palette.CapsuleBrownEnd),
                     ),
                 ),
             contentAlignment = Alignment.Center,

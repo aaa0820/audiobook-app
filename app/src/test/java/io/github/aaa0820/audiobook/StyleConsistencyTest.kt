@@ -172,9 +172,9 @@ class StyleConsistencyTest {
         assertTrue("顶行无搜索框", !home.contains("SearchCapsule("))
         val dockRoot = File(ui, "AppRoot.kt").readText()
         assertTrue("漫读式底栏胶囊+圆形搜索钮",
-            dockRoot.contains(".height(64.dp)") &&
+            dockRoot.contains(".height(UiTokens.DockHeight)") &&
             dockRoot.contains("RoundedCornerShape(999.dp)") &&
-            dockRoot.contains("Modifier.size(64.dp)") &&
+            dockRoot.contains("Modifier.size(UiTokens.DockHeight)") &&
             dockRoot.contains("Icons.Rounded.Search, contentDescription = \"搜索\"") &&
             dockRoot.contains("vm.screen = Screen.Search") &&
             dockRoot.contains("Modifier.size(56.dp)") &&

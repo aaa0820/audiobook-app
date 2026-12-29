@@ -84,6 +84,9 @@ object Palette {
         private set
     var AccentSoft by mutableStateOf(Color(0xFFF7E8E4))
         private set
+    // 换源胶囊棕金渐变圆（照录屏取色，深浅主题同色）
+    val CapsuleBrownStart = Color(0xFFA67C40)
+    val CapsuleBrownEnd = Color(0xFF7E5E2E)
     var HomeOutline by mutableStateOf(Color(0xFFE5E5E5))
         private set
     /** 详情标签（中性灰底深灰字，深色反之） */

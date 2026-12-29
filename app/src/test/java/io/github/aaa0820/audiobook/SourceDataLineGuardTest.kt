@@ -151,8 +151,9 @@ class SourceDataLineGuardTest {
             "src/main/java/io/github/aaa0820/audiobook/data/SourceData.kt",
         ).readText()
         assertTrue(src.contains("Dispatchers.IO.limitedParallelism(1)"))
-        val encryptAt = src.indexOf("val encrypted = SecretBox.encrypt(value)")
-        val mutateAt = src.indexOf("settingValues.getOrPut(sourceKey)")
+        val setterAt = src.indexOf("fun setSettingValue")
+        val encryptAt = src.indexOf("val encrypted = SecretBox.encrypt(value)", setterAt)
+        val mutateAt = src.indexOf("settingValues.getOrPut(sourceKey)", setterAt)
         assertTrue("加密必须在改内存之前", encryptAt in 0 until mutateAt)
         assertTrue(src.contains("logPersistFailure(\"setting encrypt\")"))
         assertTrue(src.contains("logPersistFailure(\"cookie encrypt\")"))

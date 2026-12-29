@@ -45,7 +45,17 @@ gradle.buildFinished {
         reports.walkTopDown().filter { it.extension == "xml" }.forEach { f ->
             val text = f.readText()
             Regex("""<(?:failure|error) message="([^"]*)"""").findAll(text).forEach { m ->
-                failures.add(f.name to m.groupValues[1].replace("\n", " | ").take(700))
+                val before = text.substring(0, m.range.first)
+                val caseAt = before.lastIndexOf("<testcase name=\"")
+                val caseName = if (caseAt >= 0) {
+                    before.substring(caseAt + 16).substringBefore("\"")
+                } else {
+                    "?"
+                }
+                failures.add(
+                    "${f.name}#$caseName" to
+                        m.groupValues[1].replace("\n", " | ").take(700),
+                )
             }
         }
         val roboFetch = failures.filter { it.second.contains("Failed to fetch maven artifact") }
