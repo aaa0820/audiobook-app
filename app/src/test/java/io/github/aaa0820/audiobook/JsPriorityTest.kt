@@ -26,10 +26,14 @@ class JsPriorityTest {
         val order = Collections.synchronizedList(mutableListOf<String>())
         // 真阻塞占住单线程（挂起会让出线程），模拟正在跑的 discover
         val gate = CountDownLatch(1)
+        val started = CountDownLatch(1)
         val running = async(dispatcher) {
+            started.countDown()
             gate.await()
             order += "running"
         }
+        // 确保 running 已占住线程再入队，否则 high 会合法地排到它前面（CI 偶发）
+        started.await()
         // 排队：低（预取）、普通（搜索）、普通（首页）、高（详情）
         val low = async(dispatcher + JsPriority.Low) { order += "low" }
         val normal1 = async(dispatcher) { order += "normal1" }
@@ -52,7 +56,9 @@ class JsPriorityTest {
         val dispatcher = PriorityDispatcher("test-js2")
         val order = Collections.synchronizedList(mutableListOf<String>())
         val gate = CountDownLatch(1)
-        val running = async(dispatcher) { gate.await(); order += "running" }
+        val started = CountDownLatch(1)
+        val running = async(dispatcher) { started.countDown(); gate.await(); order += "running" }
+        started.await()
         val normal = async(dispatcher) { order += "normal" }
         // 引擎内部 withContext(dispatcher) 应继承外层 High
         val high = async(Dispatchers.Default) {
