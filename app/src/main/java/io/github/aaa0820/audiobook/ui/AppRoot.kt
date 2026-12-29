@@ -43,7 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -71,15 +74,17 @@ import dev.chrisbanes.haze.hazeSource
 
 /**
  * 简单干净的壳：白底、细线分层；底栏四入口（首页/订阅/书架/我的，
- * 订阅页 2026-12-28 用户「单独加个订源」单独成页），迷你播放器默认左下悬浮胶囊。
- * 详情/播放器与「我的」子页（历史/插件/播放设置/等级/成就）全屏带返回，不带底栏。
+ * 订阅页 2026-12-28 用户「单独加个订源」单独成页），迷你播放器是底栏上方
+ * 整宽悬浮胶囊（有当前书且在带底栏的页才显）。
+ * 详情/播放器/插件/登录/诊断/收藏/作者等子页全屏带返回，不带底栏。
  *
  * 底栏照漫读（Yomari）样式（2026-12-29 用户「把底栏变成漫读那样式的」+参考图）：
  * 左侧悬浮毛玻璃胶囊四入口 + 右侧分离的同高圆形搜索按钮（搜索唯一入口，
  * 首页顶行不再放搜索框防重复），距边/距底 14dp、间距 10dp、高 64dp，
  * 选中是 56dp 整圆浅砖红填充包住图标+文字、砖红字（漫读为蓝色，听书走砖红强调）。
  * 内容层全屏延伸到停靠区下方并注册为 Haze source，滚动时封面在毛玻璃下透出模糊；
- * 图标文字在模糊层之上绘制。各列表 contentPadding 底部留 232dp 不被压住。
+ * 图标文字在模糊层之上绘制。各列表 contentPadding 底部走
+ * UiTokens.bottomContentPadding()：导航栏 inset+底栏+迷你条(有才算)+16dp 动态留白。
  * Haze 1.5.1：Android 12L(API 32)+ 真模糊，API 32 以下（含 minSdk 23）自动回退
  * 半透明 scrim（fallbackTint），不崩、不黑屏。
  */
@@ -92,7 +97,9 @@ fun AppRoot(vm: AppViewModel) {
     val hazeState = remember { HazeState() }
     // 系统返回键与界面返回按钮同一套逻辑（BackLogic）；首页双击退出
     val context = LocalContext.current
-    var lastBackAt = remember { 0L }
+    // 必须是 state：普通 remember{0L} 赋值只改局部变量，重组后归零，
+    // 两次返回之间只要重组一次（如播放 tick）双击退出就永远触发不了
+    var lastBackAt by remember { mutableLongStateOf(0L) }
     BackHandler {
         if (!vm.goBack()) {
             val now = System.currentTimeMillis()
@@ -106,6 +113,9 @@ fun AppRoot(vm: AppViewModel) {
     }
     // 底栏覆盖内容，内容不再吃 Scaffold 底 inset；各页 padding 传零，底部留白走 contentPadding
     val padding = PaddingValues(0.dp)
+    // 迷你胶囊显隐同步给各列表算底部留白（无书时不多留一截空白）
+    val miniVisible = showChrome && vm.currentBook != null
+    SideEffect { UiTokens.miniPlayerVisible = miniVisible }
     // 播放器/详情沉浸：背景铺满到状态栏下（不吃 statusBarsPadding），
     // 内容层各自加状态栏留白；状态栏透明+浅色图标（深底），离开恢复主题明暗
     val immersive = vm.screen == Screen.Player || vm.screen == Screen.Detail
@@ -137,19 +147,22 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.Subscribe -> SubscriptionScreen(vm, padding)
                 Screen.Shelf -> ShelfScreen(vm, padding)
                 Screen.Profile -> MineScreen(vm, padding)
-                Screen.ProfileEdit -> ProfileEditScreen(vm, padding)
                 Screen.Search -> SearchScreen(vm, padding)
                 Screen.Detail -> DetailScreen(vm, padding)
                 Screen.Player -> PlayerScreen(vm, padding)
                 Screen.Sources -> SourcesScreen(vm, padding)
-                Screen.PlaybackSettings -> MineScreen(vm, padding) // 设置已展开在我的页，旧路由兜底回我的
-                Screen.Level -> LevelScreen(vm, padding)
-                Screen.Achievement -> AchievementScreen(vm, padding)
                 Screen.SourceLogin -> SourceLoginScreen(vm, padding)
                 Screen.DiagLog -> DiagLogScreen(vm, padding)
                 Screen.XimalayaLogin -> XimalayaLoginScreen(vm, padding)
                 Screen.XimalayaList -> XimalayaListScreen(vm, padding)
                 Screen.XimalayaAuthor -> XimalayaAuthorScreen(vm, padding)
+            }
+        }
+        // 首页换源胶囊悬浮层（2026-12-29 用户录屏+「悬浮，不固定在一个地方」）：
+        // 在 Haze source 之外渲染（同底栏），滚动时一直悬浮、内容从毛玻璃下过
+        if (vm.screen == Screen.Home) {
+            Box(Modifier.align(Alignment.TopStart).zIndex(1f)) {
+                HomeSourceCapsuleOverlay(vm, hazeState)
             }
         }
         if (showChrome) {
@@ -165,12 +178,12 @@ fun AppRoot(vm: AppViewModel) {
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = UiTokens.DockMargin),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    Modifier.weight(1f).height(64.dp)
+                    Modifier.weight(1f).height(UiTokens.DockHeight)
                         .shadow(14.dp, RoundedCornerShape(999.dp), clip = false)
                         .clip(RoundedCornerShape(999.dp))
                         .hazeEffect(state = hazeState, style = dockGlass)
@@ -194,7 +207,7 @@ fun AppRoot(vm: AppViewModel) {
                 // 圆形搜索按钮：搜索唯一入口（首页顶行搜索框已撤，防重复入口）
                 val searchActive = vm.screen == Screen.Search
                 Box(
-                    Modifier.size(64.dp)
+                    Modifier.size(UiTokens.DockHeight)
                         .shadow(14.dp, CircleShape, clip = false)
                         .clip(CircleShape)
                         .hazeEffect(state = hazeState, style = dockGlass)
@@ -226,7 +239,7 @@ fun AppRoot(vm: AppViewModel) {
         // 迷你播放条照参考录屏（2026-12-29 用户「看这个」指底部播放栏）：
         // 整宽悬浮胶囊，圆封面+集名/书名+暂停/下一集；无进度线、无关闭钮，
         // 尺寸照参考图缩小（用户「去掉，我看我们的有点大」）。
-        if (showChrome && vm.currentBook != null) {
+        if (miniVisible) {
             MiniCapsule(
                 vm,
                 // zIndex+独立图层：压在磨砂底栏/Haze 内容层之上，
@@ -237,7 +250,11 @@ fun AppRoot(vm: AppViewModel) {
                     .navigationBarsPadding()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 84.dp),
+                    // 底栏顶（边距+高）之上再隔 MiniPlayerGap，与留白口径同源
+                    .padding(
+                        bottom = UiTokens.DockMargin + UiTokens.DockHeight +
+                            UiTokens.MiniPlayerGap,
+                    ),
             )
         }
     }
@@ -293,7 +310,7 @@ private fun MiniCapsule(vm: AppViewModel, modifier: Modifier = Modifier) {
             .clickable { vm.openPlayer() },
     ) {
         Row(
-            Modifier.fillMaxWidth().height(52.dp)
+            Modifier.fillMaxWidth().height(UiTokens.MiniPlayerHeight)
                 .padding(start = 6.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

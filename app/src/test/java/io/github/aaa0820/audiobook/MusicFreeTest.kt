@@ -1,6 +1,9 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.data.Book
+import io.github.aaa0820.audiobook.data.Chapter
 import io.github.aaa0820.audiobook.source.MusicFreeEngine
+import io.github.aaa0820.audiobook.source.SourceMapping
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -39,7 +42,8 @@ class MusicFreeTest {
         val stored = JSONObject(book.bookUrl)
         assertEquals("album", stored.getString("_mfType"))
         assertEquals("keep-me", stored.getString("trackId"))
-        assertEquals("musicfree/测试|${book.bookUrl}", book.id)
+        // id 是稳定身份，不含整段 JSON（易变字段变了 id 不变）
+        assertEquals("musicfree/测试|mf:album:id:id:album-1", book.id)
     }
 
     @Test
@@ -104,6 +108,225 @@ class MusicFreeTest {
         val noTitle = MusicFreeEngine.mapChapter(JSONObject("""{"id":"c3"}"""), 2)
         assertEquals("第3集", noTitle.title)
         assertEquals("", noTitle.paidState) // 未声明不编造免费
+    }
+
+    /* ---------------- 书/章稳定身份 ---------------- */
+
+    @Test
+    fun stableBookIdIgnoresVolatileFields() {
+        val before = MusicFreeEngine.mapItemBook(
+            "k", "源",
+            JSONObject(
+                """{"id":"a1","platform":"插件甲","title":"三体","playCount":100,
+                    "updated":"2026-01-01","artwork":"https://cdn.example.com/1.jpg",
+                    "worksNum":42}""",
+            ),
+            "album",
+        )
+        val after = MusicFreeEngine.mapItemBook(
+            "k", "源",
+            JSONObject(
+                """{"id":"a1","platform":"插件甲","title":"三体","playCount":99999,
+                    "updated":"2026-12-29","artwork":"https://cdn.example.com/2.jpg",
+                    "cover":"https://cdn.example.com/3.jpg","worksNum":100}""",
+            ),
+            "album",
+        )
+        assertEquals(before.id, after.id)
+        assertEquals("k|mf:album:id:插件甲:id:a1", before.id)
+        // bookUrl 仍是完整 JSON 透传，易变字段原样保留
+        assertEquals(99999, JSONObject(after.bookUrl).getInt("playCount"))
+        assertEquals("album", JSONObject(after.bookUrl).getString("_mfType"))
+    }
+
+    @Test
+    fun stableBookIdDistinguishesDifferentBooks() {
+        fun idOf(json: String, mfType: String): String =
+            MusicFreeEngine.stableBookId("k", JSONObject(json), mfType)
+
+        // 不同 id / 同 id 不同 platform / 同 id 不同类型，都是不同的书
+        assertTrue(idOf("""{"id":"a1"}""", "album") != idOf("""{"id":"a2"}""", "album"))
+        assertTrue(
+            idOf("""{"id":"a1","platform":"甲"}""", "album") !=
+                idOf("""{"id":"a1","platform":"乙"}""", "album"),
+        )
+        assertTrue(idOf("""{"id":"a1"}""", "album") != idOf("""{"id":"a1"}""", "playlist"))
+        // 别名字段：albumId/bookId/playlistId/trackId 按类型取
+        assertEquals(
+            "k|mf:album:id:albumId:77",
+            idOf("""{"albumId":77,"trackId":"first-track"}""", "album"),
+        )
+        assertEquals(
+            "k|mf:playlist:id:playlistId:p9",
+            idOf("""{"playlistId":"p9"}""", "playlist"),
+        )
+        assertEquals(
+            "k|mf:music:id:trackId:t9",
+            idOf("""{"trackId":"t9","albumId":"a1"}""", "music"),
+        )
+        // 占位 id（0/空）当没有，退到哈希，不全书撞一个 id
+        assertTrue(idOf("""{"id":0,"title":"甲"}""", "album").contains(":h:"))
+        assertTrue(
+            idOf("""{"id":0,"title":"甲"}""", "album") !=
+                idOf("""{"id":0,"title":"乙"}""", "album"),
+        )
+    }
+
+    @Test
+    fun stableBookIdHashFallbackCanonical() {
+        fun idOf(json: String): String =
+            MusicFreeEngine.stableBookId("k", JSONObject(json), "album")
+
+        val base = idOf(
+            """{"title":"无名书","artist":"作者甲","playCount":100,
+                "artwork":"https://cdn.example.com/1.jpg","updated":"2026-01-01",
+                "musicList":[{"id":"c1"}]}""",
+        )
+        assertTrue(base.startsWith("k|mf:album:h:"))
+        // 易变字段变化 + 键序不同 + 数字写法不同，哈希不变
+        assertEquals(
+            base,
+            idOf(
+                """{"musicList":[{"id":"c1"},{"id":"c2"}],"updated":"2026-12-29",
+                    "cover":"https://cdn.example.com/9.jpg","plays":555,
+                    "artist":"作者甲","title":"无名书"}""",
+            ),
+        )
+        assertEquals(
+            idOf("""{"title":"甲","extra":1}"""),
+            idOf("""{"extra":1.0,"title":"甲"}"""),
+        )
+        // _mfType 标记不进哈希：搜索 item 与存量 bookUrl 算出同一 id
+        assertEquals(
+            base,
+            MusicFreeEngine.stableBookIdForBookUrl(
+                "k",
+                """{"title":"无名书","artist":"作者甲","_mfType":"album",
+                    "playCount":777}""",
+            ),
+        )
+        // 非易变字段不同就是不同的书
+        assertTrue(base != idOf("""{"title":"另一本","artist":"作者甲"}"""))
+        // 非 MusicFree bookUrl 不给稳定 id
+        assertNull(MusicFreeEngine.stableBookIdForBookUrl("k", "https://example.com/b1"))
+        assertNull(MusicFreeEngine.stableBookIdForBookUrl("k", """{"id":"a1"}"""))
+        assertNull(MusicFreeEngine.stableBookIdForBookUrl("", """{"id":"a1","_mfType":"album"}"""))
+    }
+
+    @Test
+    fun legacyIdMatchesStoredBook() {
+        val book = MusicFreeEngine.mapItemBook(
+            "k", "源",
+            JSONObject(
+                """{"id":"a1","title":"三体","playCount":99999,
+                    "artwork":"https://cdn.example.com/2.jpg"}""",
+            ),
+            "album",
+        )
+        // 旧 id 嵌的是旧 JSON（播放量/封面都不同），仍认得出同一本书
+        val legacyId = "k|" + JSONObject(
+            """{"id":"a1","title":"三体","playCount":100,
+                "artwork":"https://cdn.example.com/1.jpg","_mfType":"album"}""",
+        ).toString()
+        assertTrue(MusicFreeEngine.legacyIdMatches(legacyId, book))
+        assertTrue(MusicFreeEngine.legacyIdMatches(book.id, book))
+        assertTrue(MusicFreeEngine.legacyIdMatches("k|${book.bookUrl}", book))
+        // 不同书 / 不同源 / 垃圾 id 不误认
+        val otherLegacy = "k|" + JSONObject(
+            """{"id":"a2","title":"三体","_mfType":"album"}""",
+        ).toString()
+        assertFalse(MusicFreeEngine.legacyIdMatches(otherLegacy, book))
+        assertFalse(MusicFreeEngine.legacyIdMatches("other|${book.bookUrl}", book))
+        assertFalse(MusicFreeEngine.legacyIdMatches("", book))
+        assertFalse(MusicFreeEngine.legacyIdMatches("k|not-json", book))
+        // 存量书迁移目标 id 与新书 id 一致
+        val stored = book.copy(id = legacyId)
+        assertEquals(book.id, MusicFreeEngine.stableIdForStoredBook(stored))
+        assertNull(
+            MusicFreeEngine.stableIdForStoredBook(
+                stored.copy(bookUrl = "https://example.com/b1"),
+            ),
+        )
+    }
+
+    @Test
+    fun stableChapterKeyIgnoresVolatileFields() {
+        val before = MusicFreeEngine.stableChapterKey(
+            """{"id":"c1","title":"第1集","playCount":10,"artwork":"a.jpg"}""",
+        )
+        val after = MusicFreeEngine.stableChapterKey(
+            """{"id":"c1","title":"第1集","playCount":999,"cover":"b.jpg"}""",
+        )
+        assertEquals(before, after)
+        assertTrue(
+            before != MusicFreeEngine.stableChapterKey("""{"id":"c2","title":"第2集"}"""),
+        )
+        // 无集级 id 退哈希；albumId 全书同值不作章节身份
+        assertEquals(
+            MusicFreeEngine.stableChapterKey("""{"title":"第1集","albumId":"a1"}"""),
+            MusicFreeEngine.stableChapterKey(
+                """{"albumId":"a1","title":"第1集","plays":5}""",
+            ),
+        )
+        assertTrue(
+            MusicFreeEngine.stableChapterKey("""{"title":"第1集","albumId":"a1"}""") !=
+                MusicFreeEngine.stableChapterKey("""{"title":"第2集","albumId":"a1"}"""),
+        )
+        // 非 JSON 章节 url 不给键，调用方回退原 url
+        assertNull(MusicFreeEngine.stableChapterKey("https://example.com/c1"))
+        assertNull(MusicFreeEngine.stableChapterKey(""))
+    }
+
+    @Test
+    fun buildDetailKeepsStableIdAndDedupsChapters() {
+        val legacyBook = Book(
+            id = "k|legacy-json", title = "三体", author = "", narrator = "",
+            sourceName = "源", category = "", chapterCount = 0,
+            coverColor = SourceMapping.DEFAULT_COVER_COLOR, intro = "",
+            plays = "", rating = "", updated = "", sourceKey = "k",
+            bookUrl = """{"id":"a1","title":"三体","_mfType":"album"}""",
+            urlAsIs = true,
+        )
+        val detail = SourceMapping.buildDetail(
+            sourceKey = "k", sourceName = "源", baseUrl = null,
+            original = legacyBook, title = "三体", author = "", narrator = "",
+            cover = "", description = "",
+            chapters = listOf(
+                Chapter(
+                    index = 0, title = "第1集", durationSec = 60,
+                    url = """{"id":"c1","playCount":10}""", urlAsIs = true,
+                ),
+                // 同集易变字段不同：去重只留一集
+                Chapter(
+                    index = 1, title = "第1集", durationSec = 60,
+                    url = """{"id":"c1","playCount":999}""", urlAsIs = true,
+                ),
+                Chapter(
+                    index = 2, title = "第2集", durationSec = 60,
+                    url = """{"id":"c2","playCount":10}""", urlAsIs = true,
+                ),
+            ),
+            chapterOrderDesc = false,
+        )
+        // 详情不把稳定 id 打回旧式整段 JSON id，旧书在此迁移
+        assertEquals("k|mf:album:id:id:a1", detail.book.id)
+        assertEquals(2, detail.chapters.size)
+        // 章节 url 原样透传不改
+        assertEquals("""{"id":"c1","playCount":10}""", detail.chapters[0].url)
+
+        // 非 MusicFree 书 id 仍按旧公式重建
+        val plain = SourceMapping.buildDetail(
+            sourceKey = "src", sourceName = "源", baseUrl = null,
+            original = legacyBook.copy(
+                id = "src|b1", sourceKey = "src",
+                bookUrl = "b1", urlAsIs = false,
+            ),
+            title = "三体", author = "", narrator = "", cover = "",
+            description = "",
+            chapters = listOf(Chapter(index = 0, title = "第1集", durationSec = 60, url = "c1")),
+            chapterOrderDesc = false,
+        )
+        assertEquals("src|b1", plain.book.id)
     }
 
     /* ---------------- 能力标签 / probe 元信息 ---------------- */

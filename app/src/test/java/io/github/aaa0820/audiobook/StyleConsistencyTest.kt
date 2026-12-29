@@ -42,8 +42,9 @@ class StyleConsistencyTest {
             .forEach { assertFalse("金色/米色已删 $it", theme.contains(it)) }
         assertFalse("旧语义杂色已删", listOf("AccentOrange", "HomeTabRed", "PlayerAccent",
             "QuickGreen", "QuickPurple", "Palette.Warning").any { uiText().contains(it) })
-        assertFalse(outsideTheme.contains("bottom = 232.dp"))
-        assertTrue(uiText().contains("UiTokens.BottomContentPadding"))
+        // 底部留白动态算（导航栏 inset+底栏+迷你条有无），旧固定 232dp 已删
+        assertFalse(uiText().contains("232.dp"))
+        assertTrue(uiText().contains("UiTokens.bottomContentPadding()"))
     }
 
     @Test
@@ -101,9 +102,6 @@ class StyleConsistencyTest {
         assertTrue("页头最小高度防大字体裁切", components.contains("heightIn(min = 56.dp)"))
         assertTrue("右侧动作自适应宽度", components.contains("widthIn(min = 48.dp)"))
         assertFalse("右侧动作不能再是 40dp 固定框", components.contains("Box(Modifier.size(40.dp), contentAlignment"))
-        val level = File(ui, "LevelScreen.kt").readText()
-        assertTrue("等级页顶部留白 18dp", level.contains("PaddingValues(top = 18.dp"))
-        assertTrue("规则单行不竖排", level.contains("\"规则\", fontSize = 15.sp, lineHeight = 22.sp"))
     }
 
     @Test
@@ -121,8 +119,8 @@ class StyleConsistencyTest {
         assertFalse("首页无耳机等级钮", home.contains("Icons.Rounded.Headphones") ||
             home.contains("vm.screen = Screen.Level"))
         assertTrue("左站源胶囊开选择站源弹窗", home.contains("Icons.Rounded.KeyboardArrowDown") &&
-            home.contains("SourceSwitchCapsule(\"喜马拉雅\")") &&
-            home.contains("{ showSourceSheet = true }"))
+            home.contains("HomeSourceCapsuleOverlay") &&
+            home.contains("vm.homeBuiltinXimalaya -> \"喜马拉雅\""))
         // 用户照 ts-agk 弹窗图「我想这里直接换源」，后强调「和我上面发的一样」：
         // 不是底部抽屉，是源胶囊下方贴左浮层（用户「靠左」左边缘15dp对齐胶囊/宽约屏宽82%/背景变暗/小灰字标题/
         // 行无卡片底、只有当前行有框）；真数据/启用的在前/当前高亮/
@@ -155,14 +153,16 @@ class StyleConsistencyTest {
             home.contains("vm.screen = Screen.Sources"))
         assertTrue("弹窗行说明只拼真字段", home.contains("fun sourceSwitchSubtitle") &&
             home.contains("source.capabilities.take(3)"))
-        // 2026-12-29 用户「换源那里弄个胶囊，设置放到我的」+照漫读参考图「这样的」：
-        // 左上角悬浮毛玻璃胶囊（高54dp/白底alpha0.72/44dp砖红大圆白四宫格/
-        // 源名16sp/下拉箭头15dp），首页顶行只留它，设置移我的页唯一入口
-        assertTrue("首页换源胶囊照漫读参考图", home.contains("private fun SourceSwitchCapsule") &&
-            home.contains(".height(54.dp)") &&
-            home.contains("Palette.Surface.copy(alpha = 0.72f)") &&
-            home.contains("Modifier.size(44.dp)") &&
-            home.contains(".background(Palette.Accent)") &&
+        // 2026-12-29 用户录屏「看胶囊」+「悬浮，不固定在一个地方」：
+        // 悬浮层胶囊（不在滚动列表占位/滚动跟随/内容从毛玻璃下过），
+        // 高52dp/Haze毛玻璃/42dp棕金渐变大圆白描边四宫格/源名16sp/下拉15dp
+        assertTrue("首页换源胶囊悬浮毛玻璃", home.contains("private fun SourceSwitchCapsule") &&
+            home.contains("internal fun HomeSourceCapsuleOverlay") &&
+            home.contains(".height(52.dp)") &&
+            home.contains("hazeEffect(state = hazeState, style = capsuleGlass)") &&
+            home.contains("Modifier.size(42.dp)") &&
+            home.contains("Color(0xFFA67C40)") && home.contains("Color(0xFF7E5E2E)") &&
+            home.contains("top = 78.dp") &&
             home.contains("fontSize = 16.sp") &&
             home.contains("Icons.Rounded.KeyboardArrowDown") &&
             home.contains("contentDescription = \"切换站源\"") &&
@@ -184,7 +184,7 @@ class StyleConsistencyTest {
         val capsuleStart = home.indexOf("private fun SourceSwitchCapsule")
         val capsule = home.substring(capsuleStart, home.indexOf("fun HomeScreen", capsuleStart))
         assertTrue("源胶囊圆图标源名下拉序",
-            capsule.indexOf("Modifier.size(44.dp)") < capsule.indexOf("label, color = Palette.Text") &&
+            capsule.indexOf("Modifier.size(42.dp)") < capsule.indexOf("label, color = Palette.Text") &&
             capsule.indexOf("label, color = Palette.Text") <
             capsule.indexOf("contentDescription = \"切换站源\"") &&
             !capsule.contains("SwapHoriz") &&
@@ -208,7 +208,7 @@ class StyleConsistencyTest {
         assertTrue("我的页路由", root.contains("Screen.Profile -> MineScreen"))
         val mine = File(ui, "MineScreen.kt").readText()
         // 用户红圈删底部入口列表；2026-12-29「把设置展开一级二级」：
-        // 设置六组一级卡片默认展开在我的页，二级控件卡内直接操作，不跳设置页
+        // 设置六组一级卡片默认收起在我的页（用户「默认收起」），点标题展开，二级控件卡内直接操作，不跳设置页
         assertTrue("我的页设置一级二级展开", mine.contains("SettingsGroupCard(") &&
             mine.contains("PlaybackSettingsGroup(vm)") &&
             mine.contains("DownloadSettingsGroup(vm)") &&
@@ -216,7 +216,7 @@ class StyleConsistencyTest {
             mine.contains("AppearanceSettingsGroup(vm)") &&
             mine.contains("DataSettingsGroup(vm)") &&
             mine.contains("AboutSettingsGroup(vm)") &&
-            mine.contains("mutableStateOf(true)"))
+            mine.contains("mutableStateOf(false)"))
         assertFalse("我的页不跳独立设置页", mine.contains("vm.screen = Screen.PlaybackSettings"))
         assertFalse("我的页无底部入口列表", mine.contains("MineEntry") ||
             mine.contains("\"插件管理\"") || mine.contains("\"播放历史\"") ||
@@ -235,18 +235,9 @@ class StyleConsistencyTest {
             mine.contains("Icons.Rounded.PhotoCamera"))
         assertFalse("我的页无分散换头像改名弹窗", mine.contains("showAvatarMenu") ||
             mine.contains("showRename") || mine.contains("PickVisualMedia"))
-        assertTrue("编辑资料页路由", root.contains("Screen.ProfileEdit -> ProfileEditScreen"))
-        val edit = File(ui, "ProfileEditScreen.kt").readText()
-        assertTrue("编辑页换头像走系统相册", edit.contains("ActivityResultContracts.PickVisualMedia()") &&
-            edit.contains("vm.setAvatar(it)") && edit.contains("恢复默认头像") &&
-            edit.contains("vm.clearAvatar()"))
-        assertTrue("编辑页改昵称保存", edit.contains("vm.rename(nameText)") &&
-            edit.contains("NICKNAME_MAX") && edit.contains("nameText.isNotBlank()") &&
-            edit.contains("vm.screen = Screen.Profile"))
-        assertTrue("等级入口在编辑页", edit.contains("\"等级与成就\"") &&
-            edit.contains("vm.screen = Screen.Level"))
-        val level = File(ui, "LevelScreen.kt").readText()
-        assertTrue("等级页头像同步新图", level.contains("30.dp, vm.avatarFile)"))
+        // 死页面已删：编辑资料/等级/成就无入口整链删除，不留路由
+        assertFalse("无死页面路由", root.contains("ProfileEditScreen") ||
+            root.contains("LevelScreen") || root.contains("AchievementScreen"))
         // 统计卡已删（同上），每日目标入口随卡删除不另找地方塞
         assertFalse("我的页无每日目标卡", mine.contains("DAILY_GOAL_OPTIONS") ||
             mine.contains("dailyGoalMinutes = m"))

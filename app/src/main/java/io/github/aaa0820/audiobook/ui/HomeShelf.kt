@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,6 +62,10 @@ import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.toBook
 import io.github.aaa0820.audiobook.source.DiscoverCategory
 import io.github.aaa0820.audiobook.source.InstalledSource
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 
 /** 书架：Room shelf 真数据，点书用存的 sourceKey+bookUrl 重建 Book 进详情/续播 */
 @Composable
@@ -71,7 +74,7 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.shelfListState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = UiTokens.PagePadding, end = UiTokens.PagePadding, top = 18.dp, bottom = UiTokens.BottomContentPadding),
+        contentPadding = PaddingValues(start = UiTokens.PagePadding, end = UiTokens.PagePadding, top = 18.dp, bottom = UiTokens.bottomContentPadding()),
     ) {
         item {
             // 书架|历史两分区页签（用户 2026-12-24：播放历史转回书架，分开）
@@ -146,20 +149,55 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
 }
 
 /**
- * 首页换源胶囊（2026-12-29 用户照漫读参考图「这样的」）：
- * 左上角悬浮毛玻璃胶囊，照 Yomari .home-top-capsule 量：高 54dp、
- * 内边距 5/6dp、白底 alpha 0.72 高透+白描边+柔影；左侧 44dp 主色
- * 大圆（听书走砖红）内白四宫格，源名 16sp 半粗，下拉箭头 15dp 灰。
- * 点开选择站源浮层直接换源；设置已移「我的」页，首页顶行只留这颗
- * 胶囊，不再放设置齿轮防重复，也不再写「⇄ 换源」字样。
+ * 首页换源胶囊（2026-12-29 用户录屏「看胶囊」+「悬浮，不固定在一个地方」）：
+ * 悬浮在内容上方（不在滚动列表里占位），滚动时一直悬浮跟随，
+ * 书封面/分类从胶囊下滚过、透出毛玻璃模糊（Haze，同底栏口径）；
+ * 左侧棕金渐变大圆（录屏取色 #A67C40→#7E5E2E）内白描边四宫格，
+ * 源名半粗+下拉箭头。点开选择站源浮层直接换源；设置在「我的」页，
+ * 首页只留这颗胶囊，不写「⇄ 换源」字样。
+ * 渲染层在 AppRoot 的 Haze source 之外（同底栏），防胶囊把自己糊进去。
  */
 @Composable
-private fun SourceSwitchCapsule(label: String, onClick: () -> Unit) {
+internal fun HomeSourceCapsuleOverlay(vm: AppViewModel, hazeState: HazeState) {
+    var showSourceSheet by remember { mutableStateOf(false) }
+    val label = when {
+        vm.homeBuiltinXimalaya -> "喜马拉雅"
+        !vm.sourcesLoaded -> "加载中"
+        else -> vm.currentSource?.name?.trim()?.ifEmpty { null } ?: "未添加源"
+    }
+    // 只占胶囊自身大小，不挡下方内容点击/滚动
+    Box(
+        Modifier.windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 15.dp, top = 10.dp),
+    ) {
+        SourceSwitchCapsule(label, hazeState) { showSourceSheet = true }
+    }
+    if (showSourceSheet) {
+        SourceSwitchSheet(
+            vm = vm,
+            onClose = { showSourceSheet = false },
+            onManage = {
+                showSourceSheet = false
+                vm.screen = Screen.Sources
+            },
+        )
+    }
+}
+
+@Composable
+private fun SourceSwitchCapsule(label: String, hazeState: HazeState, onClick: () -> Unit) {
+    val capsuleGlass = HazeStyle(
+        backgroundColor = Color.Transparent,
+        tint = HazeTint(Palette.Surface.copy(alpha = 0.55f)),
+        blurRadius = 20.dp,
+        noiseFactor = 0.04f,
+        fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.94f)),
+    )
     Row(
-        Modifier.height(54.dp).widthIn(max = 300.dp)
+        Modifier.height(52.dp).widthIn(max = 300.dp)
             .shadow(10.dp, RoundedCornerShape(999.dp), clip = false)
             .clip(RoundedCornerShape(999.dp))
-            .background(Palette.Surface.copy(alpha = 0.72f))
+            .hazeEffect(state = hazeState, style = capsuleGlass)
             .border(
                 1.dp,
                 if (Palette.isDark) Color.White.copy(alpha = 0.16f)
@@ -170,12 +208,16 @@ private fun SourceSwitchCapsule(label: String, onClick: () -> Unit) {
             .padding(start = 5.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧主色大圆+白四宫格（照参考图实心小方块，手绘防图标形状对不上）
+        // 左侧棕金渐变大圆+白描边四宫格（照录屏：棕色圆、方块是描边不是实心）
         Box(
-            Modifier.size(44.dp)
+            Modifier.size(42.dp)
                 .shadow(4.dp, CircleShape, clip = false)
                 .clip(CircleShape)
-                .background(Palette.Accent),
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFFA67C40), Color(0xFF7E5E2E)),
+                    ),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -184,8 +226,10 @@ private fun SourceSwitchCapsule(label: String, onClick: () -> Unit) {
                         repeat(2) {
                             Box(
                                 Modifier.size(8.dp)
-                                    .clip(RoundedCornerShape(1.5.dp))
-                                    .background(Palette.OnPrimary),
+                                    .border(
+                                        1.6.dp, Color.White,
+                                        RoundedCornerShape(1.5.dp),
+                                    ),
                             )
                         }
                     }
@@ -209,45 +253,27 @@ private fun SourceSwitchCapsule(label: String, onClick: () -> Unit) {
 }
 
 /**
- * 首页（2026-12-25 照用户发的 ts-agk 网页版听书截图复刻）：
- * 浅灰底+砖红强调；顶行左白色胶囊站源切换（当前源短名，点开「选择站源」弹窗直接换源，
- * 2026-12-25 用户照 ts-agk 弹窗图要求，插件管理入口在弹窗底部）、
- * 中间大圆角搜索框、右白色设置钮（齿轮，设置唯一入口，点进设置页；
- * 2026-12-25 用户拍板「喜马挪左边，右边改设置」，原左耳机等级钮去掉，
- * 等级走「我的」头像行）；
- * 搜索下两排横滑分类胶囊（白底、选中浅砖红底砖红字）：第一排「热门推荐」
- * （源默认分类）+频道类真分类，第二排题材类真分类，两排不重复、不编造二级分类，
- * 源分类太少时第二排自动隐藏；下方单个灰色竖条标题+三列长网格连续滚动分页
- * （2026-12-25 用户长截图定版：不再小编精选/排行榜等重复分区）
- * （2026-12-25 用户「小说紧凑一点」：封面宽高比 0.78->0.95、书名 15->14sp、
- * 间距全面收紧，360dp 宽单项约 196->160dp），
- * 封面左上 VIP/免费徽章只在源声明 paidState 时显示。
- * 2026-12-25 用户「上面字体再小，照图比例」：量参考图（921px 宽）换算到 360dp——
- * 顶行高约 34dp、搜索字约 13sp、分类胶囊高约 28dp/字约 12sp、
- * 分区标题约 15sp；据此顶行 42->34dp、搜索 13->12sp、
- * 源胶囊与下方「热门推荐」胶囊同宽（76dp）同字号（12sp）、内容居中（用户指出左列参差后对齐），
- * 分类胶囊 13->12sp（高约 32->28dp）、分区标题 17->15sp、查看全部 12->11sp，
- * 行间距亦按量图：顶行->胶囊约 16dp、两排胶囊间约 14dp、胶囊->标题约 24dp、标题->网格约 24dp。播放量永不显示，
- * 底栏首页/书架/我的三入口（2026-12-25 用户加「我的」），省积分模式不变（付费插件不自动加载）。
- * 点分类真过滤分页，「热门推荐」回默认分类；无源/无分类空状态引导导入。
+ * 首页：默认内置喜马发现（BuiltinXimalayaHome，2026-12-28 用户定，
+ * 源只负责播放取址）；换源胶囊选其他源切到本函数的源首页。
+ * 顶部没有搜索框/设置钮：搜索唯一入口是底栏右侧圆形钮（AppRoot），
+ * 设置在「我的」页；换源胶囊是 AppRoot 悬浮层（HomeSourceCapsuleOverlay，
+ * 毛玻璃悬浮、滚动时内容从其下过），列表顶部留 78dp 静止时不被压。
+ * 源首页：两排横滑分类胶囊（白底、选中浅砖红底砖红字）：第一排「热门推荐」
+ * （源默认分类）+频道类真分类，第二排题材类真分类，两排不重复、不编造
+ * 二级分类，源分类太少时第二排自动隐藏；下方单个标题+三列长网格连续
+ * 滚动分页（不再小编精选/排行榜等重复分区），点分类真过滤分页、
+ * 「热门推荐」回默认分类；无源/无分类空状态引导导入。
+ * 封面左上 VIP/免费徽章只在源声明 paidState 时显示；播放量只详情页
+ * 显示，首页书卡不显。底栏四入口（首页/订阅/书架/我的）+右侧搜索圆钮；
+ * 省积分模式不变（付费插件不自动加载）。
  */
 @Composable
 fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
-    var showSourceSheet by remember { mutableStateOf(false) }
+    // 换源胶囊是 AppRoot 悬浮层（HomeSourceCapsuleOverlay），不在列表里占位；
     // 内置喜马首页（默认）：发现/分类/订阅更新走内置接口，源只播放；
     // 源胶囊选其他源切回源首页（下方原逻辑不变）
     if (vm.homeBuiltinXimalaya) {
-        BuiltinXimalayaHome(vm, padding) { showSourceSheet = true }
-        if (showSourceSheet) {
-            SourceSwitchSheet(
-                vm = vm,
-                onClose = { showSourceSheet = false },
-                onManage = {
-                    showSourceSheet = false
-                    vm.screen = Screen.Sources
-                },
-            )
-        }
+        BuiltinXimalayaHome(vm, padding)
         return
     }
     val source = vm.currentSource
@@ -257,20 +283,26 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     // 首批只揭示 6 行（18 本），滚动接近揭示尾部才多揭示 6 行；
     // 揭示完当前页且滚近底部才拉下一页。短页时脚部在首屏露头
     // 不再自动拉第二页，没看的内容零请求、零封面加载。
-    var revealRows by remember(source?.key, vm.homeCategory?.id) {
-        mutableStateOf(HOME_REVEAL_ROWS)
-    }
-    val homeRows by remember(source?.key, vm.homeCategory?.id) { derivedStateOf { vm.homeBooks.distinctBy { it.id }.chunked(3).take(revealRows) } }
-    LaunchedEffect(vm.homeListState, source?.key, vm.homeCategory?.id) {
+    // 揭示行数存 VM 按源+分类 key（homeRevealRows）：原先 remember
+    // 存，进详情返回重组重置回 6 行，深滚书行被收起跳位；
+    // 切分类/换源才由 VM 重置，返回保留与滚动位置对齐。
+    val revealKey = "src|${source?.key}|${vm.homeCategory?.id}"
+    val revealRows = vm.homeRevealRows(revealKey)
+    val homeRows by remember(revealKey, revealRows) { derivedStateOf { vm.homeBooks.distinctBy { it.id }.chunked(3).take(revealRows) } }
+    LaunchedEffect(vm.homeListState, revealKey) {
         snapshotFlow {
             vm.homeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         }.collect { lastVisible ->
             // item0 是顶栏+分类头，其后是书行；lastVisible-1≈最后可见书行
             val lastRow = lastVisible - 1
             val totalRows = (vm.homeBooks.size + 2) / 3
-            if (lastRow >= revealRows - 2 && revealRows < totalRows) {
-                revealRows = minOf(revealRows + HOME_REVEAL_ROWS, totalRows)
-            } else if (revealRows >= totalRows && totalRows > 0 &&
+            val revealed = vm.homeRevealRows(revealKey)
+            if (lastRow >= revealed - 2 && revealed < totalRows) {
+                vm.setHomeRevealRows(
+                    revealKey,
+                    minOf(revealed + HOME_REVEAL_ROWS, totalRows),
+                )
+            } else if (revealed >= totalRows && totalRows > 0 &&
                 lastRow >= totalRows - 2 && !vm.homeEndReached
             ) {
                 vm.loadMoreHome()
@@ -280,20 +312,10 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
     LazyColumn(
         state = vm.homeListState,
         modifier = Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg),
-        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 10.dp, bottom = UiTokens.BottomContentPadding),
+        // 顶部留白=悬浮胶囊高52+上下距，静止时分类不被压，滚动时从毛玻璃下过
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 78.dp, bottom = UiTokens.bottomContentPadding()),
     ) {
         item {
-            // 顶行只留换源胶囊（设置已移「我的」，搜索在底栏圆形钮）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SourceSwitchCapsule(
-                    if (!vm.sourcesLoaded) {
-                        "加载中"
-                    } else {
-                        source?.name?.trim()?.ifEmpty { null } ?: "未添加源"
-                    },
-                ) { showSourceSheet = true }
-            }
-            Spacer(Modifier.height(16.dp))
             if (!vm.sourcesLoaded) {
                 // 源还没从 Room 恢复完：显示加载中，不误报「还没添加源」
                 Column(
@@ -320,7 +342,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 val (channelCats, genreCats) = homeCategoryRows(categories)
                 val defaultId = vm.homeDefaultCategory?.id
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
+                    Modifier.horizontalScroll(vm.homeCatRow1Scroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     HomeCategoryPill("热门推荐", active = vm.homeOnDefaultCategory) {
@@ -337,7 +359,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                 if (genreShown.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))
                     Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
+                        Modifier.horizontalScroll(vm.homeCatRow2Scroll),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         genreShown.forEach { cat ->
@@ -468,16 +490,6 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
             }
         }
     }
-    if (showSourceSheet) {
-        SourceSwitchSheet(
-            vm = vm,
-            onClose = { showSourceSheet = false },
-            onManage = {
-                showSourceSheet = false
-                vm.screen = Screen.Sources
-            },
-        )
-    }
 }
 
 /**
@@ -488,22 +500,28 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
  * 下方 3 列网格同源首页样式，点书走已装喜马源详情/播放。
  */
 @Composable
-private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSourceSheet: () -> Unit) {
+private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues) {
     LaunchedEffect(Unit) { vm.ensureXmHomeLoaded() }
     LaunchedEffect(vm.ximalayaAccount.loggedIn) {
         if (vm.ximalayaAccount.loggedIn) vm.refreshXmHomeUpdates()
     }
-    var revealRows by remember(vm.xmHomeCategory.id) { mutableStateOf(HOME_REVEAL_ROWS) }
-    val xmRows by remember(vm.xmHomeCategory.id) { derivedStateOf { vm.xmHomeBooks.distinctBy { it.albumId }.chunked(3).take(revealRows) } }
-    LaunchedEffect(vm.homeListState, vm.xmHomeCategory.id) {
+    // 揭示行数存 VM 按喜马分类 key，进详情返回不重置不跳位（同源首页口径）
+    val revealKey = "xm|${vm.xmHomeCategory.id}"
+    val revealRows = vm.homeRevealRows(revealKey)
+    val xmRows by remember(revealKey, revealRows) { derivedStateOf { vm.xmHomeBooks.distinctBy { it.albumId }.chunked(3).take(revealRows) } }
+    LaunchedEffect(vm.homeListState, revealKey) {
         snapshotFlow {
             vm.homeListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         }.collect { lastVisible ->
             val lastRow = lastVisible - 1
             val totalRows = (vm.xmHomeBooks.size + 2) / 3
-            if (lastRow >= revealRows - 2 && revealRows < totalRows) {
-                revealRows = minOf(revealRows + HOME_REVEAL_ROWS, totalRows)
-            } else if (revealRows >= totalRows && totalRows > 0 &&
+            val revealed = vm.homeRevealRows(revealKey)
+            if (lastRow >= revealed - 2 && revealed < totalRows) {
+                vm.setHomeRevealRows(
+                    revealKey,
+                    minOf(revealed + HOME_REVEAL_ROWS, totalRows),
+                )
+            } else if (revealed >= totalRows && totalRows > 0 &&
                 lastRow >= totalRows - 2 && !vm.xmHomeEndReached
             ) {
                 vm.loadMoreXmHome()
@@ -513,18 +531,14 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
     LazyColumn(
         state = vm.homeListState,
         modifier = Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg),
-        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 10.dp, bottom = UiTokens.BottomContentPadding),
+        // 顶部留白=悬浮胶囊高52+上下距，静止时分类不被压，滚动时从毛玻璃下过
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 78.dp, bottom = UiTokens.bottomContentPadding()),
     ) {
         item {
-            // 顶行只留换源胶囊（设置已移「我的」，搜索在底栏圆形钮）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SourceSwitchCapsule("喜马拉雅") { onSourceSheet() }
-            }
-            Spacer(Modifier.height(14.dp))
             // 分类胶囊两排横滑（原版）：第一排热门推荐/排行榜/男频女频/题材，
             // 第二排历史小说/科幻/免费/新品榜/频道类，每个真分类只出现一次
             Row(
-                Modifier.horizontalScroll(rememberScrollState()),
+                Modifier.horizontalScroll(vm.xmCatRow1Scroll),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 vm.xmHomeCategories.take(9).forEach { cat ->
@@ -535,7 +549,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
             }
             Spacer(Modifier.height(14.dp))
             Row(
-                Modifier.horizontalScroll(rememberScrollState()),
+                Modifier.horizontalScroll(vm.xmCatRow2Scroll),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 vm.xmHomeCategories.drop(9).forEach { cat ->
@@ -549,7 +563,7 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
                 HomeSectionHead("订阅更新") { vm.openSubscribeTab(0) }
                 Spacer(Modifier.height(16.dp))
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
+                    Modifier.horizontalScroll(vm.xmUpdatesScroll),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     vm.xmHomeUpdates.take(12).forEach { sub ->
@@ -1043,7 +1057,7 @@ private fun HomeSectionHead(title: String, onMore: (() -> Unit)? = null) {
 /**
  * 首页书卡（照参考图+紧凑化）：近方封面大圆角+左上 VIP/免费徽章
  * （源声明 paidState 才显），下方书名两行截断、演播/作者一行灰字；
- * 播放量永不显示。2026-12-25 用户「我们的图和它的不一样」后按参考图量比例：
+ * 播放量首页不显示（只详情页）。2026-12-25 用户「我们的图和它的不一样」后按参考图量比例：
  * 封面宽高比约 0.74 取 0.75、圆角约 8dp、列间距约 10dp、封面-书名约 10dp、
  * 书名约 13sp/行高 17sp 两行、作者约 11sp/行高 14sp（此前紧凑化 0.95 已按图改回）。
  */

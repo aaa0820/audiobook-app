@@ -13,7 +13,7 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** x-rumi 扩展：结构化字段 / sections / login / settings 解析与映射 */
+/** x-rumi 扩展：结构化字段 / login / settings 解析与映射（home/sort 声明忽略） */
 class RumiExtensionsTest {
 
     private fun pilotPackage(): ByteArray {
@@ -63,20 +63,6 @@ class RumiExtensionsTest {
         val parsed = YqpParser.parse(pilotPackage())
         val module = parsed.plugins.single().modules.single().module
         val ext = module.extensions!!
-        assertEquals(1, ext.version)
-        assertEquals(3, ext.sections.size)
-        val gender = ext.sections[0]
-        assertEquals("grid", gender.style)
-        assertEquals(12, gender.limit)
-        assertEquals(listOf("male", "female"), gender.tabs.map { it.categoryId })
-        assertTrue(gender.moreFollowsTab)
-        val rank = ext.sections[1]
-        assertEquals("rank", rank.style)
-        assertEquals("rank", rank.moreCategoryId)
-        assertEquals("热播榜", rank.moreTitle)
-        assertEquals("按播放量", ext.sortLabel("male"))
-        assertEquals("按最新", ext.sortLabel("latest"))
-        assertTrue(ext.loginPersist)
         assertEquals(listOf("source", "audio"), ext.loginApplyTo)
         assertEquals(3, ext.settings.size)
         assertTrue(ext.settings[0].secret)

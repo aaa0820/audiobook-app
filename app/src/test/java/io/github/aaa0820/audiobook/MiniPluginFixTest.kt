@@ -14,33 +14,21 @@ class MiniPluginFixTest {
     private fun read(path: String) = File(path).readText()
 
     @Test
-    fun closedMiniCapsuleNotResurrectedByHistoryFlow() {
+    fun miniCapsuleAboveChromeAndNoCloseEntry() {
+        // 迷你条无×入口（2026-12-29 用户去掉）：closeMiniPlayer 死链已删，
+        // 胶囊压在磨砂/Haze 层之上，不被内容层盖住闪烁
         val vm = read(
             "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
         )
-        // 关闭先立防复活标记，恢复逻辑查标记，显式播放清除
-        assertTrue(vm.contains("private var miniClosedByUser = false"))
+        assertFalse(vm.contains("closeMiniPlayer"))
+        assertFalse(vm.contains("miniClosedByUser"))
         assertTrue(
-            vm.contains(
-                "if (restoredOnce || miniClosedByUser || playerBook != null) return",
-            ),
+            vm.contains("if (restoredOnce || playerBook != null) return"),
         )
-        val close = vm.substringAfter("fun closeMiniPlayer()")
-            .substringBefore("fun handlePlaybackFailure")
-        assertTrue(close.indexOf("miniClosedByUser = true") in 0 until
-            close.indexOf("flushProgress()"))
-        assertTrue(vm.contains("miniClosedByUser = false"))
-        // 服务媒体认领也查防复活标记：tick 每秒兜底认领，
-        // 关胶囊后服务残留媒体不许把胶囊顶回（2026-12-28 录屏）
-        val reconcile = vm.substringAfter("private fun reconcileServicePlayback(force: Boolean = false)")
-            .substringBefore("val mediaId = controller.currentMediaId")
-        assertTrue(reconcile.contains("if (miniClosedByUser) return"))
-        // stop 卸媒体：只 stop 保留 MediaItem，currentMediaId 还在
         val pc = read(
             "src/main/java/io/github/aaa0820/audiobook/player/PlayerController.kt",
         )
         assertTrue(pc.contains("controller?.clearMediaItems()"))
-        // 胶囊压在磨砂/Haze 层之上，不被内容层盖住闪烁
         val root = read(
             "src/main/java/io/github/aaa0820/audiobook/ui/AppRoot.kt",
         )
@@ -97,7 +85,6 @@ class MiniPluginFixTest {
         val root = read("src/main/java/io/github/aaa0820/audiobook/ui/AppRoot.kt")
         val mini = root.substringAfter("private fun MiniCapsule")
         assertFalse(mini.contains("LinearProgressIndicator"))
-        assertFalse(mini.contains("vm.closeMiniPlayer()"))
         assertTrue(mini.contains(".height(52.dp)"))
         assertTrue(mini.contains("Modifier.size(40.dp)"))
         assertTrue(root.contains("chapter?.title"))

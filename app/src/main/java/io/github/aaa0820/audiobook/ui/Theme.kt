@@ -4,6 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateBottomPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -112,13 +116,6 @@ object Palette {
         private set
     /** 删除/错误语义色：砖红，不再用旧正红 */
     val Danger = Color(0xFFB5503C)
-    /** 排行前三名次字（浅灰圆底上） */
-    val RankText = Color(0xFF404040)
-    /** 收听类型分析环形图：首色砖红强调，其余灰阶区分，不再彩虹色 */
-    val ChartColors = listOf(
-        Color(0xFFB5503C), Color(0xFF404040), Color(0xFFBFBFBF),
-        Color(0xFF8A8A8A), Color(0xFF595959), Color(0xFF404040),
-    )
     /** 站源图标底色（例外保留多彩，照参考图；按源名稳定取色在 HomeShelf） */
     val SourceIconPalettes = listOf(
         listOf(Color(0xFFF59A5C), Color(0xFFF04E30)),
@@ -133,17 +130,6 @@ object Palette {
     /** 旧版默认占位色（金）升级后映射中性灰，存量书架/头像不露金（2026-12-28 去金色） */
     fun placeholderColor(argb: Long): Color =
         if (argb == 0xFFC79A4BL) Color(0xFF8A8A8A) else Color(argb)
-
-    /** 等级深色等点缀色作文字/图标时：深色底上提亮保对比，浅色原样 */
-    fun accentOnBg(deep: Long): Color {
-        val c = Color(deep)
-        if (!isDark) return c
-        return Color(
-            red = c.red + (1f - c.red) * 0.45f,
-            green = c.green + (1f - c.green) * 0.45f,
-            blue = c.blue + (1f - c.blue) * 0.45f,
-        )
-    }
 
     fun apply(dark: Boolean, pureWhite: Boolean = false) {
         isDark = dark
@@ -263,10 +249,55 @@ private fun darkScheme() = darkColorScheme(
     outlineVariant = Palette.Outline,
 )
 
-/** 全 App 统一尺寸令牌：页边距、底部留白（悬浮胶囊+底栏）、圆角档位 */
+/** 全 App 统一尺寸令牌：页边距、底栏/迷你条尺寸与底部留白、圆角档位 */
 object UiTokens {
     val PagePadding = 16.dp
-    val BottomContentPadding = 232.dp
+
+    /** 悬浮底栏高（AppRoot 停靠区，改这里底栏与留白一起变） */
+    val DockHeight = 64.dp
+
+    /** 停靠区距屏底（导航栏 inset 之上再留的边距） */
+    val DockMargin = 14.dp
+
+    /** 迷你播放胶囊高 */
+    val MiniPlayerHeight = 52.dp
+
+    /** 迷你胶囊与底栏之间的间距 */
+    val MiniPlayerGap = 6.dp
+
+    /** 迷你胶囊当前是否压在列表上（AppRoot 写，各列表读；同 Palette 的 state 口径） */
+    var miniPlayerVisible by mutableStateOf(false)
+        internal set
+
+    /**
+     * 列表底部留白（dp 纯算，守卫测试用）：导航栏 inset + 底栏(边距+高)
+     * + 迷你胶囊(间距+高，仅显示时) + 16dp 呼吸位。无底栏的全屏页
+     * （收藏/作者/插件）withChrome=false，只留导航栏 inset+16dp。
+     * 旧固定 232dp 不分有无迷你条/导航栏形态，一律多留一大截空白。
+     */
+    internal fun bottomContentPaddingDp(
+        navBarDp: Int,
+        withChrome: Boolean,
+        miniVisible: Boolean,
+    ): Int {
+        val nav = navBarDp.coerceAtLeast(0)
+        if (!withChrome) return nav + 16
+        val dock = (DockMargin + DockHeight).value.toInt()
+        val mini = if (miniVisible) (MiniPlayerGap + MiniPlayerHeight).value.toInt() else 0
+        return nav + dock + mini + 16
+    }
+
+    /** 列表 contentPadding 底部：按导航栏 inset 与迷你胶囊有无动态算，不遮挡末行 */
+    @Composable
+    fun bottomContentPadding(withChrome: Boolean = true): androidx.compose.ui.unit.Dp {
+        val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        // nav 原样相加不取整，inset 是小数 dp 时也不少留
+        return nav + bottomContentPaddingDp(
+            navBarDp = 0,
+            withChrome = withChrome,
+            miniVisible = miniPlayerVisible,
+        ).dp
+    }
 }
 
 private val shapes = Shapes(

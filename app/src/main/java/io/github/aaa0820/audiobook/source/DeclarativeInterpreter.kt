@@ -2,6 +2,7 @@ package io.github.aaa0820.audiobook.source
 
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
+import io.github.aaa0820.audiobook.data.PaidCallCounter
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -160,7 +161,13 @@ object DeclarativeInterpreter {
         vars: Map<String, String>,
     ): SyncHttpResponse {
         val rendered = renderJsonValue(request, vars) as JSONObject
-        val response = SourceHttp.executeOptions(source.module, rendered)
+        // 付费计数归属：显式传 source.key，同时在执行线程上设
+        // withSource 上下文兜底（本方法同步阻塞、跑在调用方线程上，
+        // 上下文与请求同线程才读得到）；多步 steps 每步各走这里，
+        // 每步的付费请求各自计数
+        val response = PaidCallCounter.withSource(source.key) {
+            SourceHttp.executeOptions(source.module, rendered, sourceKey = source.key)
+        }
         if (response.status >= 400) {
             throw IllegalStateException(
                 "源「${source.name}」请求失败：HTTP ${response.status}（${hostOf(response.finalUrl)}）",
@@ -168,9 +175,6 @@ object DeclarativeInterpreter {
         }
         return response
     }
-
-    private fun hostOf(url: String): String =
-        url.substringAfter("://", url).substringBefore('/').substringBefore('?')
 
     private fun mapSectionBooks(
         source: InstalledSource,
@@ -275,8 +279,9 @@ object DeclarativeInterpreter {
             }
             synthetic.put("urlAsIs", mapping.optBoolean("urlAsIs", false))
             val book = SourceMapping.mapBook(sourceKey, sourceName, baseUrl, synthetic)
-            if (book.bookUrl.isEmpty() && book.title == "未命名") continue
-            if (book.bookUrl.isNotEmpty() && !seenUrls.add(book.bookUrl)) continue
+            // 空 bookUrl 丢弃（同 SourceMapping.mapBookList 口径）
+            if (book.bookUrl.isEmpty()) continue
+            if (!seenUrls.add(book.bookUrl)) continue
             books += book
         }
         return books
@@ -404,8 +409,9 @@ object DeclarativeInterpreter {
             }
             synthetic.put("urlAsIs", mapping.optBoolean("urlAsIs", false))
             val book = SourceMapping.mapBook(sourceKey, sourceName, baseUrl, synthetic)
-            if (book.bookUrl.isEmpty() && book.title == "未命名") continue
-            if (book.bookUrl.isNotEmpty() && !seenUrls.add(book.bookUrl)) continue
+            // 空 bookUrl 丢弃（同 SourceMapping.mapBookList 口径）
+            if (book.bookUrl.isEmpty()) continue
+            if (!seenUrls.add(book.bookUrl)) continue
             books += book
         }
         return books

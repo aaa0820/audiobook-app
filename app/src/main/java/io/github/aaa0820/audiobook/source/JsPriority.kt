@@ -52,11 +52,8 @@ class PriorityDispatcher(threadName: String) : CoroutineDispatcher() {
     private val queue = PriorityBlockingQueue<Task>()
     private val seq = AtomicLong(0)
 
-    @Volatile
-    private var worker: Thread? = null
-
     init {
-        worker = Thread({
+        Thread({
             while (true) {
                 val task = try {
                     queue.take()

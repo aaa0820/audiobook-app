@@ -140,16 +140,28 @@ object PrefetchCache {
     var maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES
         private set
 
-    private val headersByUrl = ConcurrentHashMap<String, Map<String, String>>()
-    /** 同域名兜底：重定向到同域新路径/签名参数变化时仍带上防盗链头 */
-    private val headersByHost = ConcurrentHashMap<String, Map<String, String>>()
+    /**
+     * 请求头注册表限容：逐集注册只增不减，长会话无上限累积。
+     * 与落盘地址表同上限 300，LRU 淘汰最旧。
+     */
+    const val MAX_HEADER_ENTRIES = 300
+
+    private val headersByUrl =
+        BoundedMap<String, Map<String, String>>(MAX_HEADER_ENTRIES)
+    /**
+     * 同 host+path 兜底：签名查询串变化时仍带防盗链头。
+     * 原先按 host 兜底，同 CDN 域名下别的源/别的书请求也会
+     * 带上这份头（Cookie/Referer 串源），收紧到 host+path。
+     */
+    private val headersByHostPath =
+        BoundedMap<String, Map<String, String>>(MAX_HEADER_ENTRIES)
 
     fun registerHeaders(url: String, headers: Map<String, String>) {
         if (headers.isEmpty()) return
         // 按 OkHttp 规范化形态存：源给的地址常含未编码中文/空格，
         // 请求时 request.url 已百分号编码，原文精确匹配会未命中（有听网教训）
-        headersByUrl[canonicalHeaderKey(url)] = headers
-        url.toHttpUrlOrNull()?.host?.let { headersByHost[it] = headers }
+        headersByUrl.put(canonicalHeaderKey(url), headers)
+        headerHostPathKey(url)?.let { headersByHostPath.put(it, headers) }
     }
 
     private fun cacheDir(context: Context) = File(context.cacheDir, "prefetch-cache")
@@ -208,8 +220,9 @@ object PrefetchCache {
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request()
-                val headers = headersByUrl[request.url.toString()]
-                    ?: headersByHost[request.url.host]
+                val headers = headersByUrl.get(request.url.toString())
+                    ?: headerHostPathKey(request.url.toString())
+                        ?.let { headersByHostPath.get(it) }
                 // 登录 Cookie：applyTo 含 audio 的源，音频请求对匹配域名带 Cookie
                 val cookie = io.github.aaa0820.audiobook.data.SourceData
                     .audioCookieHeader(request.url.host).takeIf { request.url.isHttps }
@@ -386,11 +399,14 @@ class PrefetchManager(private val context: Context) {
         runCatching {
             if (!resolvedFile.isFile) return
             val arr = JSONArray(resolvedFile.readText())
-            val cutoff = System.currentTimeMillis() - RESOLVED_DISK_MAX_AGE_MS
+            val nowMs = System.currentTimeMillis()
+            val cutoff = nowMs - RESOLVED_DISK_MAX_AGE_MS
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val at = o.optLong("at")
-                if (at < cutoff) continue
+                // 未来时间戳（时钟回拨/文件损坏）直接失效：
+                // 原先 age 为负恒小于 TTL，地址永不过期
+                if (at < cutoff || at > nowMs) continue
                 val headers = mutableMapOf<String, String>()
                 o.optJSONObject("headers")?.let { h ->
                     h.keys().forEach { k -> headers[k] = h.optString(k) }
@@ -457,11 +473,6 @@ class PrefetchManager(private val context: Context) {
         }
     }
 
-    /** 清地址表落盘：与 persist 同队列串行，删在旧写之后、新写之前 */
-    private fun persistResolvedDelete() {
-        persistExecutor.execute { runCatching { resolvedFile.delete() } }
-    }
-
     /** 登记地址统一入口：内存+落盘+请求头注册，三处不漏 */
     private fun putResolved(key: String, audio: ChapterAudio) {
         ensureResolvedLoaded()
@@ -476,8 +487,14 @@ class PrefetchManager(private val context: Context) {
         persistResolved()
     }
     private val activeKeys = ConcurrentHashMap.newKeySet<String>()
-    /** 用户手动下载的 key：与预缓冲同一 DownloadManager/缓存，但不被预取调度取消 */
-    private val manualKeys = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * 用户手动下载的 key：与预缓冲同一 DownloadManager/缓存，
+     * 但不被预取调度取消。进程内共享（界面/服务两个 Manager
+     * 同一份），重启后由 currentDownloadStates/warmUp 从
+     * DownloadManager 索引恢复登记。
+     */
+    private val manualKeys: MutableSet<String>
+        get() = sharedManualKeys
 
     /** 状态回调（UI 层镜像到 Compose state）：key=bookId:chapterIndex */
     var onStateChanged: ((String, PrefetchState?) -> Unit)? = null
@@ -629,6 +646,7 @@ class PrefetchManager(private val context: Context) {
                     downloadManager.addDownload(
                         DownloadRequest.Builder(key, Uri.parse(audio.url))
                             .setCustomCacheKey(key)
+                            .setData(DOWNLOAD_DATA_PREFETCH)
                             .build(),
                     )
                 }.onFailure {
@@ -644,8 +662,33 @@ class PrefetchManager(private val context: Context) {
      */
     fun warmUp() {
         ensureResolvedLoaded()
-        runCatching { downloadManager.currentDownloads }
+        runCatching {
+            restoreDownloadRegistration(downloadManager.currentDownloads)
+        }
         runCatching { PrefetchCache.getCache(context) }
+    }
+
+    /**
+     * 从 DownloadManager 索引恢复下载登记（重启后 manualKeys
+     * 原先为空：手动下载会被预取调度当无关任务取消/重复添加，
+     * 已完成手动缓存会被 invalidateResolved 当预缓冲删掉）。
+     * 按 DownloadRequest.data 区分手动/预取；旧版本无标记的
+     * 按手动保护（宁可不取消，不误删用户下载）。失败/移除中
+     * 不登记，允许预取重试。
+     */
+    private fun restoreDownloadRegistration(downloads: List<Download>) {
+        for (download in downloads) {
+            if (download.state == Download.STATE_FAILED ||
+                download.state == Download.STATE_REMOVING
+            ) continue
+            val key = download.request.id
+            if (isManualDownloadData(download.request.data)) {
+                manualKeys.add(key)
+                activeKeys.remove(key)
+            } else if (download.state != Download.STATE_COMPLETED) {
+                activeKeys.add(key)
+            }
+        }
     }
 
     /** 用户点集取址前取消排队中的预取调度，给当前集取址让 JS 队列 */
@@ -703,6 +746,7 @@ class PrefetchManager(private val context: Context) {
             downloadManager.addDownload(
                 DownloadRequest.Builder(key, Uri.parse(audio.url))
                     .setCustomCacheKey(key)
+                    .setData(DOWNLOAD_DATA_MANUAL)
                     .build(),
             )
         }.onFailure {
@@ -731,7 +775,9 @@ class PrefetchManager(private val context: Context) {
      * 未完成任务 DownloadManager.resumeDownloads 会自动续下。
      */
     fun currentDownloadStates(): Map<String, PrefetchState> = runCatching {
-        downloadManager.currentDownloads.associate { download ->
+        val downloads = downloadManager.currentDownloads
+        restoreDownloadRegistration(downloads)
+        downloads.associate { download ->
             val state = when (download.state) {
                 Download.STATE_COMPLETED -> PrefetchState(PrefetchStatus.Cached, 100f)
                 Download.STATE_FAILED -> PrefetchState(PrefetchStatus.Failed)
@@ -800,7 +846,9 @@ class PrefetchManager(private val context: Context) {
         val cached = resolved[PrefetchCache.cacheKey(bookId, chapterIndex, quality)]
             ?: return null
         return cached.audio.takeIf {
-            System.currentTimeMillis() - cached.resolvedAtMs < ttlMs
+            resolvedAddressFresh(
+                cached.resolvedAtMs, System.currentTimeMillis(), ttlMs,
+            )
         }
     }
 
@@ -908,8 +956,9 @@ class PrefetchManager(private val context: Context) {
         ensureResolvedLoaded()
         val key = PrefetchCache.cacheKey(bookId, chapterIndex, quality)
         val cached = resolved[key]
-        if (cached != null &&
-            System.currentTimeMillis() - cached.resolvedAtMs < ttlMs
+        if (cached != null && resolvedAddressFresh(
+                cached.resolvedAtMs, System.currentTimeMillis(), ttlMs,
+            )
         ) {
             return cached.audio
         }
@@ -928,6 +977,13 @@ class PrefetchManager(private val context: Context) {
 
     companion object {
         private val sharedResolved = ConcurrentHashMap<String, ResolvedAudio>()
+        private val sharedManualKeys = ConcurrentHashMap.newKeySet<String>()
+
+        /** DownloadRequest.data 标记：重启恢复时区分手动/预取 */
+        val DOWNLOAD_DATA_MANUAL: ByteArray =
+            "manual".toByteArray(Charsets.UTF_8)
+        val DOWNLOAD_DATA_PREFETCH: ByteArray =
+            "prefetch".toByteArray(Charsets.UTF_8)
         @Volatile private var sharedResolvedLoaded = false
         private val persistQueued = java.util.concurrent.atomic.AtomicBoolean(false)
         private val persistExecutor = Executors.newSingleThreadExecutor { r ->
@@ -959,3 +1015,58 @@ internal fun resolvedKeysForSource(keys: Collection<String>, sourceKey: String):
  */
 internal fun canonicalHeaderKey(url: String): String =
     url.trim().toHttpUrlOrNull()?.toString() ?: url.trim()
+
+
+/**
+ * 有界 LRU 表（请求头注册表限容）：access-order LinkedHashMap，
+ * 超上限淘汰最久未用；读写同步，OkHttp 拦截器线程与注册
+ * 线程并发安全。纯逻辑可单测。
+ */
+internal class BoundedMap<K, V>(private val maxEntries: Int) {
+    private val map = object : LinkedHashMap<K, V>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<K, V>?,
+        ): Boolean = size > maxEntries
+    }
+
+    @Synchronized
+    fun put(key: K, value: V) {
+        map[key] = value
+    }
+
+    @Synchronized
+    fun get(key: K): V? = map[key]
+
+    @Synchronized
+    fun size(): Int = map.size
+
+    @Synchronized
+    fun keys(): Set<K> = map.keys.toSet()
+}
+
+/**
+ * 请求头兜底 key：host+path（不含查询串）。签名参数变化仍
+ * 命中同一资源的头；同 CDN 域名下别的路径/别的源不串头。
+ */
+internal fun headerHostPathKey(url: String): String? =
+    url.trim().toHttpUrlOrNull()?.let { "${it.host}${it.encodedPath}" }
+
+/**
+ * 已解析地址是否新鲜：未来时间戳（时钟回拨/落盘损坏）失效，
+ * 原先 age 为负恒小于 TTL，坏地址永不过期一直拿来播。
+ */
+internal fun resolvedAddressFresh(
+    resolvedAtMs: Long,
+    nowMs: Long,
+    ttlMs: Long,
+): Boolean {
+    val ageMs = nowMs - resolvedAtMs
+    return ageMs in 0 until ttlMs
+}
+
+/**
+ * 下载任务是否手动下载：data 标记为 prefetch 的是预缓冲，
+ * manual 或旧版本无标记（null/空）按手动保护，不误删。
+ */
+internal fun isManualDownloadData(data: ByteArray?): Boolean =
+    data?.toString(Charsets.UTF_8) != "prefetch"

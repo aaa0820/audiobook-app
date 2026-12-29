@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook.data
 
 import android.content.Context
+import android.util.Log
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -30,7 +31,7 @@ private val Context.sourceDataStore by preferencesDataStore(name = "source_data"
 
 /**
  * 源私有数据：设置项值（secret 加密）、登录 Cookie（加密）、登录昵称。
- * 存独立 DataStore，不进备份导出（Backup 只含书架/历史/播放设置/假账号），
+ * 存独立 DataStore，不进备份导出（Backup 只含书架/历史/播放设置），
  * 不写日志。secret 与 Cookie 用 Android Keystore AES-GCM 加密后落盘。
  * 内存缓存供源引擎同步读取（ctx.settings/account、CookieJar），init 时载入。
  */
@@ -86,7 +87,13 @@ internal fun isSecretLikeSettingKey(key: String): Boolean {
 }
 
 object SourceData {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // persist 必须保序：Dispatchers.IO 多线程 launch 时后写的旧值可能
+    // 后落盘覆盖新值（如连改两次设置/登录后立刻退出清 Cookie）。
+    // limitedParallelism(1) 单线程队列 FIFO，enqueue 顺序=调用顺序
+    // （调用方均为 @Synchronized 方法，enqueue 本身已串行）。
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
+    )
     private var appContext: Context? = null
 
     // sourceKey -> (settingKey -> value)
@@ -229,14 +236,21 @@ object SourceData {
     /** 按源 key 写设置值（更新迁移时新源还没重建，先按 key 落盘） */
     @Synchronized
     fun setSettingValue(sourceKey: String, key: String, value: String, secret: Boolean) {
-        settingValues.getOrPut(sourceKey) { mutableMapOf() }[key] = value
         // 声明没标 secret 但 key 名像密钥（apiKey/token 等）也加密存：
-        // 加密对读取透明，误加密无害，明文存密钥才是真风险
+        // 加密对读取透明，误加密无害，明文存密钥才是真风险。
+        // 先加密再改内存：加密失败不静默——回滚该项（内存保留旧值，
+        // 与盘上一致，重启不回退成另一副样子）并记日志（不带值/键名）。
         val stored = if (secret || isSecretLikeSettingKey(key)) {
-            "enc:" + (SecretBox.encrypt(value) ?: return)
+            val encrypted = SecretBox.encrypt(value)
+            if (encrypted == null) {
+                logPersistFailure("setting encrypt")
+                return
+            }
+            "enc:$encrypted"
         } else {
             value
         }
+        settingValues.getOrPut(sourceKey) { mutableMapOf() }[key] = value
         persist("set|$sourceKey|$key", stored)
     }
 
@@ -264,12 +278,21 @@ object SourceData {
     @Synchronized
     fun saveCookies(cookies: List<Cookie>) {
         cookies.groupBy { it.domain }.forEach { (domain, list) ->
+            val previous = cookiesByDomain[domain]?.toList()
             val existing = cookiesByDomain.getOrPut(domain) { mutableListOf() }
             list.forEach { cookie ->
                 existing.removeAll { it.name == cookie.name && it.path == cookie.path }
                 existing.add(cookie)
             }
-            persistCookies(domain)
+            if (!persistCookies(domain)) {
+                // 加密失败回滚该域名内存 Cookie 并记日志，不让内存/盘上分叉
+                if (previous == null) {
+                    cookiesByDomain.remove(domain)
+                } else {
+                    cookiesByDomain[domain] = previous.toMutableList()
+                }
+                logPersistFailure("cookie encrypt")
+            }
         }
     }
 
@@ -344,7 +367,10 @@ object SourceData {
         val clean = url.trim()
         if (clean.isEmpty()) return null
         val id = subscriptionIdOf(clean)
-        val encrypted = SecretBox.encrypt(clean) ?: return null
+        val encrypted = SecretBox.encrypt(clean) ?: run {
+            logPersistFailure("subscription encrypt")
+            return null
+        }
         val existing = subscriptionsById[id]
         val stored = StoredSubscription(
             name = name?.takeIf { it.isNotEmpty() } ?: existing?.name ?: hostOfUrl(clean),
@@ -386,11 +412,12 @@ object SourceData {
         )
     }
 
-    private fun persistCookies(domain: String) {
+    /** 返回是否已安排落盘；加密失败返回 false 供调用方回滚内存 */
+    private fun persistCookies(domain: String): Boolean {
         val list = cookiesByDomain[domain].orEmpty()
         if (list.isEmpty()) {
             persist("cookie|$domain", null)
-            return
+            return true
         }
         val arr = JSONArray()
         list.forEach { cookie ->
@@ -405,17 +432,34 @@ object SourceData {
                     .put("httpOnly", cookie.httpOnly),
             )
         }
-        SecretBox.encrypt(arr.toString())?.let { persist("cookie|$domain", it) }
+        val encrypted = SecretBox.encrypt(arr.toString()) ?: return false
+        persist("cookie|$domain", encrypted)
+        return true
     }
 
     private fun persist(key: String, value: String?) {
-        val context = appContext ?: return
-        scope.launch {
-            context.sourceDataStore.edit { prefs ->
-                val prefKey = stringPreferencesKey(key)
-                if (value == null) prefs.remove(prefKey) else prefs[prefKey] = value
-            }
+        val context = appContext
+        if (context == null) {
+            // init 前写入只进内存、重启即丢：记日志不静默（不带 key/value）
+            logPersistFailure("persist before init")
+            return
         }
+        scope.launch {
+            runCatching {
+                context.sourceDataStore.edit { prefs ->
+                    val prefKey = stringPreferencesKey(key)
+                    if (value == null) prefs.remove(prefKey) else prefs[prefKey] = value
+                }
+            }.onFailure { logPersistFailure("datastore edit") }
+        }
+    }
+
+    /**
+     * 落盘失败日志：只记环节名，绝不带 key/value/域名/链接（可能含密钥）。
+     * runCatching 包住 Log 本身，桌面单测的 android stub 不抛穿。
+     */
+    private fun logPersistFailure(stage: String) {
+        runCatching { Log.w("SourceData", "persist failed: $stage") }
     }
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -228,7 +229,8 @@ private fun UpdatesTab(vm: AppViewModel, query: String) {
         }
     }
     LazyColumn(
-        contentPadding = PaddingValues(bottom = UiTokens.BottomContentPadding),
+        state = vm.subscribeUpdatesListState,
+        contentPadding = PaddingValues(bottom = UiTokens.bottomContentPadding()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (subs.isNotEmpty()) {
@@ -241,8 +243,9 @@ private fun UpdatesTab(vm: AppViewModel, query: String) {
                         .padding(14.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    subs.take(12).forEach { sub ->
-                        key(sub.albumId) {
+                    subs.take(12).forEachIndexed { subPos, sub ->
+                        // key 带位置：订阅 albumId 重复行不串状态/不崩
+                        key(sub.albumId, subPos) {
                         Column(
                             Modifier.width(76.dp).clickable {
                                 vm.openXimalayaAlbum(
@@ -294,7 +297,11 @@ private fun UpdatesTab(vm: AppViewModel, query: String) {
                     Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Palette.Text)
                 }
             }
-            items(rows, key = { "${it.albumId}|${it.trackId}|${it.chapterIndex}" }) { ep ->
+            // key 带位置：听更新同集重复行（album/track/chapter 全同）不因重复 key 崩
+            itemsIndexed(
+                rows,
+                key = { pos, ep -> "${ep.albumId}|${ep.trackId}|${ep.chapterIndex}#$pos" },
+            ) { _, ep ->
                 UpdateEpisodeRow(ep) { vm.playXimalayaUpdate(ep) }
             }
         }
@@ -413,10 +420,12 @@ private fun SubscriptionsTab(vm: AppViewModel, query: String) {
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(bottom = UiTokens.BottomContentPadding),
+        state = vm.subscribeListState,
+        contentPadding = PaddingValues(bottom = UiTokens.bottomContentPadding()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(rows, key = { it.albumId }) { sub ->
+        // key 带位置：订阅 albumId 重复行不因重复 key 崩
+        itemsIndexed(rows, key = { pos, sub -> "${sub.albumId}#$pos" }) { _, sub ->
             BookRow(
                 title = sub.title,
                 subtitle = listOf(sub.narrator, sub.latestTrackTitle)

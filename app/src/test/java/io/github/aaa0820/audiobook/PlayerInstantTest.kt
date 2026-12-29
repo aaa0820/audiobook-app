@@ -1,7 +1,9 @@
 package io.github.aaa0820.audiobook
 
 import io.github.aaa0820.audiobook.player.partialCacheCoversStart
+import io.github.aaa0820.audiobook.ui.chapterSheetHeightDp
 import io.github.aaa0820.audiobook.ui.chapterSheetInitialPosition
+import io.github.aaa0820.audiobook.ui.playerHeightTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,7 +81,8 @@ class PlayerInstantTest {
      * 撤掉全屏封面+底部渐变；标题净化保留 */
     @Test fun playerLayoutRevertedToOriginal() {
         val player = src("ui/PlayerScreen.kt")
-        assertTrue(player.contains("fillMaxHeight(0.50f)"))
+        assertTrue(player.contains("fillMaxHeight(classicCoverFraction)"))
+        assertTrue(player.contains("minOf(\n                0.50f,"))
         assertTrue(player.contains("Spacer(Modifier.weight(1f))"))
         assertTrue(!player.contains("bottomColor"))
         assertTrue(!player.contains("全屏封面"))
@@ -93,9 +96,11 @@ class PlayerInstantTest {
         assertTrue(!player.contains("currentSubtitle"))
         // 往下 14dp、字大、强调灰色（同日「往下点，字大点，强调色」）：
         // 书名 28sp 浅灰、章节 17sp 同色系稍浅
-        assertTrue(player.contains("Spacer(Modifier.height(14.dp))"))
-        assertTrue(player.contains("color = playerAccent(), fontSize = 28.sp"))
-        assertTrue(player.contains("playerAccent().copy(alpha = 0.85f), fontSize = 17.sp"))
+        assertTrue(player.contains("2 -> 4.dp; 1 -> 8.dp; else -> 14.dp"))
+        assertTrue(player.contains("color = playerAccent(), fontSize = classicTitleSp.sp"))
+        assertTrue(player.contains("2 -> 20; 1 -> 24; else -> 28"))
+        assertTrue(player.contains("fontSize = classicChapterSp.sp"))
+        assertTrue(player.contains("2 -> 14; 1 -> 15; else -> 17"))
     }
 
     /** 第二套简洁播放页（2026-12-26 参考图）：经典默认保留，设置切换，功能全真 */
@@ -119,9 +124,11 @@ class PlayerInstantTest {
         // 改封面顶距锚定屏高23.1%（185/800），多余高度放封面下方吸收
         assertTrue(player.contains("screenHeight * 0.231f - 104.dp"))
         assertTrue(player.contains("Spacer(Modifier.weight(1f))"))
-        assertTrue(player.contains("padding(top = 30.dp, bottom = 16.dp)"))
+        assertTrue(player.contains("2 -> 12.dp; 1 -> 20.dp; else -> 30.dp"))
+        assertTrue(player.contains("2 -> 8.dp; 1 -> 12.dp; else -> 16.dp"))
         assertTrue(player.contains("RoundedCornerShape(8.dp)"))
-        assertTrue(player.contains("fontSize = 21.sp, fontWeight = FontWeight.Normal"))
+        assertTrue(player.contains("fontSize = simpleTitleSp.sp"))
+        assertTrue(player.contains("2 -> 18; 1 -> 20; else -> 21"))
         assertTrue(player.contains("playerFg(0.65f)"))
         assertTrue(player.contains("Brush.linearGradient("))
         assertTrue(player.contains("alpha = 0.18f"))
@@ -313,7 +320,7 @@ class PlaybackSpeedTest {
         // startChapter 顺序：内存地址缓存 -> 全缓冲磁盘查 -> High 取址
         // -> play() -> 落盘/分析/预取/封面（全在 play 之后）
         val start = vm.substringAfter("private suspend fun startChapter")
-            .substringBefore("private fun closeMiniPlayer")
+            .substringBefore("private fun scheduleFailureRetry")
         val peek = start.indexOf("prefetchManager.peekResolved(")
         val cached = start.indexOf("prefetchManager.cachedAudio(")
         val fresh = start.indexOf("prefetchManager.freshAudio(")
@@ -341,5 +348,39 @@ class PlaybackSpeedTest {
         // 详情打开预取址（付费源省积分不预取）
         assertTrue(vm.contains("preResolveDetailChapter"))
         assertTrue(vm.contains("付费插件不预取"))
+    }
+
+    /** 横屏/小屏播放页溢出（2026-12-29 架构修复 D）：两样式按
+     * 高度分档缩小保持一屏，目录弹层高 min(380, 可用高85%)，
+     * 诊断日志逐行 LazyColumn 不再整文件单个 Text */
+    @Test fun compactHeightLayoutChapterSheetAndDiagLogLines() {
+        // 分档边界：横屏约360dp=2档，小屏竖屏=1档，正常=0档
+        assertEquals(2, playerHeightTier(360f))
+        assertEquals(2, playerHeightTier(479f))
+        assertEquals(1, playerHeightTier(480f))
+        assertEquals(1, playerHeightTier(699f))
+        assertEquals(0, playerHeightTier(700f))
+        assertEquals(0, playerHeightTier(800f))
+        // 目录高：横屏按可用高85%收，正常封顶380
+        assertEquals(306f, chapterSheetHeightDp(360f), 0.01f)
+        assertEquals(380f, chapterSheetHeightDp(800f), 0.01f)
+        val player = src("ui/PlayerScreen.kt")
+        // 经典封面占比/简洁封面边长都按档收，目录两处同高
+        assertTrue(player.contains("maxHeight.value - 260f"))
+        assertTrue(player.contains("maxHeight.value - 330f"))
+        assertTrue(player.contains("simpleCoverSize"))
+        assertTrue(player.contains("maxHeight - 238.dp"))
+        assertEquals(
+            2, player.split("Modifier.height(chapterSheetHeight)").size - 1,
+        )
+        assertTrue(!player.contains("Modifier.height(380.dp)"))
+        // 诊断日志逐行渲染，复制/导出/清空/刷新保留
+        val profile = src("ui/ProfileScreen.kt")
+        assertTrue(profile.contains("itemsIndexed("))
+        assertTrue(profile.contains("text.lines().reversed()"))
+        assertTrue(!profile.contains("joinToString"))
+        for (label in listOf("复制全部", "导出", "清空", "刷新")) {
+            assertTrue(profile.contains(label))
+        }
     }
 }

@@ -4,7 +4,10 @@ import io.github.aaa0820.audiobook.ui.BackLogic
 import io.github.aaa0820.audiobook.ui.Screen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** 返回逻辑逐条自检（用户 2026-12-24 真机反馈后定版） */
 class BackLogicTest {
@@ -67,21 +70,34 @@ class BackLogicTest {
             Screen.Home,
             BackLogic.target(Screen.Detail, Screen.Home, Screen.Home, null),
         )
-        // 插件/设置/等级回来处底栏页：首页进回首页，我的进回我的；成就回等级；登录回插件
-        for (sub in listOf(
-            Screen.Sources, Screen.PlaybackSettings, Screen.Level,
-        )) {
-            assertEquals(Screen.Home, BackLogic.target(sub, Screen.Home, null, null))
-            assertEquals(Screen.Profile, BackLogic.target(sub, Screen.Profile, null, null))
-        }
-        assertEquals(
-            Screen.Level,
-            BackLogic.target(Screen.Achievement, Screen.Home, null, null),
-        )
+        // 插件回来处底栏页：首页进回首页，我的进回我的；登录回插件
+        assertEquals(Screen.Home, BackLogic.target(Screen.Sources, Screen.Home, null, null))
+        assertEquals(Screen.Profile, BackLogic.target(Screen.Sources, Screen.Profile, null, null))
         assertEquals(
             Screen.Sources,
             BackLogic.target(Screen.SourceLogin, Screen.Home, null, null),
         )
+    }
+
+    @Test
+    fun backStackEntriesCarryPageSnapshots() {
+        // 详情A -> 作者 -> 详情B 返回不串书：栈条目带详情/作者/播放快照，
+        // 同页换书显式压栈，返回恢复；同身份条目才跳过
+        val vm = File(
+            "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
+        ).readText()
+        assertTrue(vm.contains("ArrayDeque<BackStackEntry>()"))
+        assertFalse(vm.contains("ArrayDeque<Screen>()"))
+        assertTrue(vm.contains("data class DetailPageSnapshot("))
+        assertTrue(vm.contains("data class AuthorPageSnapshot("))
+        assertTrue(vm.contains("pushBackEntry(captureEntry(old))"))
+        assertTrue(vm.contains("pushBackEntry(captureEntry(Screen.Detail))"))
+        assertTrue(vm.contains("pushBackEntry(captureEntry(Screen.XimalayaAuthor))"))
+        assertTrue(vm.contains("restoreEntry(top)"))
+        assertTrue(vm.contains("if (entry != null) restoreEntry(entry)"))
+        assertTrue(vm.contains("samePageIdentity(entry, captureEntry(screen))"))
+        // 播放快照不覆盖正在播的书
+        assertTrue(vm.contains("if (playerBook == null) playerBook = entry.playerBook"))
     }
 
     @Test
@@ -93,11 +109,6 @@ class BackLogicTest {
         assertEquals(
             Screen.Home,
             BackLogic.target(Screen.Profile, Screen.Profile, null, null),
-        )
-        // 编辑资料返回回「我的」
-        assertEquals(
-            Screen.Profile,
-            BackLogic.target(Screen.ProfileEdit, Screen.Profile, null, null),
         )
         // 首页返回 null = 双击退出
         assertNull(BackLogic.target(Screen.Home, Screen.Home, null, null))

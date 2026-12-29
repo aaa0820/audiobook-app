@@ -1,6 +1,7 @@
 package io.github.aaa0820.audiobook.data
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -151,7 +152,7 @@ fun parseXimalayaSubscriptions(json: String): Pair<List<XimalayaSubscription>, B
                     .firstNotNullOfOrNull { o.optString(it).takeIf { s -> s.isNotBlank() } } ?: "",
             ),
             latestTrackTitle = o.optString("trackTitle"),
-            unreadNum = o.optInt("unreadNum", 0),
+            unreadNum = o.optInt("unreadNum", 0).coerceAtLeast(0),
             lastUpdateAt = o.optLong("lastUpdateAt", 0),
         )
     }
@@ -180,7 +181,7 @@ fun parseXimalayaFavorites(json: String): Pair<List<XimalayaFavorite>, Int> {
                 listOf("coverLarge", "coverMiddle", "coverSmall", "cover")
                     .firstNotNullOfOrNull { o.optString(it).takeIf { s -> s.isNotBlank() } } ?: "",
             ),
-            durationSec = o.optInt("duration", 0),
+            durationSec = o.optInt("duration", 0).coerceAtLeast(0),
             paid = o.optBoolean("isPaid", false) || o.optBoolean("paid", false),
         )
     }
@@ -257,8 +258,14 @@ class XimalayaAccountStore(private val context: Context) {
     }
 
     suspend fun save(account: XimalayaAccount) {
+        val encoded = encodeStoredCookie(account.cookie)
+        if (account.cookie.isNotEmpty() && encoded.isEmpty()) {
+            // 加密失败不落明文、也不静默：记日志（不带 Cookie 内容），
+            // 重启后需重登是预期结果而非数据丢失
+            runCatching { Log.w("XimalayaAccount", "cookie encrypt failed, not persisted") }
+        }
         context.ximalayaStore.edit { p ->
-            p[Keys.cookie] = encodeStoredCookie(account.cookie)
+            p[Keys.cookie] = encoded
             p[Keys.uid] = account.uid
             p[Keys.nickname] = account.nickname
             p[Keys.avatar] = account.avatarUrl
@@ -278,15 +285,40 @@ class XimalayaAccountStore(private val context: Context) {
 /**
  * 合并订阅页：新拉到的行覆盖同专辑旧行（未听数/最新集/更新时间刷新），
  * 已加载的后续页保留在后；旧实现只 addAll 新 id，存量行永远是旧数据。
+ * 两侧都按 albumId 去重（分页重叠/接口重复行/存量已重复时不叠加）：
+ * 位置取首次出现，值取最后一次出现（fresh 整体优先于 existing）；
+ * albumId<=0 的坏行丢弃。
  */
 fun mergeXimalayaSubscriptions(
     existing: List<XimalayaSubscription>,
     fresh: List<XimalayaSubscription>,
 ): List<XimalayaSubscription> {
-    val freshById = fresh.associateBy { it.albumId }
-    val merged = existing.map { freshById[it.albumId] ?: it }
-    val known = existing.map { it.albumId }.toSet()
-    return merged + fresh.filter { it.albumId !in known }
+    val byId = LinkedHashMap<Long, XimalayaSubscription>()
+    for (row in existing) {
+        if (row.albumId > 0) byId[row.albumId] = row
+    }
+    for (row in fresh) {
+        if (row.albumId > 0) byId[row.albumId] = row
+    }
+    return byId.values.toList()
+}
+
+/**
+ * 合并收藏页：按 trackId 去重（同 mergeXimalayaSubscriptions 口径），
+ * fresh 覆盖同集旧行；trackId/albumId<=0 的坏行丢弃。
+ */
+fun mergeXimalayaFavorites(
+    existing: List<XimalayaFavorite>,
+    fresh: List<XimalayaFavorite>,
+): List<XimalayaFavorite> {
+    val byId = LinkedHashMap<Long, XimalayaFavorite>()
+    for (row in existing) {
+        if (row.trackId > 0 && row.albumId > 0) byId[row.trackId] = row
+    }
+    for (row in fresh) {
+        if (row.trackId > 0 && row.albumId > 0) byId[row.trackId] = row
+    }
+    return byId.values.toList()
 }
 
 /** bookUrl 解析喜马专辑 id：纯数字 / /album/123 / 带参数链接都认，解析不出 null */

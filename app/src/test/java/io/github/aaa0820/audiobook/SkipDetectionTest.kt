@@ -147,7 +147,6 @@ class SkipDetectionTest {
         val result = CommonSegmentFinder.findIntro(heads)
         assertNotNull(result)
         assertTrue("跳到约45秒±1，实际${result!!.durationSec}", result.durationSec in 44..46)
-        assertEquals(20, result.segmentStartSec)
     }
 
     @Test

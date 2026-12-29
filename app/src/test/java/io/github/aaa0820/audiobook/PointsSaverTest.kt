@@ -1,12 +1,15 @@
 package io.github.aaa0820.audiobook
 
+import io.github.aaa0820.audiobook.data.PaidCallCounter
 import io.github.aaa0820.audiobook.data.PlaybackSettings
 import io.github.aaa0820.audiobook.data.PointsCallCodec
 import io.github.aaa0820.audiobook.data.PointsSaver
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * 省积分模式（打桩计数，不真调付费接口不耗积分）：
@@ -26,6 +29,11 @@ class PointsSaverTest {
         assertTrue(PointsSaver.detectPaidPlugin("API.VSAA.CN"))
         assertFalse(PointsSaver.detectPaidPlugin("https://m.ximalaya.com/revision/search"))
         assertFalse(PointsSaver.detectPaidPlugin(""))
+        // 拆串/转义混淆也认：'api.' + 'vsaa.cn'、unicode 转义点号
+        assertTrue(PointsSaver.detectPaidPlugin("get('https://api.' + 'vsaa.cn/x')"))
+        assertTrue(PointsSaver.detectPaidPlugin("get(\"https://api\\u002evsaa.cn/x\")"))
+        // 只提官网域名不算调用付费接口
+        assertFalse(PointsSaver.detectPaidPlugin("https://www.vsaa.cn/about"))
     }
 
     @Test
@@ -95,5 +103,157 @@ class PointsSaverTest {
         assertEquals(13, before)
         assertEquals(3, after)
         assertTrue(after * 4 <= before)
+    }
+
+    /* ---------------- PaidCallCounter：HTTP 层真实请求计数 ---------------- */
+
+    /** 装上收集型 listener 跑 block，结束必还原（全局状态不污染其他测试） */
+    private fun withCollectingListener(block: (MutableList<String>) -> Unit) {
+        val received = mutableListOf<String>()
+        val previous = PaidCallCounter.listener
+        PaidCallCounter.listener = { received += it }
+        try {
+            block(received)
+        } finally {
+            PaidCallCounter.listener = previous
+        }
+    }
+
+    @Test
+    fun paidApiHostOnlyApiVsaaAndItsSubdomains() {
+        // 仓内付费域名只有 api.vsaa.cn；其子域是同一 API 网关，算付费
+        assertTrue(PaidCallCounter.isPaidApiHost("api.vsaa.cn"))
+        assertTrue(PaidCallCounter.isPaidApiHost("API.VSAA.CN"))
+        assertTrue(PaidCallCounter.isPaidApiHost("gw.api.vsaa.cn"))
+        assertTrue(PaidCallCounter.isPaidApiHost("api.vsaa.cn."))
+        assertTrue(PaidCallCounter.isPaidApiHost("api.vsaa.cn:443"))
+        // 官网/裸域不算（与 detectPaidPlugin 同口径），仿冒域名不算
+        assertFalse(PaidCallCounter.isPaidApiHost("www.vsaa.cn"))
+        assertFalse(PaidCallCounter.isPaidApiHost("vsaa.cn"))
+        assertFalse(PaidCallCounter.isPaidApiHost("evilapi.vsaa.cn"))
+        assertFalse(PaidCallCounter.isPaidApiHost("fake-api.vsaa.cn"))
+        assertFalse(PaidCallCounter.isPaidApiHost("api.vsaa.cn.evil.com"))
+        assertFalse(PaidCallCounter.isPaidApiHost("m.ximalaya.com"))
+        assertFalse(PaidCallCounter.isPaidApiHost(""))
+    }
+
+    @Test
+    fun recordEmptyKeyNeverTriggersListener() {
+        withCollectingListener { received ->
+            PaidCallCounter.record("")
+            assertTrue(received.isEmpty())
+            PaidCallCounter.record("musicfree/喜马拉雅")
+            PaidCallCounter.record("musicfree/喜马拉雅")
+            assertEquals(listOf("musicfree/喜马拉雅", "musicfree/喜马拉雅"), received)
+        }
+    }
+
+    @Test
+    fun recordIfPaidCountsOnlyPaidHostHops() {
+        withCollectingListener { received ->
+            // 模拟重定向链：api 首跳计、跳 CDN 不计、再跳回 api 再计
+            PaidCallCounter.recordIfPaid("api.vsaa.cn", "src/a")
+            PaidCallCounter.recordIfPaid("cdn.example.com", "src/a")
+            PaidCallCounter.recordIfPaid("api.vsaa.cn", "src/a")
+            // 外部地址跳进 api 也计；无归属的付费跳不计
+            PaidCallCounter.recordIfPaid("api.vsaa.cn", "")
+            assertEquals(listOf("src/a", "src/a"), received)
+        }
+    }
+
+    @Test
+    fun recordWithoutListenerOrThrowingListenerDoesNotBreakRequest() {
+        val previous = PaidCallCounter.listener
+        try {
+            PaidCallCounter.listener = null
+            PaidCallCounter.record("src/a")
+            // listener 抛错被吞：计数失败不能拖死正在发出的请求
+            PaidCallCounter.listener = { throw IllegalStateException("计数坏了") }
+            PaidCallCounter.record("src/a")
+        } finally {
+            PaidCallCounter.listener = previous
+        }
+    }
+
+    @Test
+    fun withSourceSetsRestoresAndNests() {
+        assertEquals("", PaidCallCounter.currentSourceKey())
+        PaidCallCounter.withSource("src/outer") {
+            assertEquals("src/outer", PaidCallCounter.currentSourceKey())
+            PaidCallCounter.withSource("src/inner") {
+                assertEquals("src/inner", PaidCallCounter.currentSourceKey())
+            }
+            assertEquals("src/outer", PaidCallCounter.currentSourceKey())
+            // 空串明确无归属，遮蔽外层（probe 不记到别的源头上）
+            PaidCallCounter.withSource("") {
+                assertEquals("", PaidCallCounter.currentSourceKey())
+            }
+            assertEquals("src/outer", PaidCallCounter.currentSourceKey())
+        }
+        assertEquals("", PaidCallCounter.currentSourceKey())
+        // block 抛错也恢复，不把上下文漏给同线程下一个任务
+        try {
+            PaidCallCounter.withSource("src/boom") { throw IllegalStateException("x") }
+        } catch (expected: IllegalStateException) {
+            // 预期抛出
+        }
+        assertEquals("", PaidCallCounter.currentSourceKey())
+    }
+
+    @Test
+    fun resolveSourceKeyExplicitBeatsContext() {
+        assertEquals("", PaidCallCounter.resolveSourceKey(""))
+        PaidCallCounter.withSource("src/context") {
+            assertEquals("src/context", PaidCallCounter.resolveSourceKey(""))
+            assertEquals("src/explicit", PaidCallCounter.resolveSourceKey("src/explicit"))
+        }
+        assertEquals("src/explicit", PaidCallCounter.resolveSourceKey("src/explicit"))
+    }
+
+    /**
+     * 接线守卫（静态）：计数点必须在网络拦截器每一跳发出前、
+     * QuickJs/声明式必须传 source.key 并设上下文。MusicFree 与 VM
+     * 的接线由并行任务补，这里不断言它们的状态。
+     */
+    @Test
+    fun paidCountingWiredAtHttpLayer() {
+        val bridge = File(
+            "src/main/java/io/github/aaa0820/audiobook/source/SyncHttpBridge.kt",
+        ).readText()
+        assertTrue(bridge.contains("PaidCallCounter.recordIfPaid(request.url.host, initial.sourceKey)"))
+        // 记录点在 chain.proceed 之前（发出前记，读超时也算已发出）
+        assertTrue(
+            bridge.indexOf("PaidCallCounter.recordIfPaid") <
+                bridge.indexOf("val response = chain.proceed(effective)"),
+        )
+        assertTrue(bridge.contains("sourceKey: String = \"\""))
+        assertTrue(bridge.contains("PaidCallCounter.resolveSourceKey(sourceKey)"))
+
+        val quickJs = File(
+            "src/main/java/io/github/aaa0820/audiobook/source/QuickJsSourceEngine.kt",
+        ).readText()
+        assertTrue(quickJs.contains("PaidCallCounter.withSource(source.key)"))
+        assertTrue(quickJs.contains("sourceKey = source.key"))
+
+        val declarative = File(
+            "src/main/java/io/github/aaa0820/audiobook/source/DeclarativeInterpreter.kt",
+        ).readText()
+        assertTrue(declarative.contains("PaidCallCounter.withSource(source.key)"))
+        assertTrue(declarative.contains("sourceKey = source.key"))
+    }
+
+    @Test
+    fun paidCountingWiredToHttpLayerWithoutDoubleCount() {
+        // 计数口径：vsaa 请求在 HTTP 层按次回调计数（含后台取址），
+        // VM 入口只给手动标记付费的非 vsaa 源记，autoPaid 不双计
+        val vm = File(
+            "src/main/java/io/github/aaa0820/audiobook/ui/AppViewModel.kt",
+        ).readText()
+        assertTrue(vm.contains("PaidCallCounter.listener = paidCallListener"))
+        assertTrue(vm.contains("if (PaidCallCounter.listener === paidCallListener)"))
+        assertTrue(vm.contains("private fun recordPaidCall(sourceKey: String)"))
+        assertTrue(vm.contains("if (!source.paid || source.autoPaid) return"))
+        // 落盘加载与在飞回调合并，不整表覆盖丢计数
+        assertTrue(vm.contains("merged[k] = (merged[k] ?: 0) + v"))
     }
 }

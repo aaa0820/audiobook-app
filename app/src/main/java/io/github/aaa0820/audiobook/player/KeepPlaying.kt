@@ -27,10 +27,47 @@ object KeepPlaying {
         reason == REASON_USER || reason == REASON_REMOTE
 
     /**
+     * 焦点丢失类别（2026-12-29 架构修复 D：20 秒抢回会在长通话/
+     * 其他 App 播放时抢一次）。Android 语义：暂时丢失
+     * （AUDIOFOCUS_LOSS_TRANSIENT，来电/语音/导航）打断方结束会
+     * 把焦点还回来、自动续播；永久丢失（AUDIOFOCUS_LOSS，其他
+     * App 开始播放抢占）不会还，用户是主动去听别的，不许抢回
+     * 互抢，等用户手动点播放。
+     *
+     * 类别只有自管焦点监听拿得到：同时听模式自己的
+     * OnAudioFocusChangeListener 有 change 值；普通模式焦点由
+     * ExoPlayer 内部 AudioFocusManager 管，Media3 不对外暴露
+     * onAudioFocusChange，onPlayWhenReadyChanged 的 reason 只有
+     * AUDIO_FOCUS_LOSS 一种，暂时/永久分不开，记 [Unknown]。
+     * Unknown 不走超时抢回：暂时打断焦点回来 ExoPlayer 自己续，
+     * 永久丢失不抢——代价是「暂时打断方异常不还焦点」的停死
+     * 不再 20 秒自救、等用户手动点（系统回收打断方进程时焦点
+     * 会自动还回，此情形极少）；换来长通话/看视频不再被抢。
+     * 要在普通模式也区分，只能把焦点管理从 ExoPlayer 手里
+     * 整体接管自管（申请/鸭子/延迟授予全复刻），风险大于收益，
+     * 本轮不做，取舍记在此处。
+     */
+    enum class FocusLossKind { Transient, Permanent, Unknown }
+
+    // AudioManager.OnAudioFocusChangeListener 的 change 数值，
+    // 纯函数不引 Android 常量，单测直接喂数值
+    const val FOCUS_CHANGE_GAIN = 1
+    const val FOCUS_CHANGE_LOSS = -1
+    const val FOCUS_CHANGE_LOSS_TRANSIENT = -2
+    const val FOCUS_CHANGE_LOSS_TRANSIENT_CAN_DUCK = -3
+
+    fun focusLossKind(change: Int): FocusLossKind = when (change) {
+        FOCUS_CHANGE_LOSS -> FocusLossKind.Permanent
+        FOCUS_CHANGE_LOSS_TRANSIENT,
+        FOCUS_CHANGE_LOSS_TRANSIENT_CAN_DUCK -> FocusLossKind.Transient
+        else -> FocusLossKind.Unknown
+    }
+
+    /**
      * 外部打停后要不要立即恢复：
      * - 焦点丢失：不立即抢（来电/语音期间抢了也出不了声），
-     *   交 [focusResumeDue] 延迟恢复；暂时打断焦点回来 ExoPlayer
-     *   自己会续，延迟恢复只救「焦点永不回来」的停死。
+     *   交 [focusResumeDue] 按类别延迟恢复；暂时打断焦点回来
+     *   自动续，延迟恢复只救「焦点永不回来」的停死。
      * - 拔耳机/蓝牙断开：按用户设置——设置开着暂停是用户配置的
      *   意图，不恢复；关着却被 ExoPlayer noisy 暂停（有线/蓝牙
      *   共用一个开关会误伤另一类）就立即恢复。增强模式全恢复。
@@ -51,14 +88,17 @@ object KeepPlaying {
         else -> false
     }
 
-    /** 焦点丢失延迟恢复：打停满 20 秒还没续上才抢一次 */
+    /** 焦点暂时丢失延迟恢复：打停满 20 秒还没续上才抢一次 */
     const val FOCUS_RESUME_DELAY_MS = 20_000L
 
     /**
-     * 焦点抢恢复封顶：10 分钟窗内最多抢 3 次。用户真去看视频时
-     * 书抢回来、视频暂停，用户再点视频、书又被打停——不封顶会
-     * 两边无限互抢；封顶后停下等用户点播放。来电类暂时打断
-     * 焦点回来自动续、不走这里，不占额度。
+     * 焦点抢恢复封顶：10 分钟窗内最多抢 3 次。暂时打断方异常
+     * 不还焦点时抢回救停死；不封顶会与打断方无限互抢，封顶后
+     * 停下等用户点播放。来电类暂时打断焦点回来自动续、不走
+     * 这里，不占额度。永久丢失（其他 App 抢占）与类别未知
+     * （普通模式 Media3 不暴露 change，见 [FocusLossKind]）
+     * 一律不抢：前者用户主动去听别的，后者暂时打断靠焦点
+     * 回来自动续、永久丢失靠不抢防互抢，长通话不再被抢一次。
      */
     const val FOCUS_RESUME_MAX_PER_WINDOW = 3
     const val FOCUS_RESUME_WINDOW_MS = 10 * 60_000L
@@ -67,7 +107,9 @@ object KeepPlaying {
         knockedAtMs: Long,
         nowMs: Long,
         recentResumeAtMs: List<Long>,
+        kind: FocusLossKind,
     ): Boolean {
+        if (kind != FocusLossKind.Transient) return false
         if (knockedAtMs <= 0 || nowMs - knockedAtMs < FOCUS_RESUME_DELAY_MS) {
             return false
         }
@@ -116,4 +158,102 @@ object KeepPlaying {
      * IDLE 是媒体丢了，要重新 prepare 装载。
      */
     fun fakePlayingDue(notPlayingSec: Int): Boolean = notPlayingSec >= 3
+
+    // ---- 服务错误恢复跨轮封顶（审计：同集反复报错无限循环）----
+    /**
+     * 同一 mediaId 服务侧错误/卡死恢复最多几轮。每轮内已有
+     * [ERROR_RETRY_DELAYS_SEC] 退避；原先一轮「装载成功」就清账，
+     * 装完立刻再报错又开新一轮，坏集/坏网下无限循环重取址。
+     * 跨轮计数封顶后跳下一集（受连续跳集上限约束）或停下，
+     * 用户手动点播放才清账重试。
+     */
+    const val ERROR_RECOVERY_MAX_ROUNDS = 3
+
+    fun errorRecoveryAllowed(roundsAlready: Int): Boolean =
+        roundsAlready < ERROR_RECOVERY_MAX_ROUNDS
+
+    /** 跨轮退避（毫秒）：第 1 轮立即，第 2/3 轮先等网络/源恢复 */
+    fun errorRecoveryRoundDelayMs(round: Int): Long = when (round) {
+        1 -> 0L
+        2 -> 10_000L
+        else -> 30_000L
+    }
+
+    /**
+     * 恢复成功出声累计满 60 秒才清跨轮计数：刚出声几秒又报错
+     * 不算真恢复，不许把封顶额度刷回来无限循环。
+     */
+    const val ERROR_RECOVERY_SOUNDING_CLEAR_MS = 60_000L
+
+    fun errorRecoveryClears(soundingMs: Long): Boolean =
+        soundingMs >= ERROR_RECOVERY_SOUNDING_CLEAR_MS
+
+    // ---- 缓冲卡死/错误恢复连续跳集封顶（审计：连跳整本）----
+    /**
+     * 恢复失败跳下一集最多连续 2 集：整源/整网坏掉时原先逐集
+     * 卡死→跳集，把整本书跳完。跳满停下等用户，某一集真出声
+     * 满 60 秒（同 [errorRecoveryClears]）或用户手动播放才清账。
+     * 自然播完连播、手动上下集不占这个额度。
+     */
+    const val MAX_CONSECUTIVE_RECOVERY_SKIPS = 2
+
+    fun recoverySkipAllowed(consecutiveSkips: Int): Boolean =
+        consecutiveSkips < MAX_CONSECUTIVE_RECOVERY_SKIPS
+
+    // ---- 集尾 giveUp 重试封顶（审计：无人接管无限重试）----
+    /**
+     * 下一集取不到地址 giveUp 后看门狗补推进的轮数上限。
+     * 每轮本身已退避重试约 50 秒（[ADVANCE_RETRY_DELAYS_MS]），
+     * 轮间隔再放大封顶；满轮仍拿不到就停下，不再无限耗电
+     * 取址，用户手动点播放清账。
+     */
+    const val GIVE_UP_MAX_ROUNDS = 5
+
+    fun giveUpExhausted(giveUpRounds: Int): Boolean =
+        giveUpRounds >= GIVE_UP_MAX_ROUNDS
+
+    /** giveUp 第 n 轮后下次补推进间隔：30s 起翻倍，封顶 5 分钟 */
+    fun giveUpRetryDelayMs(giveUpRounds: Int): Long = when {
+        giveUpRounds <= 1 -> 30_000L
+        giveUpRounds == 2 -> 60_000L
+        giveUpRounds == 3 -> 120_000L
+        giveUpRounds == 4 -> 240_000L
+        else -> 300_000L
+    }
+
+    // ---- 焦点/蓝牙恢复判定（审计：顶起手动暂停、儿童锁重连）----
+    /**
+     * 同时听焦点回来要不要续播：必须是焦点打停的那次暂停
+     * （pausedByFocusLoss）且意图仍在播。用户在焦点暂停期间
+     * 手动暂停会清标记+改意图，焦点回来不许顶起；儿童锁
+     * 时段内不续播。
+     */
+    fun focusGainShouldResume(
+        pausedByFocusLoss: Boolean,
+        wantPlaying: Boolean,
+        childLocked: Boolean,
+    ): Boolean = pausedByFocusLoss && wantPlaying && !childLocked
+
+    /**
+     * 蓝牙重连要不要续播：蓝牙断开打停的（pausedByBluetooth，
+     * 手动暂停会清标记）或设置开自动播放且意图在播；
+     * 已在播/集尾/无媒体/儿童锁时段都不播。
+     */
+    fun bluetoothReconnectShouldResume(
+        pausedByBluetooth: Boolean,
+        autoPlayOnBluetooth: Boolean,
+        wantPlaying: Boolean,
+        childLocked: Boolean,
+        playWhenReady: Boolean,
+        ended: Boolean,
+        hasMedia: Boolean,
+    ): Boolean = hasMedia && !ended && !playWhenReady && !childLocked &&
+        (pausedByBluetooth || (autoPlayOnBluetooth && wantPlaying))
+
+    /**
+     * 跳片头静音等待期意图已停（用户暂停/配置停播）：待跳必须
+     * 取消并恢复音量，不许缓冲追上后 seek+play 顶起暂停。
+     */
+    fun introPendingShouldCancel(wantPlaying: Boolean): Boolean =
+        !wantPlaying
 }

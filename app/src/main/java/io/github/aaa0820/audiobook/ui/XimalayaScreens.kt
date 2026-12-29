@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -235,7 +237,11 @@ fun XimalayaLoginScreen(vm: AppViewModel, padding: PaddingValues) {
             webView.destroy()
         }
     }
-    Column(Modifier.fillMaxSize().padding(padding).background(Palette.Bg)) {
+    // 吃导航栏 inset：扫码页底部不被手势条/三键导航遮住
+    Column(
+        Modifier.fillMaxSize().padding(padding).background(Palette.Bg)
+            .navigationBarsPadding(),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -471,10 +477,16 @@ fun XimalayaListScreen(vm: AppViewModel, padding: PaddingValues) {
         }
         LazyColumn(
             contentPadding = PaddingValues(
-                start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
+                // 全屏页无底栏：只留导航栏 inset+16dp，不套底栏留白
+                start = 15.dp, end = 15.dp,
+                bottom = UiTokens.bottomContentPadding(withChrome = false),
             ),
         ) {
-            items(vm.ximalayaFavorites, key = { it.trackId }) { fav ->
+            // key 带位置：收藏 trackId 重复（接口重复行）不因重复 key 崩
+            itemsIndexed(
+                vm.ximalayaFavorites,
+                key = { pos, fav -> "${fav.trackId}#$pos" },
+            ) { _, fav ->
                 XimalayaRow(
                     coverUrl = fav.coverUrl,
                     title = fav.title,
@@ -687,7 +699,8 @@ fun XimalayaAuthorScreen(vm: AppViewModel, padding: PaddingValues) {
             author == null -> XimalayaEmpty(vm.ximalayaAuthorError ?: "作者页拉取失败")
             else -> LazyColumn(
                 contentPadding = PaddingValues(
-                    start = 15.dp, end = 15.dp, bottom = UiTokens.BottomContentPadding,
+                    start = 15.dp, end = 15.dp,
+                    bottom = UiTokens.bottomContentPadding(withChrome = false),
                 ),
             ) {
                 item {
@@ -777,7 +790,11 @@ fun XimalayaAuthorScreen(vm: AppViewModel, padding: PaddingValues) {
                     Spacer(Modifier.height(12.dp))
                     if (author.albums.isEmpty()) XimalayaEmpty("还没有专辑")
                 }
-                items(author.albums, key = { it.albumId }) { album ->
+                // key 带位置：作者专辑 albumId 重复不因重复 key 崩
+                itemsIndexed(
+                    author.albums,
+                    key = { pos, album -> "${album.albumId}#$pos" },
+                ) { _, album ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                             .background(Palette.Surface)

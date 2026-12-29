@@ -49,13 +49,6 @@ object LoudnessMath {
         return gain.coerceAtMost(MAX_GAIN)
     }
 
-    /** 平滑过渡：变小快（防突然爆音）、变大慢（防音量忽大忽小抽吸） */
-    fun smooth(current: Float, target: Float): Float {
-        if (target.isNaN()) return current
-        val alpha = if (target < current) 0.25f else 0.05f
-        return current + (target - current) * alpha
-    }
-
     /**
      * 按块时长的时间常数平滑（2026-12-28 杂音排查）：
      * 原来每块固定 alpha（降 0.25/升 0.05）且目标由单块 RMS/峰值算，

@@ -1,7 +1,6 @@
 package io.github.aaa0820.audiobook.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -222,7 +219,7 @@ fun BookGridRow(books: List<Book>, bottomSpacer: androidx.compose.ui.unit.Dp = 1
     Spacer(Modifier.height(bottomSpacer))
 }
 
-/** 「我的」子页头：返回 + 标题居中 + 右侧动作（等级页「规则」、成就页分享图标） */
+/** 子页头：返回 + 标题居中 + 右侧动作 */
 @androidx.compose.runtime.Composable
 fun SubPageHead(
     title: String,
@@ -258,47 +255,3 @@ fun SubPageHead(
         ) { trailing() }
     }
 }
-
-/**
- * 假账号头像：等级头像框（框色随等级深色）+ 自定义头像图；
- * 无图时昵称首字 + 自选底色。图只存本机私有目录（AvatarImage）。
- */
-@androidx.compose.runtime.Composable
-fun Avatar(
-    nickname: String,
-    avatarColor: Long,
-    level: io.github.aaa0820.audiobook.data.LevelDef,
-    size: Dp,
-    avatarFile: java.io.File? = null,
-) {
-    Box(
-        Modifier.size(size)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(Color(level.colorDeep))
-            .padding(2.5.dp)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(Palette.placeholderColor(avatarColor)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            nickname.take(1).ifEmpty { "听" },
-            // 占位底色可被备份带入任意色：浅底深字、深底白字
-            color = if (Palette.placeholderColor(avatarColor).luminance() > 0.35f) {
-                Palette.Text
-            } else {
-                Color.White
-            },
-            fontSize = (size.value * 0.42f).sp,
-            fontWeight = FontWeight.Bold,
-        )
-        if (avatarFile != null) {
-            AsyncImage(
-                model = avatarFile,
-                contentDescription = "头像",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
-        }
-    }
-}
-

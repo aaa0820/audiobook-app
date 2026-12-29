@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -83,7 +84,11 @@ fun SourceLoginScreen(vm: AppViewModel, padding: PaddingValues) {
             webView.destroy()
         }
     }
-    Column(Modifier.fillMaxSize().padding(padding).background(Palette.Bg)) {
+    // 吃导航栏 inset：WebView 底部登录按钮不被手势条/三键导航遮住
+    Column(
+        Modifier.fillMaxSize().padding(padding).background(Palette.Bg)
+            .navigationBarsPadding(),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

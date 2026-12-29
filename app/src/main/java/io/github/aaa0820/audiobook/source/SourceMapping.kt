@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 object SourceMapping {
 
     const val MAX_CHAPTERS = 20_000
-    private const val DEFAULT_COVER_COLOR = 0xFF8A8A8A
+    const val DEFAULT_COVER_COLOR = 0xFF8A8A8A
 
     /* ---------------- 通用小工具 ---------------- */
 
@@ -215,8 +215,10 @@ object SourceMapping {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val book = mapBook(sourceKey, sourceName, baseUrl, obj)
-            if (book.bookUrl.isEmpty() && book.title == "未命名") continue
-            if (book.bookUrl.isNotEmpty() && !seenUrls.add(book.bookUrl)) continue
+            // 空 bookUrl 的书点开无处可去、id 还全撞 "$sourceKey|"，
+            // 有标题也丢弃，不留死条目占搜索/发现位
+            if (book.bookUrl.isEmpty()) continue
+            if (!seenUrls.add(book.bookUrl)) continue
             books += book
         }
         return books
@@ -368,11 +370,28 @@ object SourceMapping {
     ): BookDetail {
         val seen = mutableSetOf<String>()
         val dedupedRaw = mutableListOf<Chapter>()
+        var truncated = false
         for (chapter in chapters) {
-            if (dedupedRaw.size >= MAX_CHAPTERS) break
-            if (chapter.url.isNotEmpty() && !seen.add(chapter.url)) continue
+            // MusicFree 章节 url 是整段 item JSON（透传取址不能改），
+            // 去重按稳定章节身份，易变字段不同的同集只留一集
+            val dedupKey = if (chapter.urlAsIs &&
+                chapter.url.trimStart().startsWith("{")
+            ) {
+                MusicFreeEngine.stableChapterKey(chapter.url) ?: chapter.url
+            } else {
+                chapter.url
+            }
+            if (chapter.url.isNotEmpty() && !seen.add(dedupKey)) continue
+            if (dedupedRaw.size >= MAX_CHAPTERS) {
+                // 超上限被截断：标不完整（不进详情缓存、总集数不按截断值
+                // 显示），不静默当全量目录。继续扫完只为确认确有被截的
+                // 非重复章节；全是重复行时不算截断
+                truncated = true
+                continue
+            }
             dedupedRaw += chapter
         }
+        val effectiveComplete = complete && !truncated
         // 去重后再整体反转（desc=新→早，翻成早→新），最后重编 index/补标题：
         // 空标题的「第N集」必须按正序位置生成，倒序源不能把集号编反
         val ordered = if (chapterOrderDesc) dedupedRaw.asReversed() else dedupedRaw
@@ -385,8 +404,20 @@ object SourceMapping {
         val resolvedCover = cover.ifEmpty { null }?.let { resolveUrl(it, baseUrl) }
             ?: original.coverUrl
         val effectiveSourceKey = original.sourceKey.ifEmpty { sourceKey }
+        // MusicFree 书 id 是稳定身份（见 MusicFreeEngine.stableBookId），
+        // 不能按 "$sourceKey|$bookUrl" 重建——bookUrl 是整段 item JSON，
+        // 重建会把稳定 id 打回易变的旧式 id；旧书架书打开详情也在此迁移
+        val musicFreeStableId = if (original.urlAsIs &&
+            original.bookUrl.trimStart().startsWith("{")
+        ) {
+            MusicFreeEngine.stableBookIdForBookUrl(effectiveSourceKey, original.bookUrl)
+        } else {
+            null
+        }
         val book = original.copy(
-            id = if (effectiveSourceKey.isNotEmpty() || original.bookUrl.isNotEmpty()) {
+            id = musicFreeStableId ?: if (
+                effectiveSourceKey.isNotEmpty() || original.bookUrl.isNotEmpty()
+            ) {
                 "$effectiveSourceKey|${original.bookUrl}"
             } else {
                 original.id
@@ -396,7 +427,7 @@ object SourceMapping {
             narrator = narrator.ifEmpty { original.narrator },
             sourceName = sourceName.ifEmpty { original.sourceName },
             // 部分目录不覆盖已知总集数（详情头先显源报的总数，不随补全跳动）
-            chapterCount = if (complete) deduped.size
+            chapterCount = if (effectiveComplete) deduped.size
             else maxOf(deduped.size, original.chapterCount),
             coverUrl = resolvedCover,
             intro = cleanBookIntro(description.ifEmpty { original.intro }),
@@ -405,7 +436,7 @@ object SourceMapping {
         )
         return BookDetail(
             book = book, chapters = deduped,
-            chapterOrderDesc = chapterOrderDesc, complete = complete,
+            chapterOrderDesc = chapterOrderDesc, complete = effectiveComplete,
         )
     }
 

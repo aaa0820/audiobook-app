@@ -82,8 +82,6 @@ data class PlaybackSettings(
     val skipSilence: Boolean = false,
     /** 音量均衡：不同源音量差自动拉平（响度处理器），默认关 */
     val volumeBalance: Boolean = false,
-    /** 每日收听目标分钟（「我的」页目标环/胶囊，15/30/60/90/120），默认 30 */
-    val dailyGoalMinutes: Int = 30,
     /** 播放页样式：经典（默认，原沉浸页）/ 简洁（封面卡片极简页），设置-外观切换 */
     val playerStyle: PlayerStyle = PlayerStyle.Classic,
     /** 音效档位 id（见 AudioFxPresets，original=原声直通），默认原声不擅自改变听感 */
@@ -134,7 +132,6 @@ class SettingsStore(private val context: Context) {
         val homeCache = stringPreferencesKey("home_cache")
         val skipSilence = booleanPreferencesKey("skip_silence")
         val volumeBalance = booleanPreferencesKey("volume_balance")
-        val dailyGoalMinutes = intPreferencesKey("daily_goal_minutes")
         val playerStyle = stringPreferencesKey("player_style")
         val audioFxPreset = stringPreferencesKey("audio_fx_preset")
         val audioFxStrength = intPreferencesKey("audio_fx_strength")
@@ -180,7 +177,6 @@ class SettingsStore(private val context: Context) {
             childLockEndMinute = this[Keys.childLockEndMinute] ?: d.childLockEndMinute,
             skipSilence = this[Keys.skipSilence] ?: d.skipSilence,
             volumeBalance = this[Keys.volumeBalance] ?: d.volumeBalance,
-            dailyGoalMinutes = this[Keys.dailyGoalMinutes] ?: d.dailyGoalMinutes,
             playerStyle = this[Keys.playerStyle]
                 ?.let { name -> PlayerStyle.entries.firstOrNull { it.name == name } }
                 ?: d.playerStyle,
@@ -227,7 +223,6 @@ class SettingsStore(private val context: Context) {
         this[Keys.childLockEndMinute] = next.childLockEndMinute
         this[Keys.skipSilence] = next.skipSilence
         this[Keys.volumeBalance] = next.volumeBalance
-        this[Keys.dailyGoalMinutes] = next.dailyGoalMinutes
         this[Keys.playerStyle] = next.playerStyle.name
         this[Keys.audioFxPreset] = next.audioFxPreset
         this[Keys.audioFxStrength] = next.audioFxStrength.coerceIn(0, 100)

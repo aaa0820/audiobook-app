@@ -117,7 +117,12 @@ object AdvanceLocks {
         sinceStartMs: Long,
         lastAdvanceAtMs: Long,
         nowMs: Long,
+        // 播放意图：用户已暂停（拖到集尾/集尾暂停）不推进，
+        // ENDED 本身把 playWhenReady 打停不改意图，真播完仍推进。
+        // 默认 true 兼容界面侧旧调用，服务侧传真实意图。
+        wantPlaying: Boolean = true,
     ): Boolean {
+        if (!wantPlaying) return false
         if (eventMediaId.isNullOrEmpty() || eventMediaId != currentMediaId) return false
         // 负值=系统时钟回拨：宽限/去重判定失效时放行（集 ID 锁仍在），
         // 否则 ENDED 被永久拒绝、服务延迟复查还会每 1.7 秒空转

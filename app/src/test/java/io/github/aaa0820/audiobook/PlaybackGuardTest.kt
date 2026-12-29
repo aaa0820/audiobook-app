@@ -268,19 +268,19 @@ class PlaybackGuardTest {
         // 末尾刷新：已知更多集必刷；免费源到末尾一律刷一次确认
         // （v1.0.114 仍停：靠缓存年龄判定，起播每集刷时间戳年龄
         // 永远只有一集时长，刷新永不触发）；付费源不白刷；同集只刷一次
-        assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 900, 0, false, false))
+        assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 900, false, false))
         assertTrue(
             AdvanceLogic.shouldRefreshAtEnd(
-                353, 353, AdvanceLogic.END_REFRESH_STALE_MS + 1, false, false,
+                353, 353, false, false,
             ),
         )
-        assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 353, 60_000, false, false))
+        assertTrue(AdvanceLogic.shouldRefreshAtEnd(353, 353, false, false))
         assertFalse(
             AdvanceLogic.shouldRefreshAtEnd(
-                353, 353, AdvanceLogic.END_REFRESH_STALE_MS + 1, true, false,
+                353, 353, true, false,
             ),
         )
-        assertFalse(AdvanceLogic.shouldRefreshAtEnd(353, 900, 0, false, true))
+        assertFalse(AdvanceLogic.shouldRefreshAtEnd(353, 900, false, true))
         // ENDED tick 兜底：集尾+未处理+没暂停才补推进
         assertTrue(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, true, false))
         assertFalse(AdvanceLogic.endedWatchdogReady(505_000, 505_000, 60_000, false, false))

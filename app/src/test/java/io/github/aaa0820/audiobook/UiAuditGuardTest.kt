@@ -126,8 +126,5 @@ class UiAuditGuardTest {
             profile.contains("mutableStateOf(io.github.aaa0820.audiobook.player.DiagLog.readAll())"),
         )
         assertTrue(profile.contains("Dispatchers.IO"))
-        val achievement = src("AchievementScreen.kt")
-        assertTrue(achievement.contains("private suspend fun shareAchievement"))
-        assertTrue(achievement.contains("Dispatchers.IO"))
     }
 }

@@ -100,10 +100,9 @@ class PlaybackAuditBTest {
         // 界面/服务两个 Manager 共用同一地址表
         assertTrue(prefetch.contains("sharedResolved"))
         assertTrue(prefetch.contains("synchronized(sharedResolved)"))
-        // 落盘串行+原子写，clear 删文件同队列
+        // 落盘串行+原子写
         assertTrue(prefetch.contains("persistExecutor"))
         assertTrue(prefetch.contains("tmp.renameTo(resolvedFile)"))
-        assertTrue(prefetch.contains("persistResolvedDelete()"))
         // 状态回调切主线程
         assertTrue(prefetch.contains("private fun emitState("))
         assertFalse(prefetch.contains("onStateChanged?.invoke("))

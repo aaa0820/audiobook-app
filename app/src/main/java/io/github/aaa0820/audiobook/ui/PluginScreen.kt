@@ -398,7 +398,9 @@ fun SourcesScreen(vm: AppViewModel, padding: PaddingValues) {
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 12.dp, end = 12.dp, top = 4.dp, bottom = 132.dp,
+                start = 12.dp, end = 12.dp, top = 4.dp,
+                // 全屏页无底栏：导航栏 inset+16dp（旧固定 132dp 多留空白）
+                bottom = UiTokens.bottomContentPadding(withChrome = false),
             ),
         ) {
             if (vm.sources.isEmpty()) {

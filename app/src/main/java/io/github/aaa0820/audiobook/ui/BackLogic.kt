@@ -1,15 +1,21 @@
 package io.github.aaa0820.audiobook.ui
 
 /**
- * 返回逻辑（用户 2026-12-24 真机反馈后全查定版，系统返回键与界面
- * 返回按钮共用同一套，见 AppViewModel.goBack）：
+ * 返回兜底表（系统返回键与界面返回按钮共用，见 AppViewModel.goBack）：
+ * 现行实现先弹真实来处栈（backStack，页面切换时压栈），栈里有来处就
+ * 回来处、滚动位置保留；本表只在栈空时兜底，下面的「->」都是兜底口径：
  *  - 弹层/对话框打开时先关弹层（ModalBottomSheet/AlertDialog 自带
  *    返回处理，不进这里）
- *  - 播放器 -> 来处（详情进的回详情，迷你播放器进的回当时页面）
- *  - 详情 -> 来处列表（首页/书架/搜索/历史/成就，滚动位置保留）
- *  - 搜索 -> 首页
- *  - 插件/设置/等级 -> 来处底栏页（首页进的回首页，「我的」进的回「我的」）；成就 -> 等级
- *  - 编辑资料 -> 我的；订阅/书架/我的 -> 首页
+ *  - 播放器 -> 来处（playerOrigin，详情进的回详情、迷你条进的回当时页），
+ *    无来处回当前底栏页
+ *  - 详情 -> 来处列表（detailOrigin：首页/书架/搜索等），来处是详情/播放页
+ *    时不回（防详情↔播放互指死循环），无来处回当前底栏页
+ *  - 搜索 -> 兜底回首页（从订阅/书架/我的点底栏搜索钮进的，栈里有来处，
+ *    先弹栈回该底栏页；只有栈空才走这里回首页）
+ *  - 插件 -> 来处底栏页（tab：首页进的回首页，「我的」进的回「我的」）；
+ *    源登录 -> 插件；诊断日志 -> 我的
+ *  - 喜马登录/收藏 -> 订阅（tab 在订阅时）或我的；作者页 -> 详情
+ *  - 订阅/书架/我的 -> 首页
  *  - 首页 -> null（双击退出，AppRoot 提示「再按一次退出」）
  */
 object BackLogic {
@@ -25,13 +31,11 @@ object BackLogic {
         Screen.Detail -> detailOrigin?.takeIf { it != Screen.Detail && it != Screen.Player } ?: tab
         Screen.Search -> Screen.Home
         Screen.SourceLogin -> Screen.Sources
-        Screen.Achievement -> Screen.Level
-        Screen.Sources, Screen.PlaybackSettings, Screen.Level ->
+        Screen.Sources ->
             tab.takeIf {
                 it == Screen.Home || it == Screen.Subscribe ||
                     it == Screen.Shelf || it == Screen.Profile
             } ?: Screen.Home
-        Screen.ProfileEdit -> Screen.Profile
         Screen.DiagLog -> Screen.Profile
         Screen.XimalayaLogin, Screen.XimalayaList ->
             if (tab == Screen.Subscribe) Screen.Subscribe else Screen.Profile

@@ -85,16 +85,62 @@ class KeepPlayingTest {
     @Test
     fun focusResumeDelayedAndCapped() {
         val knock = 1_000_000L
-        // 20 秒内不抢（来电/暂时打断等焦点自己回来）
-        assertFalse(KeepPlaying.focusResumeDue(knock, knock + 19_000, emptyList()))
-        assertTrue(KeepPlaying.focusResumeDue(knock, knock + 20_000, emptyList()))
-        // 10 分钟窗内抢满 3 次停下，不与视频软件无限互抢
+        val transient = KeepPlaying.FocusLossKind.Transient
+        // 已知暂时丢失（同时听自管监听）：20 秒内不抢（等焦点
+        // 自己回来自动续），满 20 秒还没回来才抢一次，封顶不变
+        assertFalse(
+            KeepPlaying.focusResumeDue(knock, knock + 19_000, emptyList(), transient),
+        )
+        assertTrue(
+            KeepPlaying.focusResumeDue(knock, knock + 20_000, emptyList(), transient),
+        )
+        // 10 分钟窗内抢满 3 次停下，不与打断方无限互抢
         val recent = listOf(knock, knock + 1_000, knock + 2_000)
-        assertFalse(KeepPlaying.focusResumeDue(knock, knock + 30_000, recent))
+        assertFalse(
+            KeepPlaying.focusResumeDue(knock, knock + 30_000, recent, transient),
+        )
         // 窗口外的旧记录不占额度
         val old = listOf(knock - KeepPlaying.FOCUS_RESUME_WINDOW_MS - 1)
-        assertTrue(KeepPlaying.focusResumeDue(knock, knock + 30_000, old))
-        assertFalse(KeepPlaying.focusResumeDue(0, knock + 60_000, emptyList()))
+        assertTrue(
+            KeepPlaying.focusResumeDue(knock, knock + 30_000, old, transient),
+        )
+        assertFalse(
+            KeepPlaying.focusResumeDue(0, knock + 60_000, emptyList(), transient),
+        )
+        // 永久丢失（其他 App 抢占）永不抢回，等用户手动点播放；
+        // 类别未知（普通模式 Media3 不暴露 change）也不抢：
+        // 暂时打断焦点回来自动续，长通话不再 20 秒被抢一次
+        for (kind in listOf(
+            KeepPlaying.FocusLossKind.Permanent,
+            KeepPlaying.FocusLossKind.Unknown,
+        )) {
+            assertFalse(
+                KeepPlaying.focusResumeDue(knock, knock + 20_000, emptyList(), kind),
+            )
+            assertFalse(
+                KeepPlaying.focusResumeDue(knock, knock + 600_000, emptyList(), kind),
+            )
+        }
+        // AudioManager change 数值映射：LOSS 永久，TRANSIENT/
+        // CAN_DUCK 暂时，其余未知
+        assertEquals(
+            KeepPlaying.FocusLossKind.Permanent,
+            KeepPlaying.focusLossKind(KeepPlaying.FOCUS_CHANGE_LOSS),
+        )
+        assertEquals(
+            KeepPlaying.FocusLossKind.Transient,
+            KeepPlaying.focusLossKind(KeepPlaying.FOCUS_CHANGE_LOSS_TRANSIENT),
+        )
+        assertEquals(
+            KeepPlaying.FocusLossKind.Transient,
+            KeepPlaying.focusLossKind(
+                KeepPlaying.FOCUS_CHANGE_LOSS_TRANSIENT_CAN_DUCK,
+            ),
+        )
+        assertEquals(
+            KeepPlaying.FocusLossKind.Unknown,
+            KeepPlaying.focusLossKind(KeepPlaying.FOCUS_CHANGE_GAIN),
+        )
     }
 
     @Test
@@ -138,6 +184,14 @@ class KeepPlayingTest {
         assertTrue(service.contains("keepPlayingTick()"))
         assertTrue(service.contains("wantPlaying = false"))
         assertTrue(service.contains("KeepPlaying.focusResumeDue"))
+        // 焦点类别区分：同时听自管监听记暂时/永久，永久清标记
+        // 不抢回等手动；普通模式 pwr 焦点丢失记 Unknown 不抢
+        assertTrue(service.contains("lastFocusLossKind"))
+        assertTrue(service.contains("KeepPlaying.focusLossKind(change)"))
+        assertTrue(service.contains("focusLossPermanent noGrab"))
+        assertTrue(
+            service.contains("KeepPlaying.FocusLossKind.Unknown"),
+        )
         assertTrue(service.contains("KeepPlaying.stallAction"))
         assertTrue(service.contains("serviceErrorRecovery()"))
         assertTrue(service.contains("endedUnhandledMediaId"))
@@ -174,9 +228,10 @@ class KeepPlayingTest {
         val mine = File(root, "MineScreen.kt").readText()
         // 首页换源胶囊照漫读参考图：圆图标+源名+下拉，两版首页共用一颗
         assertTrue(home.contains("private fun SourceSwitchCapsule"))
-        assertTrue(home.contains(".height(54.dp)"))
+        assertTrue(home.contains(".height(52.dp)"))
+        assertTrue(home.contains("HomeSourceCapsuleOverlay"))
         assertTrue(home.contains("Icons.Rounded.KeyboardArrowDown"))
-        assertTrue(home.contains("SourceSwitchCapsule(\"喜马拉雅\")"))
+        assertTrue(home.contains("vm.homeBuiltinXimalaya -> \"喜马拉雅\""))
         // 设置展开在我的页（一级二级），首页顶行无齿轮防重复，不跳独立设置页
         assertFalse(home.contains("Screen.PlaybackSettings"))
         assertFalse(home.contains("Icons.Rounded.Settings"))

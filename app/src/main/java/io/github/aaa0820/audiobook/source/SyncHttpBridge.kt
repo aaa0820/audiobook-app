@@ -1,5 +1,6 @@
 package io.github.aaa0820.audiobook.source
 
+import io.github.aaa0820.audiobook.data.PaidCallCounter
 import okhttp3.Cookie
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -25,6 +26,10 @@ import java.util.concurrent.TimeUnit
  *  - 模块 headers 作为默认请求头，单次请求 headers 覆盖同名项
  *  - Cookie 按域持久化；插件访客 Cookie 与登录 Cookie 合并、同名登录优先
  *  - 返回 status / headers / body / finalUrl，脚本侧再 .json() 解析
+ *  - 付费计数：sharedClient 网络拦截器在每一跳发出前判断 host，
+ *    到 api.vsaa.cn 的真实请求按归属源 key 记一次（口径见
+ *    data/PaidCallCounter）；计数靠该拦截器，注入自有 client
+ *    时不经过它、不会计数（生产路径只用 sharedClient）
  */
 data class SyncHttpResponse(
     val status: Int,
@@ -36,6 +41,12 @@ data class SyncHttpResponse(
 class SyncHttpBridge(
     private val module: YqpModule,
     private val client: OkHttpClient = sharedClient,
+    /**
+     * 归属源 key（付费计数用）：调用方有 InstalledSource 时传
+     * source.key；为空时在 request() 里读 PaidCallCounter 的
+     * 线程上下文兜底，都没有则付费请求不计数（不误记到别的源）。
+     */
+    private val sourceKey: String = "",
 ) {
     fun get(url: String, query: Map<String, String> = emptyMap(), headers: Map<String, String> = emptyMap()): SyncHttpResponse =
         request("GET", url, query, null, null, headers)
@@ -60,10 +71,18 @@ class SyncHttpBridge(
         query.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
 
         val initialUrl = urlBuilder.build()
+        // 归属源 key 在发出请求的线程上解析（显式参数优先、线程
+        // 上下文兜底），随 tag 走每一跳：拦截器只认 tag，不读它
+        // 所在线程的上下文，归属不随线程切换漂移
+        val paidSourceKey = PaidCallCounter.resolveSourceKey(sourceKey)
         val reqBuilder = Request.Builder().url(initialUrl)
-            // 初始 scheme/host 随请求走（含重定向每一跳），网络拦截器据此
-            // 拦 https->http 降级、跨域重定向剥 Cookie/Authorization
-            .tag(InitialTarget::class.java, InitialTarget(initialUrl.isHttps, initialUrl.host))
+            // 初始 scheme/host/归属源随请求走（含重定向每一跳），网络
+            // 拦截器据此拦 https->http 降级、跨域重定向剥
+            // Cookie/Authorization，并按每一跳 host 做付费计数
+            .tag(
+                InitialTarget::class.java,
+                InitialTarget(initialUrl.isHttps, initialUrl.host, paidSourceKey),
+            )
         module.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         when (method.uppercase()) {
@@ -198,6 +217,17 @@ class SyncHttpBridge(
                 } else {
                     request.newBuilder().header("Cookie", merged).build()
                 }
+                // 付费计数：网络拦截器每一跳（含重定向/重试）都会进来，
+                // 连接已建立、请求即将写出时按这一跳的 host 记一次——
+                // 跳到 CDN 不计、api 跳 api 再计、外部地址跳进 api 也计；
+                // 上面的降级拦截已抛错的跳走不到这里（没发出不计），
+                // DNS/连接/TLS 失败在进拦截器前就断了（没到服务器不计），
+                // proceed 之后读超时/5xx 已计（可能已扣分）。无 tag
+                // （不经 SyncHttpBridge 的请求）无归属，不计。口径详见
+                // data/PaidCallCounter。
+                if (initial != null) {
+                    PaidCallCounter.recordIfPaid(request.url.host, initial.sourceKey)
+                }
                 val response = chain.proceed(effective)
                 val setCookies = Cookie.parseAll(request.url, response.headers)
                 if (setCookies.isNotEmpty()) {
@@ -210,11 +240,17 @@ class SyncHttpBridge(
 }
 
 /** 源请求响应体上限：大目录 JSON/HTML 页远小于此，超限视为异常站 */
-internal const val MAX_SOURCE_BODY_BYTES = 32 * 1024 * 1024
 private const val MAX_BODY_BYTES = 32 * 1024 * 1024
 
-/** 首跳目标（随请求 tag 走重定向每一跳） */
-internal data class InitialTarget(val https: Boolean, val host: String)
+/**
+ * 首跳目标（随请求 tag 走重定向每一跳）：https/host 供降级与跨域
+ * 剥头判定，sourceKey 是归属源（付费计数用，空串=无归属不计）。
+ */
+internal data class InitialTarget(
+    val https: Boolean,
+    val host: String,
+    val sourceKey: String = "",
+)
 
 /** 字面内网 host：localhost/.local/内网 IP 字面量（不触发 DNS） */
 internal fun isBlockedHostLiteral(host: String): Boolean {
@@ -269,10 +305,18 @@ internal fun registrableDomainApprox(host: String): String {
  *  - form 对象转 application/x-www-form-urlencoded
  *  - body 字符串原样、对象序列化为 JSON
  * HTTP 非 2xx 不抛（调用方/脚本自己判断）；连接失败抛中文 IllegalStateException。
+ *
+ * sourceKey 是归属源 key（付费计数用）：有 InstalledSource 的调用处
+ * 传 source.key；不传时靠 PaidCallCounter.withSource 的线程上下文
+ * 兜底（须设在执行 HTTP 的线程上），都没有则付费请求不计数。
  */
 object SourceHttp {
 
-    fun executeOptions(module: YqpModule, options: JSONObject): SyncHttpResponse {
+    fun executeOptions(
+        module: YqpModule,
+        options: JSONObject,
+        sourceKey: String = "",
+    ): SyncHttpResponse {
         val url = options.optString("url").trim()
         if (url.isEmpty()) throw IllegalStateException("源请求缺地址")
         val method = options.optString("method").ifEmpty { "GET" }.uppercase()
@@ -320,7 +364,8 @@ object SourceHttp {
         }
 
         return try {
-            SyncHttpBridge(module).request(method, url, query, body, contentType, headers)
+            SyncHttpBridge(module, sourceKey = sourceKey)
+                .request(method, url, query, body, contentType, headers)
         } catch (e: IOException) {
             // IOException 原文是英文技术信息，按类型映射中文，不透传
             throw IllegalStateException(SourceErrorText.networkMessage(hostOf(url), e), e)
@@ -342,7 +387,9 @@ object SourceHttp {
         return parts.joinToString("&")
     }
 
-    private fun hostOf(url: String): String =
-        url.substringAfter("://", url).substringBefore('/').substringBefore('?')
-            .ifEmpty { url }
 }
+
+/** 错误文案里的域名：剥 scheme/路径/查询，剥空回退原串 */
+internal fun hostOf(url: String): String =
+    url.substringAfter("://", url).substringBefore('/').substringBefore('?')
+        .ifEmpty { url }

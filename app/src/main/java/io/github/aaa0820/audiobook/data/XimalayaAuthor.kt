@@ -41,8 +41,8 @@ fun parseXimalayaAuthor(json: String, uid: Long): XimalayaAuthor? {
                 narrator = o.optString("anchorNickName"),
                 coverUrl = ximalayaCoverUrl(o.optString("coverPath")),
                 intro = o.optString("subTitle").ifEmpty { o.optString("description") },
-                playsCount = o.optLong("playCount", 0),
-                chapterCount = o.optInt("trackCount", 0),
+                playsCount = o.optLong("playCount", 0).coerceAtLeast(0),
+                chapterCount = o.optInt("trackCount", 0).coerceAtLeast(0),
                 paidState = when {
                     o.optInt("vipType", 0) != 0 -> "vip"
                     o.optBoolean("isPaid", false) -> "paid"

@@ -9,11 +9,8 @@ data class YqpManifest(
     val id: String,
     val name: String,
     val version: String,
-    val versionCode: Int?,
     val author: String?,
     val description: String?,
-    val homepage: String?,
-    val testKeyword: String?,
     val enabledByDefault: Boolean,
     val updateManifestUrl: String?,
     val modules: List<String>,
@@ -30,43 +27,14 @@ data class YqpManifest(
 
 data class DiscoverCategory(val id: String, val name: String)
 
-/** x-rumi 扩展（FORMAT.md）：兼容元气 .yqp 之上新增，官方包无此字段不受影响 */
+/** x-rumi 扩展（FORMAT.md）：兼容元气 .yqp 之上新增，官方包无此字段不受影响。
+ *  只保留真消费的 loginApplyTo/settings；home.sections/sort 声明首页单网格
+ *  不渲染、解析了也无效，已删（源包里带这些字段照常忽略）。 */
 data class RumiExtensions(
-    val version: Int = 1,
-    val sections: List<HomeSection> = emptyList(),
-    /** 分类排序声明：default + 按分类覆盖（plays/hot/newest/rating/default） */
-    val sortDefault: String? = null,
-    val sortCategories: Map<String, String> = emptyMap(),
-    val loginPersist: Boolean = true,
     /** 登录 Cookie 应用范围：source / audio */
     val loginApplyTo: List<String> = listOf("source"),
     val settings: List<SourceSetting> = emptyList(),
-) {
-    fun sortLabel(categoryId: String): String? = when (sortCategories[categoryId] ?: sortDefault) {
-        "plays" -> "按播放量"
-        "hot" -> "按热门"
-        "newest" -> "按最新"
-        "rating" -> "按评分"
-        else -> null
-    }
-}
-
-data class HomeSection(
-    val id: String,
-    val title: String,
-    /** grid 三列网格 / carousel 横滑大卡 / rank 排行列表 / list 横排列表 / banner（本 App 不渲染） */
-    val style: String,
-    val categoryId: String? = null,
-    val tabs: List<SectionTab> = emptyList(),
-    val limit: Int = 9,
-    /** 查看全部目标分类；null=不显示，categoryId 与当前 tab 相同时 title 可空 */
-    val moreCategoryId: String? = null,
-    val moreTitle: String? = null,
-    /** more:true 时查看全部跟随当前 tab */
-    val moreFollowsTab: Boolean = false,
 )
-
-data class SectionTab(val title: String, val categoryId: String)
 
 data class SourceSetting(
     val key: String,
@@ -89,7 +57,6 @@ data class LoginDecl(
     val checkJsonPath: String? = null,
     val checkJsonValue: String? = null,
     val nicknameJsonPath: String? = null,
-    val required: Boolean = false,
     val description: String? = null,
 )
 
@@ -101,9 +68,7 @@ data class YqpModule(
     /** true = JS 模块（QuickJS 执行），false = 声明式 JSON 模块 */
     val isJavascript: Boolean,
     val script: String?,
-    val scriptTimeoutMs: Int,
     val categories: List<DiscoverCategory>,
-    val loginUrl: String?,
     val allowedHttpHosts: List<String>,
     val rawJson: String,
     val login: LoginDecl? = null,
@@ -121,10 +86,14 @@ data class ParsedModule(
     val path: String,
     val module: YqpModule,
     val scriptPath: String?,
-    val scriptSize: Long?,
+    /**
+     * 该模块自身脚本/声明内容是否调用 vsaa 付费接口（按模块判定，
+     * 不按整包：多源合包里一个付费模块不连累同包免费模块）。
+     */
+    val autoPaid: Boolean = false,
 )
 
-data class ParsedYqp(val plugins: List<ParsedPlugin>, val entryCount: Int)
+data class ParsedYqp(val plugins: List<ParsedPlugin>)
 
 /** 一个已导入源（存储模型见 data/SourceEntity） */
 data class InstalledSource(

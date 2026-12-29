@@ -147,8 +147,6 @@ interface SkipCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: SkipCacheEntity)
 
-    @Query("DELETE FROM skip_cache WHERE bookKey = :bookKey")
-    suspend fun delete(bookKey: String)
 }
 
 @Dao
@@ -382,17 +380,6 @@ fun Book.toShelfEntity(
     positionSec = positionSec,
     progress = progress,
     updatedAt = updatedAt,
-)
-
-/** 历史行 -> 统计入参（growthOf/listenStats 按 listenedSec + daysAgo 算） */
-fun HistoryEntity.toHistoryItem(todayEpoch: Long): HistoryItem = HistoryItem(
-    bookId = bookKey,
-    chapterIndex = chapterIndex,
-    positionSec = positionSec,
-    progress = progress,
-    playedAt = fmtRelativeTime(updatedAt),
-    listenedSec = listenedSec,
-    daysAgo = (todayEpoch - dayEpoch).toInt().coerceAtLeast(0),
 )
 
 /** 相对时间文案：刚刚 / 今天 08:12 / 昨天 22:05 / 3天前 / 2026-12-20 */

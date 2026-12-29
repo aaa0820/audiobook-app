@@ -42,17 +42,6 @@
             android:exported="false"
             android:theme="@style/Theme.Audiobook" />
 
-        <!-- 成就分享图 FileProvider（cacheDir/share/，见 res/xml/file_paths.xml） -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
         <!-- 播放服务：Media3 MediaSessionService，前台服务保后台/锁屏播放 -->
         <service
             android:name=".player.PlaybackService"

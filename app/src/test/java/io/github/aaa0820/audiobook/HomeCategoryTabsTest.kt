@@ -55,4 +55,25 @@ class HomeCategoryTabsTest {
         assert(vm.contains("homeDefaultCategoryOf(source?.module?.categories"))
         assert(vm.contains("fun selectHomeAll()"))
     }
+
+    @Test
+    fun revealRowsHoistedToVmSurviveDetailReturn() {
+        // 深滚进详情返回不跳位：揭示行数存 VM 按源/喜马+分类 key，
+        // HomeShelf 不再 remember(category) 本地存；切分类/换源才重置
+        val root = File("src/main/java/io/github/aaa0820/audiobook")
+        val home = File(root, "ui/HomeShelf.kt").readText()
+        val vm = File(root, "ui/AppViewModel.kt").readText()
+        assert(!home.contains("var revealRows by remember")) { "揭示行数不应再本地 remember" }
+        assert(home.contains("val revealKey = \"src|")) { "源首页揭示 key 缺失" }
+        assert(home.contains("val revealKey = \"xm|")) { "喜马首页揭示 key 缺失" }
+        assert(home.contains("vm.setHomeRevealRows(")) { "滚动揭示应写回 VM" }
+        assert(vm.contains("fun homeRevealRows(key: String)"))
+        assert(vm.contains("resetHomeRevealRows(\"src|"))
+        assert(vm.contains("resetHomeRevealRows(\"xm|"))
+        assert(vm.contains("resetSourceHomeRevealRows()"))
+        // 分类胶囊横滑位置同样存 VM，返回不回位
+        assert(home.contains("vm.homeCatRow1Scroll"))
+        assert(home.contains("vm.xmCatRow1Scroll"))
+        assert(!home.contains("rememberScrollState()")) { "首页横滑不应再本地 remember" }
+    }
 }

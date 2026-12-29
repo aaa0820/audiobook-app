@@ -5,8 +5,8 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 /**
- * 本地备份（用户 2026-12-24 定）：书架 / 播放历史 / 全部设置 /
- * 假账号与等级计数打成一个 JSON，经系统文件选择器导出/导入，
+ * 本地备份（用户 2026-12-24 定）：书架 / 播放历史 / 全部设置
+ * 打成一个 JSON，经系统文件选择器导出/导入，
  * 换机或重装能真恢复。插件包本身不进备份（源文件自己保管），
  * 备份里也不含任何密钥。
  *
@@ -18,13 +18,6 @@ data class BackupData(
     val shelf: List<ShelfEntity>,
     val history: List<HistoryEntity>,
     val settings: PlaybackSettings,
-    val account: AccountState,
-    /**
-     * 自定义头像 JPEG 的 base64（随账号进备份，换机恢复头像不丢）；
-     * 空串=导出时无自定义头像（恢复时清掉），null=旧备份没有此字段
-     * （恢复时保留本机现有头像，不误清）。
-     */
-    val avatarImageBase64: String? = null,
 )
 
 object Backup {
@@ -122,26 +115,12 @@ object Backup {
             put("childLockEndMinute", s.childLockEndMinute)
             put("skipSilence", s.skipSilence)
             put("volumeBalance", s.volumeBalance)
-            put("dailyGoalMinutes", s.dailyGoalMinutes)
             put("playerStyle", s.playerStyle.name)
             put("audioFxPreset", s.audioFxPreset)
             put("audioFxStrength", s.audioFxStrength)
             put("audioQuality", s.audioQuality.name)
             put("coverBorrow", s.coverBorrow)
             put("coverSuperRes", s.coverSuperRes)
-        })
-        root.put("account", JSONObject().apply {
-            val a = data.account
-            put("nickname", a.nickname)
-            put("avatarColor", a.avatarColor)
-            // 头像图随备份走（base64）；null 时不写字段，与旧备份同形
-            data.avatarImageBase64?.let { put("avatarImageBase64", it) }
-            put("finishedEpisodes", a.finishedEpisodes)
-            put("finishedToday", a.finishedToday)
-            put("shelfAddedToday", a.shelfAddedToday)
-            put("taskBonus", a.taskBonus)
-            put("claimedTaskIds", JSONArray(a.claimedTaskIds.toList()))
-            put("dayEpoch", a.dayEpoch)
         })
         return root.toString(2)
     }
@@ -165,38 +144,38 @@ object Backup {
         val d = PlaybackSettings()
         val s = root.optJSONObject("settings") ?: JSONObject()
         val settings = PlaybackSettings(
-            defaultSpeed = s.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),
-            skipIntroSec = s.optInt("skipIntroSec", d.skipIntroSec),
-            skipOutroSec = s.optInt("skipOutroSec", d.skipOutroSec),
+            defaultSpeed = s.optDouble("defaultSpeed", d.defaultSpeed.toDouble())
+                .takeIf { it.isFinite() }?.toFloat()?.coerceIn(0.25f, 4f) ?: d.defaultSpeed,
+            skipIntroSec = s.optInt("skipIntroSec", d.skipIntroSec).coerceIn(0, 3600),
+            skipOutroSec = s.optInt("skipOutroSec", d.skipOutroSec).coerceIn(0, 3600),
             autoSkipIntro = s.optBoolean("autoSkipIntro", d.autoSkipIntro),
             autoSkipOutro = s.optBoolean("autoSkipOutro", d.autoSkipOutro),
             wifiOnlyDownload = s.optBoolean("wifiOnlyDownload", d.wifiOnlyDownload),
-            prefetchCount = s.optInt("prefetchCount", d.prefetchCount),
+            prefetchCount = s.optInt("prefetchCount", d.prefetchCount).coerceIn(0, 20),
             prefetchWifiOnly = s.optBoolean("prefetchWifiOnly", d.prefetchWifiOnly),
-            resumeRewindSec = s.optInt("resumeRewindSec", d.resumeRewindSec),
+            resumeRewindSec = s.optInt("resumeRewindSec", d.resumeRewindSec).coerceIn(0, 300),
             sleepFadeOut = s.optBoolean("sleepFadeOut", d.sleepFadeOut),
             pauseOnHeadsetUnplug = s.optBoolean("pauseOnHeadsetUnplug", d.pauseOnHeadsetUnplug),
             autoPlayOnBluetooth = s.optBoolean("autoPlayOnBluetooth", d.autoPlayOnBluetooth),
-            cacheLimitMb = s.optInt("cacheLimitMb", d.cacheLimitMb),
+            cacheLimitMb = s.optInt("cacheLimitMb", d.cacheLimitMb).coerceIn(0, 10240),
             themeMode = ThemeMode.entries.firstOrNull { it.name == s.optString("themeMode") }
                 ?: d.themeMode,
             pointsSaver = s.optBoolean("pointsSaver", d.pointsSaver),
-            followUpdateCount = s.optInt("followUpdateCount", d.followUpdateCount),
+            followUpdateCount = s.optInt("followUpdateCount", d.followUpdateCount).coerceIn(0, 100),
             simultaneousPlay = s.optBoolean("simultaneousPlay", d.simultaneousPlay),
             simultaneousEnhanced = s.optBoolean("simultaneousEnhanced", d.simultaneousEnhanced),
             pauseOnBluetoothDisconnect = s.optBoolean("pauseOnBluetoothDisconnect", d.pauseOnBluetoothDisconnect),
             bluetoothNextChapter = s.optBoolean("bluetoothNextChapter", d.bluetoothNextChapter),
             nightPauseEnabled = s.optBoolean("nightPauseEnabled", d.nightPauseEnabled),
-            nightPauseHour = s.optInt("nightPauseHour", d.nightPauseHour),
-            nightPauseMinute = s.optInt("nightPauseMinute", d.nightPauseMinute),
+            nightPauseHour = s.optInt("nightPauseHour", d.nightPauseHour).coerceIn(0, 23),
+            nightPauseMinute = s.optInt("nightPauseMinute", d.nightPauseMinute).coerceIn(0, 59),
             childLockEnabled = s.optBoolean("childLockEnabled", d.childLockEnabled),
-            childLockStartHour = s.optInt("childLockStartHour", d.childLockStartHour),
-            childLockStartMinute = s.optInt("childLockStartMinute", d.childLockStartMinute),
-            childLockEndHour = s.optInt("childLockEndHour", d.childLockEndHour),
-            childLockEndMinute = s.optInt("childLockEndMinute", d.childLockEndMinute),
+            childLockStartHour = s.optInt("childLockStartHour", d.childLockStartHour).coerceIn(0, 23),
+            childLockStartMinute = s.optInt("childLockStartMinute", d.childLockStartMinute).coerceIn(0, 59),
+            childLockEndHour = s.optInt("childLockEndHour", d.childLockEndHour).coerceIn(0, 23),
+            childLockEndMinute = s.optInt("childLockEndMinute", d.childLockEndMinute).coerceIn(0, 59),
             skipSilence = s.optBoolean("skipSilence", d.skipSilence),
             volumeBalance = s.optBoolean("volumeBalance", d.volumeBalance),
-            dailyGoalMinutes = s.optInt("dailyGoalMinutes", d.dailyGoalMinutes),
             // 旧备份无此字段回退经典，不误切样式
             playerStyle = PlayerStyle.entries.firstOrNull { it.name == s.optString("playerStyle") }
                 ?: d.playerStyle,
@@ -210,57 +189,78 @@ object Backup {
             coverBorrow = s.optBoolean("coverBorrow", d.coverBorrow),
             coverSuperRes = s.optBoolean("coverSuperRes", d.coverSuperRes),
         )
-        val seed = AccountState()
-        val a = root.optJSONObject("account") ?: JSONObject()
-        val claimed = a.optJSONArray("claimedTaskIds")?.let { arr ->
-            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }.toSet()
-        } ?: seed.claimedTaskIds
-        val account = AccountState(
-            nickname = a.optString("nickname", seed.nickname),
-            avatarColor = a.optLong("avatarColor", seed.avatarColor),
-            finishedEpisodes = a.optInt("finishedEpisodes", seed.finishedEpisodes),
-            finishedToday = a.optInt("finishedToday", seed.finishedToday),
-            shelfAddedToday = a.optInt("shelfAddedToday", seed.shelfAddedToday),
-            taskBonus = a.optInt("taskBonus", seed.taskBonus),
-            claimedTaskIds = claimed,
-            dayEpoch = a.optLong("dayEpoch", seed.dayEpoch),
-        ).rolledToToday()
         return BackupData(
             shelf = root.optJSONArray("shelf").toShelf(),
             history = root.optJSONArray("history").toHistory(),
             settings = settings,
-            account = account,
-            avatarImageBase64 = if (a.has("avatarImageBase64")) {
-                a.optString("avatarImageBase64")
-            } else {
-                null
-            },
         )
     }
 
-    /** 旧备份只有 bookId：含 "|" 时按首个 "|" 拆 sourceKey/bookUrl */
-    private fun JSONObject.sourceAndUrl(keyField: String): Triple<String, String, String> {
-        var sourceKey = optString("sourceKey")
-        var bookUrl = optString("bookUrl")
-        val key = optString(keyField).ifEmpty { optString("bookId") }
+    /**
+     * 旧备份只有 bookId：含 "|" 时按首个 "|" 拆 sourceKey/bookUrl。
+     * 一致性口径：sourceKey/bookUrl 齐全时 key 必须等于 "$sourceKey|$bookUrl"
+     * （Book.id 的定义），不一致以 sourceKey/bookUrl 为准重算 key，
+     * 不让错位 key 进 Room 后点书对不上源；任一为空视为坏行返回 null 丢弃
+     * （无源/无地址的书恢复了也打不开）。首尾空白先 trim。
+     */
+    private fun JSONObject.sourceAndUrl(keyField: String): Triple<String, String, String>? {
+        var sourceKey = optString("sourceKey").trim()
+        var bookUrl = optString("bookUrl").trim()
+        val key = optString(keyField).trim().ifEmpty { optString("bookId").trim() }
         if (sourceKey.isEmpty() && key.contains('|')) {
-            sourceKey = key.substringBefore('|')
-            if (bookUrl.isEmpty()) bookUrl = key.substringAfter('|')
+            sourceKey = key.substringBefore('|').trim()
+            if (bookUrl.isEmpty()) bookUrl = key.substringAfter('|').trim()
         }
-        val resolvedKey = when {
-            key.isNotEmpty() && keyField == "key" -> key
-            sourceKey.isNotEmpty() && bookUrl.isNotEmpty() -> "$sourceKey|$bookUrl"
-            else -> key
+        if (sourceKey.isEmpty() || bookUrl.isEmpty()) return null
+        if (sourceKey.any { it.isISOControl() } || bookUrl.any { it.isISOControl() }) return null
+        return Triple("$sourceKey|$bookUrl", sourceKey, bookUrl)
+    }
+
+    /** 进度钳制：NaN/Infinity（optDouble 对坏值可返回）按 0，不把 NaN 写进 Room */
+    private fun JSONObject.progressValue(): Float {
+        val v = optDouble("progress", 0.0)
+        return if (v.isFinite()) v.toFloat().coerceIn(0f, 1f) else 0f
+    }
+
+    /** 章节数/下标钳制：负数归零；已知总集数时下标不越界（越界钳到末集） */
+    private fun JSONObject.chapterCountValue(): Int =
+        optInt("chapterCount").coerceIn(0, MAX_BACKUP_CHAPTERS)
+
+    private fun JSONObject.chapterIndexValue(chapterCount: Int): Int {
+        val idx = optInt("chapterIndex").coerceIn(0, MAX_BACKUP_CHAPTERS)
+        return if (chapterCount > 0) idx.coerceAtMost(chapterCount - 1) else idx
+    }
+
+    /** 时长/位置钳制：非负；已知时长时位置不超时长 */
+    private fun JSONObject.durationValue(): Int =
+        optInt("durationSec").coerceIn(0, MAX_BACKUP_DURATION_SEC)
+
+    private fun JSONObject.positionValue(durationSec: Int): Int {
+        val pos = optInt("positionSec").coerceIn(0, MAX_BACKUP_DURATION_SEC)
+        return if (durationSec > 0) pos.coerceAtMost(durationSec) else pos
+    }
+
+    /**
+     * 重复主键去重：同 key 多行只留 updatedAt 最大的一行（并列取后出现行，
+     * 与导出顺序一致）；位置取首次出现，恢复后书架顺序不乱跳。
+     */
+    private fun <T> List<T>.dedupeByKey(key: (T) -> String, updatedAt: (T) -> Long): List<T> {
+        val byKey = LinkedHashMap<String, T>()
+        for (row in this) {
+            val k = key(row)
+            val prev = byKey[k]
+            if (prev == null || updatedAt(row) >= updatedAt(prev)) byKey[k] = row
         }
-        return Triple(resolvedKey, sourceKey, bookUrl)
+        return byKey.values.toList()
     }
 
     private fun JSONArray?.toShelf(): List<ShelfEntity> {
         if (this == null) return emptyList()
-        return (0 until length()).mapNotNull { i ->
+        val rows = (0 until length()).mapNotNull { i ->
             val o = optJSONObject(i) ?: return@mapNotNull null
-            val (key, sourceKey, bookUrl) = o.sourceAndUrl("key")
-            if (key.isEmpty()) return@mapNotNull null
+            val (key, sourceKey, bookUrl) = o.sourceAndUrl("key") ?: return@mapNotNull null
+            val chapterCount = o.chapterCountValue()
+            val durationSec = o.durationValue()
             ShelfEntity(
                 key = key,
                 sourceKey = sourceKey,
@@ -275,36 +275,41 @@ object Backup {
                 coverColor = o.optLong("coverColor", 0xFF8A8A8A),
                 intro = cleanBookIntro(o.optString("intro")),
                 plays = o.optString("plays"),
-                playsCount = o.optLong("playsCount"),
+                playsCount = o.optLong("playsCount").coerceAtLeast(0),
                 rating = o.optString("rating"),
                 updatedText = o.optString("updatedText"),
                 tags = o.optString("tags"),
-                chapterCount = o.optInt("chapterCount"),
-                chapterIndex = o.optInt("chapterIndex"),
+                chapterCount = chapterCount,
+                chapterIndex = o.chapterIndexValue(chapterCount),
                 chapterTitle = o.optString("chapterTitle"),
-                durationSec = o.optInt("durationSec"),
-                positionSec = o.optInt("positionSec"),
-                progress = o.optDouble("progress").toFloat().coerceIn(0f, 1f),
-                updatedAt = o.optLong("updatedAt"),
+                durationSec = durationSec,
+                positionSec = o.positionValue(durationSec),
+                progress = o.progressValue(),
+                updatedAt = o.optLong("updatedAt").coerceAtLeast(0),
             )
         }
+        return rows.dedupeByKey({ it.key }, { it.updatedAt })
     }
 
     private fun JSONArray?.toHistory(): List<HistoryEntity> {
         if (this == null) return emptyList()
         val today = LocalDate.now().toEpochDay()
-        return (0 until length()).mapNotNull { i ->
+        val rows = (0 until length()).mapNotNull { i ->
             val o = optJSONObject(i) ?: return@mapNotNull null
             val (bookKey, sourceKey, bookUrl) = o.sourceAndUrl("bookKey")
-            if (bookKey.isEmpty()) return@mapNotNull null
-            // 旧备份用 daysAgo 推 dayEpoch；新备份直接存 dayEpoch
+                ?: return@mapNotNull null
+            // 旧备份用 daysAgo 推 dayEpoch；新备份直接存 dayEpoch。
+            // 未来日期/负数钳到 [0, today]，不让坏行污染统计
             val dayEpoch = when {
                 o.has("dayEpoch") -> o.optLong("dayEpoch", today)
-                o.has("daysAgo") -> today - o.optInt("daysAgo")
+                o.has("daysAgo") -> today - o.optInt("daysAgo").coerceAtLeast(0)
                 else -> today
-            }
+            }.coerceIn(0, today)
+            val chapterCount = o.chapterCountValue()
+            val durationSec = o.durationValue()
             HistoryEntity(
-                key = o.optString("key").ifEmpty { "$bookKey|$dayEpoch" },
+                // key 与 bookKey/dayEpoch 不一致时按定义重算，同书架口径
+                key = "$bookKey|$dayEpoch",
                 bookKey = bookKey,
                 dayEpoch = dayEpoch,
                 sourceKey = sourceKey,
@@ -316,15 +321,20 @@ object Backup {
                 sourceName = o.optString("sourceName"),
                 coverUrl = o.optString("coverUrl").ifEmpty { null },
                 coverColor = o.optLong("coverColor", 0xFF8A8A8A),
-                chapterCount = o.optInt("chapterCount"),
-                chapterIndex = o.optInt("chapterIndex"),
+                chapterCount = chapterCount,
+                chapterIndex = o.chapterIndexValue(chapterCount),
                 chapterTitle = o.optString("chapterTitle"),
-                durationSec = o.optInt("durationSec"),
-                positionSec = o.optInt("positionSec"),
-                progress = o.optDouble("progress").toFloat().coerceIn(0f, 1f),
-                listenedSec = o.optInt("listenedSec"),
-                updatedAt = o.optLong("updatedAt"),
+                durationSec = durationSec,
+                positionSec = o.positionValue(durationSec),
+                progress = o.progressValue(),
+                listenedSec = o.optInt("listenedSec").coerceIn(0, MAX_BACKUP_LISTENED_SEC),
+                updatedAt = o.optLong("updatedAt").coerceAtLeast(0),
             )
         }
+        return rows.dedupeByKey({ it.key }, { it.updatedAt })
     }
+
+    private const val MAX_BACKUP_CHAPTERS = 20_000
+    private const val MAX_BACKUP_DURATION_SEC = 7 * 24 * 3600
+    private const val MAX_BACKUP_LISTENED_SEC = 7 * 24 * 3600
 }

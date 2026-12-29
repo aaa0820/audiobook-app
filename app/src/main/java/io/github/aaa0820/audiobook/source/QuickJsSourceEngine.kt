@@ -5,6 +5,7 @@ import com.dokar.quickjs.binding.function
 import io.github.aaa0820.audiobook.data.AudioQuality
 import io.github.aaa0820.audiobook.data.Book
 import io.github.aaa0820.audiobook.data.Chapter
+import io.github.aaa0820.audiobook.data.PaidCallCounter
 import io.github.aaa0820.audiobook.data.SourceData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -185,34 +186,38 @@ class QuickJsSourceEngine : SourceEngine {
         // 不切线程会在主线程抛 NetworkOnMainThreadException（真机已复现）。
         val result = withSourceTimeout(source, entry) {
             withContext(jsDispatcher) {
-            val code = buildJsCode(fields, loadScript(source), entry)
-            val quickJs = QuickJs.create(jsDispatcher)
-            try {
-                quickJs.memoryLimit = 64L * 1024 * 1024
-                quickJs.maxStackSize = 256L * 1024
-                quickJs.evaluationTimeoutMillis = timeoutBudgetMs(entry)
-                quickJs.function<String>("__hostCall") { args ->
-                    hostCall(source, args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String ?: "{}")
+                // 付费计数归属：上下文必须设在 JS 线程上（协程切线程不传播
+                // ThreadLocal），脚本内 http 请求据此记到本源；hostCall 另显式传 key
+                PaidCallCounter.withSource(source.key) {
+                    val code = buildJsCode(fields, loadScript(source), entry)
+                    val quickJs = QuickJs.create(jsDispatcher)
+                    try {
+                        quickJs.memoryLimit = 64L * 1024 * 1024
+                        quickJs.maxStackSize = 256L * 1024
+                        quickJs.evaluationTimeoutMillis = timeoutBudgetMs(entry)
+                        quickJs.function<String>("__hostCall") { args ->
+                            hostCall(source, args.getOrNull(0) as? String ?: "", args.getOrNull(1) as? String ?: "{}")
+                        }
+                        // evaluate<Any?> 绕开 dokar 类型转换器：入口已在 JS 侧
+                        // JSON.stringify 正常返回 String；万一拿到 JsObject/List
+                        // （如拼接/脚本异常形态）也手动归一化，不抛
+                        // "No such type converter JsObject to String"。
+                        normalizeJsResult(
+                            quickJs.evaluate<Any?>(code, source.scriptPath ?: "${source.moduleId}.js"),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        // 源脚本/宿主桥抛 Error（如 NoClassDefFound）也映射成错误态，不崩 App
+                        throw mapJsError(source, entry, t)
+                    } finally {
+                        try {
+                            quickJs.close()
+                        } catch (ignored: Throwable) {
+                            // 关闭失败不掩盖原始结果/错误
+                        }
+                    }
                 }
-                // evaluate<Any?> 绕开 dokar 类型转换器：入口已在 JS 侧
-                // JSON.stringify 正常返回 String；万一拿到 JsObject/List
-                // （如拼接/脚本异常形态）也手动归一化，不抛
-                // "No such type converter JsObject to String"。
-                normalizeJsResult(
-                    quickJs.evaluate<Any?>(code, source.scriptPath ?: "${source.moduleId}.js"),
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                // 源脚本/宿主桥抛 Error（如 NoClassDefFound）也映射成错误态，不崩 App
-                throw mapJsError(source, entry, t)
-            } finally {
-                try {
-                    quickJs.close()
-                } catch (ignored: Throwable) {
-                    // 关闭失败不掩盖原始结果/错误
-                }
-            }
             }
         }
         if (result == MISSING_ENTRY) {
@@ -349,7 +354,10 @@ class QuickJsSourceEngine : SourceEngine {
         return try {
             when (name) {
                 "http" -> {
-                    val response = SourceHttp.executeOptions(source.module, payload)
+                    // 显式传归属源 key（付费计数）；callJs 的 withSource 上下文是兜底
+                    val response = SourceHttp.executeOptions(
+                        source.module, payload, sourceKey = source.key,
+                    )
                     JSONObject()
                         .put("status", response.status)
                         .put("headers", JSONObject(response.headers))

@@ -45,9 +45,9 @@ class SecurityAuditTest {
 
     @Test fun manifestExportedSurfaceStaysMinimal() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
-        // 只有 MainActivity + 播放服务 exported，FileProvider 不导出
+        // 只有 MainActivity + 播放服务 exported（成就分享 FileProvider 已随死页面删除）
         assertEquals(2, manifest.split("android:exported=\"true\"").size - 1)
-        assertTrue(manifest.contains("android:grantUriPermissions=\"true\""))
+        assertFalse(manifest.contains("FileProvider"))
     }
 
     private fun zipWithBigEntry(bigName: String, bigBytes: Long): ByteArray {
@@ -117,8 +117,8 @@ class SecurityAuditTest {
     @Test fun sourceRequestToPrivateHostRejectedBeforeNetwork() {
         val module = YqpModule(
             id = "m", name = "源", baseUrl = null, headers = emptyMap(),
-            isJavascript = true, script = "m.js", scriptTimeoutMs = 3000,
-            categories = emptyList(), loginUrl = null,
+            isJavascript = true, script = "m.js",
+            categories = emptyList(),
             allowedHttpHosts = listOf("192.168.1.1"), rawJson = "{}",
         )
         val bridge = SyncHttpBridge(module)
@@ -162,7 +162,8 @@ class SecurityAuditTest {
         val store = File(
             "src/main/java/io/github/aaa0820/audiobook/data/XimalayaAccount.kt",
         ).readText()
-        assertTrue(store.contains("p[Keys.cookie] = encodeStoredCookie(account.cookie)"))
+        assertTrue(store.contains("val encoded = encodeStoredCookie(account.cookie)"))
+        assertTrue(store.contains("p[Keys.cookie] = encoded"))
         assertFalse(store.contains("p[Keys.cookie] = account.cookie"))
     }
 

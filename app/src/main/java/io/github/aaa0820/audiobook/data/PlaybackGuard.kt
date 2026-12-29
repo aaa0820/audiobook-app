@@ -29,9 +29,6 @@ object PlaybackGuard {
  * 停不停，下一集按钮按已知总集数放行，ENDED 事件被吞时 tick 兜底。
  */
 object AdvanceLogic {
-    /** 目录缓存超过这个年龄，到列表末尾先刷新确认有没有新集 */
-    const val END_REFRESH_STALE_MS = 30 * 60_000L
-
     /** 下一集是否存在：已加载列表里有，或已知总集数还没听完 */
     fun hasNext(chapterIndex: Int, loadedCount: Int, knownTotal: Int): Boolean =
         chapterIndex + 1 < loadedCount || chapterIndex + 1 < knownTotal
@@ -49,7 +46,6 @@ object AdvanceLogic {
     fun shouldRefreshAtEnd(
         loadedCount: Int,
         knownTotal: Int,
-        cacheAgeMs: Long,
         paidSource: Boolean,
         alreadyRefreshed: Boolean,
     ): Boolean {

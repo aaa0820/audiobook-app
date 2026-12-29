@@ -1,5 +1,6 @@
 package io.github.aaa0820.audiobook.source
 
+import io.github.aaa0820.audiobook.data.PointsSaver
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
@@ -35,6 +36,11 @@ object YqpParser {
                 if (!entry.isDirectory) {
                     entryCount++
                     if (entryCount > MAX_ENTRIES) throw IllegalArgumentException("插件包条目过多，疑似异常包")
+                    validateEntryPath(entry.name)
+                    // 重复条目名后行静默覆盖前行（清单/脚本被换掉也看不出来），拒绝
+                    if (sizes.containsKey(entry.name)) {
+                        throw IllegalArgumentException("插件包有重复条目：${entry.name}")
+                    }
                     val isText = entry.name.endsWith(".json") || entry.name.endsWith(".js")
                     // 文本条目最多留 MAX_TEXT_BYTES 进内存；非文本只计数丢弃，
                     // 单条目再大也不全量读入（旧实现 readBytes 无上限）
@@ -65,7 +71,7 @@ object YqpParser {
             val root = manifestPath.removeSuffix("yuanqi-plugin.json")
             val manifest = parseManifest(texts.getValue(manifestPath), manifestPath)
             val modules = manifest.modules.map { moduleRel ->
-                val modulePath = root + moduleRel.removePrefix("./")
+                val modulePath = root + validateRelativePath(moduleRel, manifestPath)
                 val moduleText = texts[modulePath]
                     ?: throw IllegalArgumentException("清单引用的模块不存在：$modulePath")
                 val module = parseModule(moduleText, modulePath)
@@ -77,7 +83,8 @@ object YqpParser {
                     // script 路径两种写法：相对插件根（modules/x.js）或相对模块目录（x.js）
                     val moduleDir = modulePath.substringBeforeLast('/', "")
                         .let { if (it.isEmpty()) "" else "$it/" }
-                    val candidates = listOf(root + script.removePrefix("./"), moduleDir + script)
+                    val cleanScript = validateRelativePath(script, modulePath)
+                    val candidates = listOf(root + cleanScript, moduleDir + cleanScript)
                     scriptPath = candidates.firstOrNull { sizes.containsKey(it) }
                         ?: throw IllegalArgumentException("JS 模块脚本不存在：$script")
                     scriptSize = sizes[scriptPath]
@@ -85,11 +92,68 @@ object YqpParser {
                         throw IllegalArgumentException("脚本超过 512KB 上限：$scriptPath")
                     }
                 }
-                ParsedModule(modulePath, module, scriptPath, scriptSize)
+                // 付费按模块自身内容判定：JS 看脚本原文，声明式看模块 JSON
+                // （baseUrl/allowedHttpHosts 里带 vsaa 域名同样算调用）
+                val autoPaid = PointsSaver.detectPaidPlugin(
+                    if (module.isJavascript) {
+                        scriptPath?.let { texts[it] } ?: module.rawJson
+                    } else {
+                        module.rawJson
+                    },
+                )
+                ParsedModule(modulePath, module, scriptPath, autoPaid)
+            }
+            // 重复模块 id 会撞 source key（pluginId/moduleId）互相覆盖，拒绝整包
+            val dupModule = modules.groupBy { it.module.id }
+                .entries.firstOrNull { it.value.size > 1 }
+            if (dupModule != null) {
+                throw IllegalArgumentException(
+                    "插件 ${manifest.id} 有重复模块 id：${dupModule.key}",
+                )
             }
             ParsedPlugin(root, manifest, modules)
         }
-        return ParsedYqp(plugins, entryCount)
+        val dupPlugin = plugins.groupBy { it.manifest.id }
+            .entries.firstOrNull { it.value.size > 1 }
+        if (dupPlugin != null) {
+            throw IllegalArgumentException("多插件包有重复插件 id：${dupPlugin.key}")
+        }
+        return ParsedYqp(plugins)
+    }
+
+    /**
+     * id 校验（插件/模块）：trim 后非空，拒绝路径/键分隔符与控制字符、
+     * "."/".." 段。id 会拼进 source key（pluginId/moduleId）与
+     * SourceData 的 set|sourceKey|key 键，带分隔符会串键/串目录。
+     */
+    private fun validateId(raw: String, path: String, what: String): String {
+        val id = raw.trim()
+        if (id.isEmpty() || id == "." || id == ".." || id.contains("..") ||
+            id.any { it == '/' || it == '\\' || it == '|' || it.isISOControl() }
+        ) {
+            throw IllegalArgumentException("$path $what 不合法：$raw")
+        }
+        return id
+    }
+
+    /** 包内相对路径校验：拒绝绝对路径、反斜杠、.. 穿越段；去掉前导 ./ */
+    private fun validateRelativePath(raw: String, ownerPath: String): String {
+        val path = raw.trim().removePrefix("./")
+        if (path.isEmpty() || path.startsWith("/") || path.contains('\\') ||
+            path.split('/').any { it == ".." || it.isEmpty() }
+        ) {
+            throw IllegalArgumentException("$ownerPath 引用了不合法路径：$raw")
+        }
+        return path
+    }
+
+    /** zip 条目路径校验：拒绝绝对路径与 .. 穿越段（条目只进内存表也不放行） */
+    private fun validateEntryPath(name: String) {
+        if (name.startsWith("/") || name.contains('\\') ||
+            name.split('/').any { it == ".." }
+        ) {
+            throw IllegalArgumentException("插件包条目路径不合法：$name")
+        }
     }
 
     /**
@@ -135,6 +199,8 @@ object YqpParser {
                     scriptPath = parsedModule.scriptPath,
                     manifest = plugin.manifest,
                     module = parsedModule.module,
+                    paid = parsedModule.autoPaid,
+                    autoPaid = parsedModule.autoPaid,
                 )
             }
         }
@@ -144,14 +210,22 @@ object YqpParser {
         if (o.optString("format") != "yuanqi.plugin/v1") {
             throw IllegalArgumentException("$path format 不是 yuanqi.plugin/v1")
         }
-        val id = o.optString("id")
-        val name = o.optString("name")
-        val version = o.optString("version")
-        if (id.isEmpty() || name.isEmpty() || version.isEmpty()) {
+        val id = validateId(o.optString("id"), path, "插件 id")
+        val name = o.optString("name").trim()
+        val version = o.optString("version").trim()
+        if (name.isEmpty() || version.isEmpty()) {
             throw IllegalArgumentException("$path 缺 id/name/version")
         }
         val modulesArr = o.optJSONArray("modules")
         if (modulesArr == null || modulesArr.length() == 0) {
+            throw IllegalArgumentException("$path modules 至少要有一个")
+        }
+        // 同一模块路径重复列出只装一次（重复 id 的不同文件在 parse 处拒绝）
+        val modulePaths = (0 until modulesArr.length())
+            .map { modulesArr.optString(it).trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (modulePaths.isEmpty()) {
             throw IllegalArgumentException("$path modules 至少要有一个")
         }
         val meta = manifestMeta(o)
@@ -159,14 +233,11 @@ object YqpParser {
             id = id,
             name = name,
             version = version,
-            versionCode = if (o.has("versionCode")) o.optInt("versionCode") else null,
             author = o.optString("author").ifEmpty { null },
             description = o.optString("description").ifEmpty { null },
-            homepage = o.optString("homepage").ifEmpty { null },
-            testKeyword = o.optString("testKeyword").ifEmpty { null },
             enabledByDefault = o.optBoolean("enabledByDefault", true),
             updateManifestUrl = o.optString("updateManifestUrl").ifEmpty { null },
-            modules = (0 until modulesArr.length()).map { modulesArr.optString(it) },
+            modules = modulePaths,
             rawJson = text,
             type = meta.type,
             downloadAllowed = meta.downloadAllowed,
@@ -204,11 +275,11 @@ object YqpParser {
         if (o.optString("format") != "yuanqi.module/v1") {
             throw IllegalArgumentException("$path format 不是 yuanqi.module/v1")
         }
-        val id = o.optString("id")
-        val name = o.optString("name")
-        if (id.isEmpty() || name.isEmpty()) throw IllegalArgumentException("$path 缺 id/name")
-        val isJs = o.optString("runtime") == "javascript"
-        if (isJs && o.optString("script").isEmpty()) {
+        val id = validateId(o.optString("id"), path, "模块 id")
+        val name = o.optString("name").trim()
+        if (name.isEmpty()) throw IllegalArgumentException("$path 缺 id/name")
+        val isJs = o.optString("runtime").trim() == "javascript"
+        if (isJs && o.optString("script").trim().isEmpty()) {
             throw IllegalArgumentException("$path 是 JS 模块但缺 script")
         }
         if (!isJs && (!o.has("search") || !o.has("details") || !o.has("audio"))) {
@@ -222,7 +293,9 @@ object YqpParser {
         o.optJSONObject("discover")?.optJSONArray("categories")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val c = arr.optJSONObject(i) ?: continue
-                categories += DiscoverCategory(c.optString("id"), c.optString("name"))
+                val cid = c.optString("id").trim()
+                if (cid.isEmpty() || categories.any { it.id == cid }) continue
+                categories += DiscoverCategory(cid, c.optString("name").trim())
             }
         }
         val allowedHosts = mutableListOf<String>()
@@ -235,10 +308,8 @@ object YqpParser {
             baseUrl = o.optString("baseUrl").ifEmpty { null },
             headers = headers,
             isJavascript = isJs,
-            script = o.optString("script").ifEmpty { null },
-            scriptTimeoutMs = o.optInt("scriptTimeoutMs", 3000).coerceIn(500, 10_000),
+            script = o.optString("script").trim().ifEmpty { null },
             categories = categories,
-            loginUrl = o.optJSONObject("login")?.optString("url")?.ifEmpty { null },
             allowedHttpHosts = allowedHosts,
             rawJson = text,
             login = parseLogin(o),
@@ -261,64 +332,13 @@ object YqpParser {
             checkJsonPath = login.optString("checkJsonPath").ifEmpty { null },
             checkJsonValue = login.optString("checkJsonValue").ifEmpty { null },
             nicknameJsonPath = login.optString("nicknameJsonPath").ifEmpty { null },
-            required = login.optBoolean("required", false),
             description = login.optString("description").ifEmpty { null },
         )
     }
 
-    /** x-rumi 扩展解析：未知字段忽略，version 高于支持时取能识别的子集 */
+    /** x-rumi 扩展解析：只取 login.applyTo/settings，未知字段（含 home/sort）忽略 */
     private fun parseExtensions(o: JSONObject): RumiExtensions? {
         val x = o.optJSONObject("x-rumi") ?: return null
-        val sections = mutableListOf<HomeSection>()
-        x.optJSONObject("home")?.optJSONArray("sections")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val sec = arr.optJSONObject(i) ?: continue
-                val id = sec.optString("id")
-                val title = sec.optString("title")
-                if (id.isEmpty() || title.isEmpty()) continue
-                val style = sec.optString("style", "grid")
-                val tabs = mutableListOf<SectionTab>()
-                sec.optJSONArray("tabs")?.let { tabArr ->
-                    for (j in 0 until tabArr.length()) {
-                        val t = tabArr.optJSONObject(j) ?: continue
-                        val cid = t.optString("categoryId")
-                        if (cid.isNotEmpty()) {
-                            tabs += SectionTab(t.optString("title").ifEmpty { cid }, cid)
-                        }
-                    }
-                }
-                val defaultLimit = when (style) { "list" -> 5; "rank", "carousel" -> 10; else -> 9 }
-                var moreCategoryId: String? = null
-                var moreTitle: String? = null
-                var moreFollowsTab = false
-                when (val more = sec.opt("more")) {
-                    is Boolean -> if (more) {
-                        moreFollowsTab = tabs.isNotEmpty()
-                        moreCategoryId = sec.optString("categoryId").ifEmpty { null }
-                    }
-                    is JSONObject -> {
-                        moreCategoryId = more.optString("categoryId").ifEmpty { null }
-                        moreTitle = more.optString("title").ifEmpty { null }
-                    }
-                }
-                sections += HomeSection(
-                    id = id,
-                    title = title,
-                    style = style,
-                    categoryId = sec.optString("categoryId").ifEmpty { null },
-                    tabs = tabs,
-                    limit = sec.optInt("limit", defaultLimit).coerceIn(1, 60),
-                    moreCategoryId = moreCategoryId,
-                    moreTitle = moreTitle,
-                    moreFollowsTab = moreFollowsTab,
-                )
-            }
-        }
-        val sort = x.optJSONObject("sort")
-        val sortCategories = mutableMapOf<String, String>()
-        sort?.optJSONObject("categories")?.let { cats ->
-            cats.keys().forEach { k -> sortCategories[k] = cats.optString(k) }
-        }
         val loginX = x.optJSONObject("login")
         val applyTo = mutableListOf<String>()
         loginX?.optJSONArray("applyTo")?.let { arr ->
@@ -328,8 +348,8 @@ object YqpParser {
         x.optJSONArray("settings")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
-                val key = item.optString("key")
-                if (key.isEmpty()) continue
+                val key = item.optString("key").trim()
+                if (key.isEmpty() || settings.any { it.key == key }) continue
                 val options = mutableListOf<Pair<String, String>>()
                 item.optJSONArray("options")?.let { optArr ->
                     for (j in 0 until optArr.length()) {
@@ -357,11 +377,6 @@ object YqpParser {
             }
         }
         return RumiExtensions(
-            version = x.optInt("version", 1),
-            sections = sections,
-            sortDefault = sort?.optString("default")?.ifEmpty { null },
-            sortCategories = sortCategories,
-            loginPersist = loginX?.optBoolean("persist", true) ?: true,
             loginApplyTo = applyTo.ifEmpty { listOf("source") },
             settings = settings,
         )

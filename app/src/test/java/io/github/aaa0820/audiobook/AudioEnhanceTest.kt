@@ -37,10 +37,6 @@ class AudioEnhanceTest {
         assertTrue(0.9f * limited <= 0.891f)
         // 静音不调增益（NaN 表示保持）
         assertTrue(LoudnessMath.targetGain(0.001f, 0.01f).isNaN())
-        assertEquals(1.3f, LoudnessMath.smooth(1.3f, Float.NaN), 0.001f)
-        // 平滑：变大慢、变小快，不抽吸
-        assertTrue(LoudnessMath.smooth(1f, 2f) < 1.1f)
-        assertTrue(LoudnessMath.smooth(2f, 1f) < 1.8f)
         // 2026-12-28 杂音修复：23ms 块的时间常数 alpha 很小，
         // 增益单步变化 ≤0.01（原固定 alpha 单步最高跳 0.14 抽吸咔哒）
         val blockSec = 1024f / 44100f

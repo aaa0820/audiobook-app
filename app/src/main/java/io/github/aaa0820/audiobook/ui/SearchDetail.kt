@@ -33,11 +33,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -198,7 +201,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
             LazyColumn(
                 state = vm.searchListState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = UiTokens.PagePadding, end = UiTokens.PagePadding, top = 4.dp, bottom = UiTokens.BottomContentPadding),
+                contentPadding = PaddingValues(start = UiTokens.PagePadding, end = UiTokens.PagePadding, top = 4.dp, bottom = UiTokens.bottomContentPadding()),
             ) {
                 if (vm.currentSource != null && !searched) {
                     if (vm.searchHistory.isNotEmpty()) {
@@ -356,7 +359,7 @@ fun SearchScreen(vm: AppViewModel, padding: PaddingValues) {
 /**
  * 聚合搜索双栏（照用户参考图，浅色大圆角紧凑、无壁纸）：
  * 左侧源列表（全部 有结果源/总源、每源一行可点过滤、搜索中/失败/无结果状态），
- * 右侧结果列表（封面左、书名右、源标签、集数/演播小字，播放量永不显示）。
+ * 右侧结果列表（封面左、书名右、源标签、集数/演播小字；播放量只详情页显示，搜索不显）。
  * 精确=只留书名或作者含关键词的结果，左侧计数随之变。
  */
 @Composable
@@ -402,7 +405,7 @@ private fun AggSearchPane(
             userScrollEnabled = true,
             modifier = Modifier.width(118.dp).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = UiTokens.BottomContentPadding),
+            contentPadding = PaddingValues(bottom = UiTokens.bottomContentPadding()),
         ) {
             item(key = "agg-all") {
                 AggSourceRow(
@@ -505,7 +508,7 @@ private fun AggSearchPane(
                     userScrollEnabled = true,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = UiTokens.BottomContentPadding),
+                    contentPadding = PaddingValues(bottom = UiTokens.bottomContentPadding()),
                 ) {
                     items(
                         rows,
@@ -694,8 +697,26 @@ internal fun detailPlaysText(playsCount: Long, plays: String): String? {
 fun DetailScreen(vm: AppViewModel, padding: PaddingValues) {
     val book = vm.detailBook
     if (book == null) {
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            Text("没有选中的书", color = Palette.Muted, fontSize = 14.sp)
+        // 空状态也要有明确返回入口（只有系统返回键不够直观）
+        Box(
+            Modifier.fillMaxSize().padding(padding).navigationBarsPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("没有选中的书", color = Palette.Muted, fontSize = 14.sp)
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Primary)
+                        .clickable { vm.goBack() }
+                        .padding(horizontal = 28.dp, vertical = 11.dp),
+                ) {
+                    Text(
+                        "返回", color = Palette.OnPrimary,
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
         return
     }
@@ -851,6 +872,11 @@ fun DetailContent(
 
     // 可见目录切片缓存：大目录每次重组不再重切 5000+ 行
     val visibleChapters = remember(shown, revealCount) { shown.take(revealCount) }
+    // 集号列宽按全书最大集号位数算（5329 集 4 位），各行同宽标题对齐
+    val episodeIndexDigits = maxOf(
+        episodeCount, chapters.size,
+        (chapters.maxOfOrNull { it.index } ?: -1) + 1,
+    ).coerceAtLeast(1).toString().length
     val listState = rememberLazyListState()
     // 目录定位：打开详情定位到正在播/上次听到那集（只定位一次，用户切换正倒序不抢滚动）
     var locatedChapter by remember(book.id) { mutableStateOf(false) }
@@ -933,10 +959,14 @@ fun DetailContent(
                                 Spacer(Modifier.height(5.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (authorName.isNotEmpty() && authorName != narratorName) {
+                                        // 作者名可收缩省略：旧 softWrap=false 定宽会把
+                                        // 演播（可点入口）挤出屏外，长名时两边都读不全
                                         Text(
                                             "$authorName 著 · ",
                                             color = Palette.Muted, fontSize = 14.sp,
-                                            maxLines = 1, softWrap = false,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                     }
                                     if (narratorName.isNotEmpty()) {
@@ -950,10 +980,13 @@ fun DetailContent(
                                             fontSize = 14.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = if (onOpenAuthor != null) {
-                                                Modifier.clickable { onOpenAuthor() }
-                                                    .padding(vertical = 2.dp)
-                                            } else Modifier,
+                                            // 演播封顶宽度给作者留位，两边长名各自省略
+                                            modifier = Modifier.widthIn(max = 150.dp).then(
+                                                if (onOpenAuthor != null) {
+                                                    Modifier.clickable { onOpenAuthor() }
+                                                        .padding(vertical = 2.dp)
+                                                } else Modifier,
+                                            ),
                                         )
                                     } else if (authorName.isNotEmpty()) {
                                         Text(
@@ -1188,10 +1221,16 @@ fun DetailContent(
                     }
                 }
             }
-            items(visibleChapters, key = { it.index }, contentType = { "chapter" }) { ch ->
+            // key 带位置：源目录 index 重复时不因重复 key 崩（index 只作业务标识）
+            itemsIndexed(
+                visibleChapters,
+                key = { pos, ch -> "${ch.index}#$pos" },
+                contentType = { _, _ -> "chapter" },
+            ) { _, ch ->
                 // 行参数全是稳定值（状态在父层算好传入），父层重组时行可跳过
                 ChapterRow(
                     chapter = ch,
+                    indexDigits = episodeIndexDigits,
                     bookTitle = book.title,
                     current = isCurrent && currentChapterIndex == ch.index,
                     currentPlaying = currentPlaying,
@@ -1242,12 +1281,18 @@ fun DetailContent(
             }
 
             item {
-                Box(Modifier.fillMaxWidth().height(86.dp).background(Palette.HomeBg))
+                // 末行留白=底栏高(72)+呼吸位+导航栏 inset，滚到底不被底栏压住
+                Box(
+                    Modifier.fillMaxWidth().background(Palette.HomeBg)
+                        .navigationBarsPadding().height(86.dp),
+                )
             }
         }
 
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.HomeBg),
+            // 底栏吃导航栏 inset：手势条/三键导航下按钮不贴边不被遮（背景仍铺满）
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Palette.HomeBg).navigationBarsPadding(),
         ) {
             downloadMessage?.let { msg ->
                 Text(
@@ -1458,6 +1503,8 @@ private fun EpisodeRangeSheet(
 @Composable
 private fun ChapterRow(
     chapter: Chapter,
+    /** 全书最大集号位数，集号列宽据此定（见 episodeIndexWidthDp） */
+    indexDigits: Int = 2,
     bookTitle: String,
     current: Boolean,
     currentPlaying: Boolean = false,
@@ -1488,7 +1535,9 @@ private fun ChapterRow(
                 color = if (current) Palette.AccentText else Palette.Muted,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.width(18.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.width(episodeIndexWidthDp(indexDigits).dp),
             )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
@@ -1608,6 +1657,13 @@ private fun ChapterRow(
             .padding(horizontal = 15.dp),
     )
 }
+
+/**
+ * 集号列宽（dp）：14sp 数字约 8dp/位，2 位起步 18dp（旧固定值），
+ * 3 位 26dp、4 位 34dp、5 位 42dp；旧固定 18dp 时千集以上集号挤压换行。
+ */
+internal fun episodeIndexWidthDp(digits: Int): Int =
+    maxOf(18, digits.coerceAtLeast(1) * 8 + 2)
 
 /** 封面色压深：向黑色插值，amount 越大越深 */
 internal fun darken(color: Color, amount: Float): Color {

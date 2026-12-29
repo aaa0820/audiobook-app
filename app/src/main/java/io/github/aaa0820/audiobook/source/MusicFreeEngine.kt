@@ -69,7 +69,9 @@ import javax.crypto.spec.SecretKeySpec
  * 数据透传：Book.bookUrl / Chapter.url 存原始 item JSON 字符串、urlAsIs=true，
  * details/resolveAudio 时解析 JSON 传回插件（插件取址要 id 之外的
  * trackId/book_id 等字段）；bookUrl 里加 "_mfType" 标记 album/playlist/music。
- * 书架/历史落盘 bookUrl 即 JSON，天然透传。
+ * 书架/历史落盘 bookUrl 即 JSON，天然透传。Book.id 不再用整段 JSON
+ * （易变字段一变书架/历史就分裂），改稳定身份（见 stableBookId）；
+ * 旧式 id 的存量书靠 legacyIdMatches/stableIdForStoredBook 认领迁移。
  *
  * 错误中文映射复用 SourceErrorText。
  */
@@ -218,6 +220,7 @@ object MusicFreeEngine {
         var startPage = 1
         var prevSignature = ""
         var firstChunk = true
+        var truncatedAtCap = false
         while (true) {
             val maxItems = when {
                 !allowPaging || onPartial == null -> 0
@@ -259,6 +262,12 @@ object MusicFreeEngine {
             prevSignature = result.optString("lastSignature")
             startPage = result.optInt("nextPage", startPage + 1)
             firstChunk = false
+            if (chapters.size >= SourceMapping.MAX_CHAPTERS && !isEnd &&
+                musicList.length() > 0
+            ) {
+                // 撞章节上限且源说还没完：标不完整，不静默当全量缓存
+                truncatedAtCap = true
+            }
             if (isEnd || musicList.length() == 0 || chapters.size >= SourceMapping.MAX_CHAPTERS) break
             if (chapters.isNotEmpty()) {
                 onPartial?.invoke(build(chapters.toList(), complete = false))
@@ -267,7 +276,7 @@ object MusicFreeEngine {
         if (chapters.isEmpty()) {
             throw IllegalStateException("源「${source.name}」详情失败：插件没有返回章节")
         }
-        return build(chapters, complete = true)
+        return build(chapters, complete = !truncatedAtCap)
     }
 
     suspend fun resolveAudio(
@@ -606,10 +615,7 @@ object MusicFreeEngine {
     }
 
     /** 脚本内容哈希（常驻键的一部分）：脚本一更新旧实例自动失效 */
-    internal fun scriptHash(script: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(script.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    internal fun scriptHash(script: String): String = sha256Hex(script)
 
     /**
      * 入口调用小段：自检全局没被插件改坏 -> 注入 args/更新
@@ -821,7 +827,8 @@ object MusicFreeEngine {
             val module = baseModule.copy(
                 allowedHttpHosts = if (host.isEmpty()) emptyList() else listOf(host),
             )
-            val response = SourceHttp.executeOptions(module, options)
+            // 归属源 key 传下去：付费计数 HTTP 层按真实 vsaa 请求计（见 PaidCallCounter）
+            val response = SourceHttp.executeOptions(module, options, source?.key ?: "")
             return JSONObject()
                 .put("status", response.status)
                 .put("headers", JSONObject(response.headers))
@@ -1088,15 +1095,17 @@ object MusicFreeEngine {
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
             val book = mapItemBook(source.key, source.name, item, mfType)
-            if (!seen.add(book.bookUrl)) continue
+            // 按稳定 id 去重：同书易变字段不同（播放量/封面）只留一条
+            if (!seen.add(book.id)) continue
             books += book
         }
         return books
     }
 
     /**
-     * 原始 item -> Book。bookUrl 存 item JSON（加 _mfType 标记），urlAsIs=true；
-     * id="$sourceKey|$bookUrl"，JSON 含 | 不影响（id 只作 key）。
+     * 原始 item -> Book。bookUrl 存完整 item JSON（加 _mfType 标记），
+     * urlAsIs=true，详情/播放原样透传；id 是稳定身份（stableBookId），
+     * 不含易变字段，同书播放量/封面/更新时间变了 id 不变。
      */
     internal fun mapItemBook(
         sourceKey: String,
@@ -1138,7 +1147,7 @@ object MusicFreeEngine {
             }
         }
         return Book(
-            id = "$sourceKey|$bookUrl",
+            id = stableBookId(sourceKey, item, mfType),
             title = cleanBookTitle(
                 SourceMapping.cleanText(
                     firstItemString(item, "title", "name", "albumName", "playlistName"),
@@ -1155,7 +1164,7 @@ object MusicFreeEngine {
                 firstItemString(item, "genre", "category"),
             ),
             chapterCount = chapterCount,
-            coverColor = DEFAULT_COVER_COLOR,
+            coverColor = SourceMapping.DEFAULT_COVER_COLOR,
             coverUrl = cover.ifEmpty { null }?.let { SourceMapping.resolveUrl(it, null) },
             intro = cleanBookIntro(
                 SourceMapping.cleanText(
@@ -1197,6 +1206,173 @@ object MusicFreeEngine {
             paidState = paidStateOf(item),
         )
     }
+
+    /* ---------------- 书/章稳定身份（纯函数） ---------------- */
+
+    /**
+     * 书的稳定 id：`$sourceKey|mf:<mfType>:<身份>`（保留 sourceKey| 前缀，
+     * 按源清缓存的前缀匹配不变）。身份优先取插件的稳定字段
+     * （platform + id/albumId/bookId/playlistId/trackId 等，按 mfType
+     * 选字段：专辑不拿 trackId、单曲不拿 albumId，免得拿错层级）；
+     * 没有稳定字段时用规范化 JSON 哈希（剔易变字段、键排序，
+     * 见 canonicalItemJson）。bookUrl 仍存完整 JSON 透传，不受影响。
+     */
+    internal fun stableBookId(sourceKey: String, item: JSONObject, mfType: String): String =
+        "$sourceKey|mf:$mfType:${stableItemIdentity(item, bookIdentityFields(mfType))}"
+
+    /**
+     * 从存量 bookUrl（完整 item JSON，带 _mfType）算稳定 id；
+     * 不是 MusicFree 书（非 JSON 对象/无 _mfType 标记）返回 null。
+     * 详情组装（SourceMapping.buildDetail）与存量迁移都走这里。
+     */
+    internal fun stableBookIdForBookUrl(sourceKey: String, bookUrl: String): String? {
+        if (sourceKey.isEmpty()) return null
+        val item = parseItemObjectOrNull(bookUrl) ?: return null
+        val mfType = item.stringOrEmpty("_mfType").trim()
+        if (mfType.isEmpty()) return null
+        return stableBookId(sourceKey, item, mfType)
+    }
+
+    /** 存量书（书架/历史落盘的 Book）应迁移到的稳定 id，非 MusicFree 书为 null */
+    internal fun stableIdForStoredBook(book: Book): String? =
+        stableBookIdForBookUrl(book.sourceKey, book.bookUrl)
+
+    /**
+     * 旧式 id 是否就是 [book] 这本书。旧 id = "$sourceKey|<旧 item JSON>"，
+     * JSON 里易变字段可能已和现在不同：解析旧 JSON 算稳定 id 再比，
+     * 同书认得出、不同书不误认。VM 匹配书架/历史存量时用。
+     */
+    internal fun legacyIdMatches(legacyId: String, book: Book): Boolean {
+        if (legacyId.isEmpty()) return false
+        if (legacyId == book.id) return true
+        if (book.sourceKey.isEmpty()) return false
+        if (legacyId == "${book.sourceKey}|${book.bookUrl}") return true
+        val prefix = "${book.sourceKey}|"
+        if (!legacyId.startsWith(prefix)) return false
+        val legacyStable = stableBookIdForBookUrl(
+            book.sourceKey,
+            legacyId.removePrefix(prefix),
+        ) ?: return false
+        return legacyStable == book.id
+    }
+
+    /**
+     * 章节稳定身份键（只作去重 key，不改 Chapter.url 透传）：
+     * 章节 url 是整段 item JSON，buildDetail 按 url 去重时易变字段
+     * 不同的同集去不掉，这里给规范化身份。非 JSON 返回 null，
+     * 调用方回退原 url。只认集级字段，不拿 albumId/bookId
+     * （全书同值，会把整本目录误去重成一集）。
+     */
+    internal fun stableChapterKey(chapterUrl: String): String? {
+        val item = parseItemObjectOrNull(chapterUrl) ?: return null
+        return "mfch:" + stableItemIdentity(item, CHAPTER_IDENTITY_FIELDS)
+    }
+
+    private fun parseItemObjectOrNull(json: String): JSONObject? {
+        val trimmed = json.trim()
+        if (!trimmed.startsWith("{")) return null
+        return try {
+            JSONObject(trimmed)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 按 mfType 的稳定字段优先级（MusicFree 标准 item 是 platform+id，其余是插件常见别名） */
+    private fun bookIdentityFields(mfType: String): List<String> = when (mfType) {
+        "album" -> listOf(
+            "id", "albumId", "album_id", "bookId", "book_id", "albumid", "bid",
+        )
+        "playlist" -> listOf(
+            "id", "playlistId", "playlist_id", "musicSheetId", "sheetId",
+            "listId", "bookId", "book_id",
+        )
+        "music" -> listOf(
+            "id", "trackId", "track_id", "songId", "musicId", "mid",
+            "songmid", "hash", "rid", "bookId", "book_id",
+        )
+        else -> listOf(
+            "id", "albumId", "playlistId", "bookId", "book_id",
+            "trackId", "track_id", "songId", "musicId",
+        )
+    }
+
+    private val CHAPTER_IDENTITY_FIELDS = listOf(
+        "id", "trackId", "track_id", "songId", "musicId", "mid",
+        "songmid", "hash", "rid",
+    )
+
+    private fun stableItemIdentity(item: JSONObject, fields: List<String>): String {
+        val platform = identityValue(item.opt("platform"))
+        for (field in fields) {
+            val value = identityValue(item.opt(field)) ?: continue
+            // platform 进身份：聚合插件同 id 不同平台是两本书
+            val platformPart = platform?.let { escapeIdentityPart(it) + ":" } ?: ""
+            return "id:$platformPart${escapeIdentityPart(field)}:${escapeIdentityPart(value)}"
+        }
+        return "h:" + sha256Hex(canonicalItemJson(item)).take(32)
+    }
+
+    /** 稳定字段值：字符串/数字才认；空、0、-1、"null" 等占位值当没有（防全书撞 id） */
+    private fun identityValue(value: Any?): String? {
+        val text = when (value) {
+            is String -> value.trim()
+            is Number -> SourceMapping.valueToString(value).trim()
+            else -> return null
+        }
+        return text.takeIf {
+            it.isNotEmpty() && it != "0" && it != "-1" &&
+                !it.equals("null", ignoreCase = true) &&
+                !it.equals("undefined", ignoreCase = true)
+        }
+    }
+
+    /** 身份段转义，保证拼接单射（值里带 | : % 不与分隔符混淆） */
+    private fun escapeIdentityPart(text: String): String =
+        text.replace("%", "%25").replace("|", "%7C").replace(":", "%3A")
+
+    /**
+     * 规范化 JSON（无稳定字段时的身份材料）：键排序、剔易变字段
+     * （任意层级）与下划线内部字段（含 _mfType，类型已在 id 前缀里）、
+     * 数字归一（1 与 1.0 同形）、字符串去首尾空白。
+     */
+    private fun canonicalItemJson(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is JSONObject -> {
+            val keys = mutableListOf<String>()
+            value.keys().forEach { key ->
+                if (key !in VOLATILE_ITEM_KEYS && !key.startsWith("_")) keys += key
+            }
+            keys.sort()
+            keys.joinToString(",", "{", "}") { key ->
+                JSONObject.quote(key) + ":" + canonicalItemJson(value.opt(key))
+            }
+        }
+        is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { i ->
+            canonicalItemJson(value.opt(i))
+        }
+        is String -> JSONObject.quote(value.trim())
+        is Number -> SourceMapping.valueToString(value).ifEmpty { "null" }
+        is Boolean -> value.toString()
+        else -> JSONObject.quote(value.toString().trim())
+    }
+
+    /** 易变字段：播放量/更新时间/封面/集数/评分/热度等，变化不该换书身份 */
+    private val VOLATILE_ITEM_KEYS = setOf(
+        "playCount", "plays", "play_count", "playNum", "listenCount",
+        "updated", "updateTime", "lastUpdate", "lastUpdated", "updatedAt",
+        "update_at", "artwork", "cover", "coverImg", "coverUrl", "thumb",
+        "thumb_url", "pic", "image", "img", "chapterCount", "chapter_count",
+        "worksNum", "trackCount", "episodeCount", "total", "tracks",
+        "musicList", "rating", "score", "subscribeCount", "collectCount",
+        "favoriteCount", "likeCount", "commentCount", "shareCount",
+        "hot", "heat", "popularity", "rank",
+    )
+
+    private fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
     /* ---------------- axios config -> SourceHttp options（纯函数） ---------------- */
 
@@ -1603,7 +1779,6 @@ object MusicFreeEngine {
     private const val DETAILS_BUDGET_MS = 180_000L
     private const val PROBE_BUDGET_MS = 30_000L
     private const val MAX_NO_PROGRESS_POLLS = 80
-    private const val DEFAULT_COVER_COLOR = 0xFF8A8A8A
     private const val ENV_PLACEHOLDER = "__MF_ENV_JSON__"
     /** 常驻实例上限：听友等大插件各占一份 QuickJS 堆，3 个封顶防内存涨 */
     private const val MAX_RESIDENT = 3
@@ -1620,9 +1795,7 @@ object MusicFreeEngine {
         headers = emptyMap(),
         isJavascript = true,
         script = null,
-        scriptTimeoutMs = 90_000,
         categories = emptyList(),
-        loginUrl = null,
         allowedHttpHosts = emptyList(),
         rawJson = "{}",
     )

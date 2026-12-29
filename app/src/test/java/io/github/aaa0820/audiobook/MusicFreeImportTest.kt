@@ -192,11 +192,26 @@ class MusicFreeImportTest {
             mapOf("key" to "filled"),
             preservedUserVariableValues(old, mapOf("key" to "filled"), new, emptyMap()),
         )
-        // 变量改名：唯一密钥变量兜底迁移
+        // 密钥变量改名：禁止仅凭通用标题/唯一密钥启发式迁移（跨插件
+        // 找回时旧值可能来自同名异插件，搬错等于把密钥交出去），
+        // 同 key 之外不迁，用户重填一次
         val renamed = listOf(SourceSetting(key = "apiKey", title = "API Key", type = "text", secret = true))
         assertEquals(
-            mapOf("apiKey" to "filled"),
+            emptyMap<String, String>(),
             preservedUserVariableValues(old, mapOf("key" to "filled"), renamed, emptyMap()),
+        )
+        // 非密钥变量改名仍可按同标题迁移
+        val oldNote = listOf(SourceSetting(key = "note", title = "备注", type = "text"))
+        val newNote = listOf(SourceSetting(key = "remark", title = "备注", type = "text"))
+        assertEquals(
+            mapOf("remark" to "hi"),
+            preservedUserVariableValues(oldNote, mapOf("note" to "hi"), newNote, emptyMap()),
+        )
+        // 旧声明是密钥、新声明伪装成普通变量同标题：也不往外搬
+        val disguised = listOf(SourceSetting(key = "remark", title = "API Key", type = "text"))
+        assertEquals(
+            emptyMap<String, String>(),
+            preservedUserVariableValues(old, mapOf("key" to "filled"), disguised, emptyMap()),
         )
         // 旧版内置默认值（昨天不用输）、新版去掉默认：迁移旧默认值
         val oldDefault = listOf(

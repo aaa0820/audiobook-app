@@ -34,7 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,10 +46,10 @@ import androidx.compose.ui.unit.sp
 
 /**
  * 「我的」：喜马账号卡 + 设置一级二级直接展开（2026-12-29 用户
- * 「这样好看？把设置展开一级二级」）。设置六组一级卡片默认全展开，
- * 二级控件在卡内直接操作，不再跳独立设置页；点一级标题可收起/展开。
+ * 「这样好看？把设置展开一级二级」）。设置六组一级卡片默认收起（2026-12-29 用户「默认收起」），
+ * 点一级标题展开，二级控件在卡内直接操作，不再跳独立设置页。
  * 顶部头像/昵称/等级卡与统计卡同日已删，不加回；
- * 账号/等级数据层保留（备份兼容），只是我的页不再展示。
+ * 账号/等级/统计死代码已整链删除（旧备份相关字段导入时忽略）。
  */
 @Composable
 fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
@@ -58,7 +58,7 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
         modifier = Modifier.fillMaxSize().padding(padding).background(Palette.HomeBg),
         contentPadding = PaddingValues(
             start = 15.dp, end = 15.dp, top = 14.dp,
-            bottom = UiTokens.BottomContentPadding,
+            bottom = UiTokens.bottomContentPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -111,7 +111,7 @@ fun MineScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 设置一级卡片：图标圆 + 一级标题/二级摘要 + 展开箭头；
- * 默认展开二级内容，点标题收起/再展开。砖红只用在图标圆与箭头。
+ * 默认收起，点标题展开/再收起。砖红只用在图标圆与箭头。
  */
 @Composable
 private fun SettingsGroupCard(
@@ -120,7 +120,9 @@ private fun SettingsGroupCard(
     icon: ImageVector,
     content: @Composable () -> Unit,
 ) {
-    var expanded by remember(title) { mutableStateOf(true) }
+    // rememberSaveable：LazyColumn 里滚出屏 item 被回收，普通 remember
+    // 展开态随之丢、滚回来自动收起；saveable 态由 Lazy 列表按 item 保存恢复
+    var expanded by rememberSaveable(title) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(Palette.Surface)

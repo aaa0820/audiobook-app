@@ -173,8 +173,9 @@ fun decodeUserVariables(json: String): List<SourceSetting> {
     val out = mutableListOf<SourceSetting>()
     for (i in 0 until arr.length()) {
         val o = arr.optJSONObject(i) ?: continue
-        val key = o.optString("key")
-        if (key.isEmpty()) continue
+        val key = o.optString("key").trim()
+        // 空 key/重复 key 丢弃后行：重复声明会让设置页同 key 两行互相覆盖
+        if (key.isEmpty() || out.any { it.key == key }) continue
         val options = mutableListOf<Pair<String, String>>()
         o.optJSONArray("options")?.let { opts ->
             for (j in 0 until opts.length()) {
@@ -218,8 +219,15 @@ private fun isSecretLikeSetting(s: SourceSetting): Boolean {
 /**
  * 插件更新/重导入/订阅同步时要保留的用户变量值（只返回需补写的新变量）。
  * 旧版可能把 key 放在声明默认值里（昨天不用输、新版去掉默认就要输），
- * 也可能改了变量名/platform；按 同key -> 同标题 -> 唯一密钥变量 迁移，
- * 已填的新值永不覆盖。值只在本机迁移，不记录、不外传。
+ * 也可能改了变量名/platform；已填的新值永不覆盖。值只在本机迁移，
+ * 不记录、不外传。
+ *
+ * 密钥迁移收紧（跨插件找回时旧值可能来自同名异插件/孤儿存储）：
+ * 密钥类变量（新声明或旧声明任一像密钥）只许同 key 迁移，
+ * 禁止仅凭通用标题（如各插件都叫「API Key」）或「唯一密钥变量」
+ * 启发式把密钥搬给另一个插件/变量——搬错等于把密钥交给无关插件。
+ * 非密钥变量仍可按同标题迁移（改名保留普通设置）。
+ * 代价：同插件更新若把密钥变量改名，用户需重填一次，安全优先。
  */
 fun preservedUserVariableValues(
     oldDeclared: List<SourceSetting>,
@@ -230,25 +238,23 @@ fun preservedUserVariableValues(
     fun oldValueOf(s: SourceSetting): String? =
         oldStored[s.key]?.takeIf { it.isNotBlank() }
             ?: s.defaultValue?.takeIf { it.isNotBlank() }
-    val oldSecrets = oldDeclared.filter(::isSecretLikeSetting)
-        .mapNotNull { s -> oldValueOf(s)?.let { s to it } }
-    val newSecrets = newDeclared.filter(::isSecretLikeSetting)
     val out = linkedMapOf<String, String>()
     newDeclared.forEach { s ->
         if (!newStored[s.key].isNullOrBlank()) return@forEach
-        val value = oldDeclared.firstOrNull { it.key == s.key }?.let(::oldValueOf)
+        val sameKeyOld = oldDeclared.firstOrNull { it.key == s.key }
+        val sameKeyValue = sameKeyOld?.let(::oldValueOf)
             ?: oldStored[s.key]?.takeIf { it.isNotBlank() }
-            ?: oldDeclared.firstOrNull {
-                normalizePluginName(it.title) == normalizePluginName(s.title) &&
-                    it.title.isNotBlank()
+        val value = sameKeyValue ?: if (isSecretLikeSetting(s)) {
+            // 新变量是密钥类：同 key 之外一律不迁（标题/唯一密钥都不行）
+            null
+        } else {
+            // 非密钥：同标题迁移，但旧声明是密钥类的不往外搬
+            oldDeclared.firstOrNull {
+                !isSecretLikeSetting(it) &&
+                    it.title.isNotBlank() &&
+                    normalizePluginName(it.title) == normalizePluginName(s.title)
             }?.let(::oldValueOf)
-            ?: if (isSecretLikeSetting(s) && newSecrets.size == 1 &&
-                oldSecrets.size == 1
-            ) {
-                oldSecrets.single().second
-            } else {
-                null
-            }
+        }
         if (!value.isNullOrBlank()) out[s.key] = value
     }
     return out

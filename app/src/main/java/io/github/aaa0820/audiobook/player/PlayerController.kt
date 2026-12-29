@@ -69,6 +69,64 @@ internal fun playbackErrorMessage(errorCode: Int): String = when (errorCode) {
 }
 
 /**
+ * 断开期间的播放意图账本（审计：pendingPause 误暂停）。
+ * 暂停/恢复/停播互斥、后到意图覆盖先到：断开时点暂停又点
+ * 播放/恢复，重连不许执行旧暂停；已连接时执行的暂停/停播
+ * 不留 pending，下次重连不许误暂停新播放。纯逻辑可单测。
+ */
+internal class PendingPlaybackIntent {
+    enum class Action { None, Pause, Resume, Stop }
+
+    var pendingPause = false
+        private set
+    var pendingResume = false
+        private set
+    var pendingStop = false
+        private set
+
+    @Synchronized
+    private fun clear() {
+        pendingPause = false
+        pendingResume = false
+        pendingStop = false
+    }
+
+    @Synchronized
+    fun onPause(connected: Boolean) {
+        clear()
+        pendingPause = !connected
+    }
+
+    @Synchronized
+    fun onResume(connected: Boolean) {
+        clear()
+        pendingResume = !connected
+    }
+
+    @Synchronized
+    fun onStop(connected: Boolean) {
+        clear()
+        pendingStop = !connected
+    }
+
+    /** 点集播放（无论成功与否）都是最新意图，旧 pending 作废 */
+    @Synchronized
+    fun onPlayAttempt() = clear()
+
+    @Synchronized
+    fun consume(): Action {
+        val action = when {
+            pendingStop -> Action.Stop
+            pendingPause -> Action.Pause
+            pendingResume -> Action.Resume
+            else -> Action.None
+        }
+        clear()
+        return action
+    }
+}
+
+/**
  * UI 侧播放控制：连接 PlaybackService 的 MediaController。
  * 第二阶段接真链路：play() 带源 resolveAudio 的直链+请求头真播，
  * 请求头经 PrefetchCache 的 URL 注册表由上游 OkHttp 拦截器注入
@@ -96,9 +154,8 @@ class PlayerController(private val context: Context) {
     var lastPlayWhenReadyReason: Int = 0
         private set
 
-    /** 断开期间用户点的暂停：重连后立即执行，不许服务继续播 */
-    @Volatile
-    private var pendingPause = false
+    /** 断开期间的播/停意图：重连后只执行最新一条，不误暂停 */
+    private val pendingIntent = PendingPlaybackIntent()
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = emit(null)
@@ -152,9 +209,21 @@ class PlayerController(private val context: Context) {
                     runCatching { controller = future.get() }
                     controller?.addListener(listener)
                     _connected.value = controller != null
-                    if (pendingPause) {
-                        pendingPause = false
-                        controller?.pause()
+                    // 重连只执行最新意图：旧 pendingPause 已被
+                    // 之后的播放/恢复覆盖时不许误暂停
+                    when (pendingIntent.consume()) {
+                        PendingPlaybackIntent.Action.Pause -> {
+                            controller?.volume = 1f
+                            controller?.pause()
+                        }
+                        PendingPlaybackIntent.Action.Resume ->
+                            controller?.play()
+                        PendingPlaybackIntent.Action.Stop -> {
+                            controller?.volume = 1f
+                            controller?.stop()
+                            controller?.clearMediaItems()
+                        }
+                        PendingPlaybackIntent.Action.None -> Unit
                     }
                 },
                 MoreExecutors.directExecutor(),
@@ -181,9 +250,21 @@ class PlayerController(private val context: Context) {
         cacheKey: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): Boolean {
+        // 点集播放是最新意图：断开期间的旧暂停/停播 pending 作废，
+        // 重连不许把刚点的播放误暂停
+        pendingIntent.onPlayAttempt()
         // 先注册请求头再设 MediaItem：上游拦截器按 URL 注入防盗链头
         PrefetchCache.registerHeaders(audioUrl, headers)
-        val c = controller ?: run { connect(); return false }
+        val c = controller
+        // 断开的 controller 发命令会被丢弃：不许假成功返回 true，
+        // 界面据 false 走重试；先触发重连
+        if (c == null || !c.isConnected) {
+            connect()
+            return false
+        }
+        // 装载统一恢复音量，不留跳片头静音残留（界面跳片头
+        // 静音在 play() 返回后自设 0，不受影响）
+        c.volume = 1f
         c.setMediaItem(
             PlaybackService.mediaItem(mediaId, audioUrl, title, bookTitle, coverUrl, cacheKey),
             startPositionSec * 1000,
@@ -195,18 +276,22 @@ class PlayerController(private val context: Context) {
 
     fun pause() {
         val c = controller
-        if (c == null || !c.isConnected) {
-            pendingPause = true
+        val connected = c?.isConnected == true
+        pendingIntent.onPause(connected)
+        if (!connected) {
             connect()
         } else {
-            c.pause()
+            // 停播统一恢复音量：跳片头静音期暂停不留 0 音量
+            c?.volume = 1f
+            c?.pause()
         }
     }
 
     fun resume() {
-        pendingPause = false
         val c = controller
-        if (c == null || !c.isConnected) connect() else c.play()
+        val connected = c?.isConnected == true
+        pendingIntent.onResume(connected)
+        if (!connected) connect() else c?.play()
     }
     fun seekTo(positionSec: Long) = controller?.seekTo(positionSec * 1000)
     fun setSpeed(speed: Float) = controller?.setPlaybackSpeed(speed)
@@ -218,10 +303,17 @@ class PlayerController(private val context: Context) {
     /** 停播并卸掉媒体：只 stop() 时 ExoPlayer 保留 MediaItem，
      *  currentMediaId 还在，UI 认领逻辑会把关掉的胶囊顶回来 */
     fun stop() {
-        pendingPause = true
-        controller?.stop()
-        controller?.clearMediaItems()
-        if (controller?.isConnected != true) connect()
+        val connected = controller?.isConnected == true
+        // 已连接执行的停播不留 pending，下次重连不误暂停；
+        // 断开时记 pendingStop，重连真停播卸媒体
+        pendingIntent.onStop(connected)
+        if (connected) {
+            controller?.volume = 1f
+            controller?.stop()
+            controller?.clearMediaItems()
+        } else {
+            connect()
+        }
     }
 
     val isPlaying: Boolean get() = controller?.isPlaying == true

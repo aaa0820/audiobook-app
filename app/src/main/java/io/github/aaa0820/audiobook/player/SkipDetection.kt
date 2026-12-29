@@ -34,7 +34,6 @@ data class SegmentResult(
     /** 0..1，低于 [CommonSegmentFinder.MIN_CONFIDENCE] 不应自动跳 */
     val confidence: Float,
     /** 共同段起点（秒，片头为距集首、片尾为距集尾），诊断/状态显示用 */
-    val segmentStartSec: Int = 0,
 )
 
 data class SkipDetection(
@@ -447,7 +446,6 @@ object CommonSegmentFinder {
             return SegmentResult(
                 durationSec = durationSec,
                 confidence = confidence,
-                segmentStartSec = start / 10,
             )
         }
         return null

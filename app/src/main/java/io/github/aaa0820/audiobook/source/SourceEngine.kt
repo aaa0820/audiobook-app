@@ -9,8 +9,8 @@ import io.github.aaa0820.audiobook.data.Chapter
  *
  * JS 模块是同步模型：入口是全局函数 discover/search/details/resolveAudio(ctx)，
  * 不支持 Promise/async。宿主在专用单线程里跑 QuickJS，
- * ctx.http.* 用 OkHttp 同步请求阻塞等待，脚本超时按模块 scriptTimeoutMs
- * （默认 3000、上限 10000，解析时已钳 500..10000）。
+ * ctx.http.* 用 OkHttp 同步请求阻塞等待，脚本超时走引擎入口预算
+ * （details 180s / 其余 90s，模块声明的 scriptTimeoutMs 不采用）。
  *
  * ctx 垫片清单（2026-12-24 审计官方 11 源包+本地 6 包共 15 份脚本定版，
  * 详表与地面联调工具见 tools/README.md、tools/yqp-harness.js）：

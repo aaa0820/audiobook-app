@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -409,7 +411,7 @@ internal fun DataSettingsGroup(vm: AppViewModel) {
     Column(Modifier.fillMaxWidth()) {
         ActionRow(
             "备份导出",
-            "书架 / 历史 / 设置 / 等级存成一个文件",
+            "书架 / 历史 / 设置存成一个文件",
             "导出",
         ) { exportLauncher.launch("audiobook-backup.json") }
         ActionRow(
@@ -469,7 +471,6 @@ internal fun AboutSettingsGroup(vm: AppViewModel) {
                 "（单源包和多源包都能导入）与 MusicFree 插件" +
                 "（订阅链接批量导入、单个 .js 链接、本地 .js/.json 文件），" +
                 "入口在首页换源胶囊的插件管理。" +
-                "账号与等级只存本机，不联网。" +
                 "vivo 原子随身听：OriginOS 7 打开原子随身听二级页，右上角设置→个性化设置→更多设置→音源应用管理→全部应用，勾选本应用并开启原子岛/锁屏/通知中心显示。",
             color = Palette.Muted, fontSize = 12.sp,
             modifier = Modifier.padding(vertical = 12.dp),
@@ -752,7 +753,11 @@ fun DiagLogScreen(vm: AppViewModel, padding: PaddingValues) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
+    // 吃导航栏 inset：日志末行不被手势条/三键导航遮住
+    Column(
+        Modifier.fillMaxSize().padding(padding).navigationBarsPadding()
+            .padding(horizontal = 18.dp),
+    ) {
         SubPageHead("诊断日志", onBack = { vm.goBack() })
         Row(
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -791,15 +796,34 @@ fun DiagLogScreen(vm: AppViewModel, padding: PaddingValues) {
                 },
             )
         }
+        // 逐行渲染（2026-12-29 架构修复 D）：原先整文件拼成单个
+        // Text 塞一个 item，500 行一次全量排版/绘制、滚动卡；
+        // 改 LazyColumn 一行一个 item 只组合可见行。倒序最新在
+        // 上不变；复制全部/导出仍用整份 text 原文。
+        val lines = remember(text) {
+            if (text.isBlank()) emptyList() else text.lines().reversed()
+        }
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
-            item {
+            if (lines.isEmpty()) {
+                item {
+                    Text(
+                        "暂无日志",
+                        color = Palette.Text2, fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 40.dp),
+                    )
+                }
+            }
+            itemsIndexed(
+                lines,
+                key = { index, _ -> index },
+                contentType = { _, _ -> "diagLine" },
+            ) { index, line ->
                 Text(
-                    remember(text) {
-                        if (text.isBlank()) "暂无日志"
-                        else text.lines().reversed().joinToString("\n")
-                    },
+                    line,
                     color = Palette.Text2, fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 40.dp),
+                    modifier = Modifier.padding(
+                        bottom = if (index == lines.lastIndex) 40.dp else 2.dp,
+                    ),
                 )
             }
         }
