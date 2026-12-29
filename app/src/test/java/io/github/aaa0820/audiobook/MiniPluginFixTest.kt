@@ -32,7 +32,7 @@ class MiniPluginFixTest {
         assertTrue(vm.contains("miniClosedByUser = false"))
         // 服务媒体认领也查防复活标记：tick 每秒兜底认领，
         // 关胶囊后服务残留媒体不许把胶囊顶回（2026-12-28 录屏）
-        val reconcile = vm.substringAfter("private fun reconcileServicePlayback()")
+        val reconcile = vm.substringAfter("private fun reconcileServicePlayback(force: Boolean = false)")
             .substringBefore("val mediaId = controller.currentMediaId")
         assertTrue(reconcile.contains("if (miniClosedByUser) return"))
         // stop 卸媒体：只 stop 保留 MediaItem，currentMediaId 还在

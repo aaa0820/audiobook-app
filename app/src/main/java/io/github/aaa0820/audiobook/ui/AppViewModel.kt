@@ -191,6 +191,23 @@ internal fun parseMediaKey(mediaId: String?): Pair<String, Int>? {
     return base.substring(0, sep) to index
 }
 
+/**
+ * 续播落点只认播放器真实位置：UI 的 positionSec 在界面被清/冻结期间
+ * 不再 tick 同步，服务兜底连播几集后它还停在旧集旧秒数。原先拿 UI
+ * 位置与播放器比偏差、偏差 >2 秒就 seek 回 UI 位置——389 集播到
+ * 480 秒点播放被拉回 50 秒（2026-12-29「听完又返回去了」日志）。
+ * 暂停久了只在真实位置上回退设置秒数接剧情，绝不回旧断点。
+ */
+internal fun resumePositionSec(
+    controllerPosSec: Float,
+    pausedLong: Boolean,
+    rewindSec: Int,
+): Float = if (pausedLong && rewindSec > 0) {
+    (controllerPosSec - rewindSec).coerceAtLeast(0f)
+} else {
+    controllerPosSec.coerceAtLeast(0f)
+}
+
 val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 val SLEEP_OPTIONS = listOf(0, 10, 20, 30, 45, 60, 90)
 
@@ -4530,20 +4547,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 播放键却显示暂停态、进度不动。按 mediaId 解析书+集，
      * 对得上当前书（或能从书架/历史找回书）就接管状态同步并补目录。
      */
-    private fun reconcileServicePlayback() {
+    private fun reconcileServicePlayback(force: Boolean = false) {
         // 用户点 × 关过胶囊：服务里残留的媒体不许认领回来，
         // 否则 tick 每秒兜底认领把刚关的胶囊顶回（2026-12-28 录屏）
         if (miniClosedByUser) return
-        if (mediaKeyLoaded != null || playerLoading) return
+        if ((mediaKeyLoaded != null && !force) || playerLoading) return
         val mediaId = controller.currentMediaId ?: return
+        if (mediaKeyLoaded == mediaId) return
         val (bookId, chapterIndex) = parseMediaKey(mediaId) ?: return
-        val book = playerBook?.takeIf { it.id == bookId }
+        // 身份对齐：自动换源后历史 bookKey 存的是原书 coverKey，
+        // 服务 mediaId 里的 bookId 是新源 id，两者对不上时原先认领
+        // 直接失败，界面停在旧集旧断点，点播放就把听完的进度拉回去
+        // （2026-12-29 日志：服务已连播到 389 集 480 秒，点播放回 50 秒）。
+        // 按 sourceKey|bookUrl 重建 id 也算同一本书，认领后把 book.id
+        // 对齐 mediaId、原 coverKey 留作封面身份，mediaKey 才对得上。
+        val found = playerBook?.takeIf { it.id == bookId || it.coverKey == bookId }
             ?: bookCache[bookId]
-            ?: shelf.firstOrNull { it.key == bookId }?.toBook()
-            ?: history.firstOrNull { it.bookKey == bookId }?.toBook()
+            ?: bookCache.values.firstOrNull { it.coverKey == bookId }
+            ?: shelf.firstOrNull {
+                it.key == bookId || "${it.sourceKey}|${it.bookUrl}" == bookId
+            }?.toBook()
+            ?: history.firstOrNull {
+                it.bookKey == bookId || "${it.sourceKey}|${it.bookUrl}" == bookId
+            }?.toBook()
             ?: return
+        val book = if (found.id == bookId) {
+            found
+        } else {
+            found.copy(id = bookId, coverBookId = found.coverKey)
+        }
         playerBook = book
         mediaKeyLoaded = mediaId
+        playerChapterTitle =
+            playerChapters.getOrNull(chapterIndex)?.title ?: ""
         val durMs = controller.durationMs
         player = player.copy(
             bookId = book.id,
@@ -4553,7 +4589,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playing = controller.playWhenReady &&
                 controller.playbackState != Player.STATE_ENDED,
         )
+        io.github.aaa0820.audiobook.player.DiagLog.log(
+            "reconcile claim idx=$chapterIndex pos=${controller.positionMs / 1000} " +
+                "force=$force key=$mediaId",
+        )
         ensurePlayerChapters()
+        // 服务兜底连播期间历史断点没跟着走：认领后立即落盘当前集/位置，
+        // 下次重启恢复不再拿旧断点把进度拉回去
+        flushProgress()
     }
 
     init {
@@ -4823,16 +4866,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!collapseTo(Screen.Player)) screen = Screen.Player
         val previousPlayerBookId = playerBook?.id
         playerBook = book
+        // 服务里有未认领的媒体（界面被清期间兜底连播）：先认领落盘
+        // 真实进度，再按用户点的集决策，不拿旧断点覆盖已听完的进度
+        if (!playerLoading && controller.currentMediaId != null &&
+            mediaKeyLoaded != controller.currentMediaId
+        ) {
+            reconcileServicePlayback(force = true)
+            playerBook = book
+        }
         // 同一集已装在播放器里（暂停/播完后重点）：直接 seek+resume，
         // 不重走取址+setMediaItem+prepare 把已缓冲的内存缓冲全丢掉重攒
         val sameKey = mediaKey(book.id, chapterIndex)
         if (playerError == null && !playerLoading &&
             mediaKeyLoaded == sameKey && controller.currentMediaId == sameKey
         ) {
-            val startSec = if (positionSec > 0) {
-                (positionSec - settings.resumeRewindSec).coerceAtLeast(0)
-            } else {
-                positionSec.coerceAtLeast(0)
+            val controllerPosSec = (controller.positionMs / 1000).toInt()
+            val startSec = when {
+                // 书架/历史断点比播放器真实位置旧一大截（服务连播后
+                // 历史没跟上）：以真实位置续播，不拉回旧断点重听
+                positionSec > 0 && controllerPosSec > positionSec + 30 ->
+                    (controllerPosSec - settings.resumeRewindSec)
+                        .coerceAtLeast(0)
+                positionSec > 0 ->
+                    (positionSec - settings.resumeRewindSec).coerceAtLeast(0)
+                else -> positionSec.coerceAtLeast(0)
             }
             clearBufferingSpinner()
             cancelPendingIntroSeek()
@@ -5259,7 +5316,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlay() {
-        val book = playerBook ?: return
+        var book = playerBook ?: return
         if (playerLoading) {
             // 加载中点按立即响应：取消取址/装载与换源，不许后台复活出声
             playJob?.cancel()
@@ -5285,6 +5342,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playerError = childLockText()
             return
         }
+        // 点播放前先认领服务当前媒体：界面被清期间服务兜底连播了
+        // 几集，UI 还停在旧集旧断点时直接 playBook 会把听完的进度
+        // 拉回去重播（2026-12-29「听完又返回去了」）。显式点播放
+        // 不受关胶囊标记挡，认领后 book/集/位置以服务为准再决策。
+        miniClosedByUser = false
+        if (mediaKeyLoaded == null ||
+            mediaKeyLoaded != controller.currentMediaId
+        ) {
+            reconcileServicePlayback(force = true)
+            book = playerBook ?: return
+        }
         val key = mediaKey(book.id, player.chapterIndex)
         if (playerError != null) {
             // 手动重试：换源尝试记录清零，这次失败可再自动换一轮
@@ -5298,28 +5366,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 playerChapters.toList().ifEmpty { null },
             )
         } else if (mediaKeyLoaded == key && controller.currentMediaId == key) {
-            // 暂停 5 秒以上再续播：往回退设置秒数接上剧情
+            // 暂停 5 秒以上再续播：往回退设置秒数接上剧情。
+            // 落点只认播放器真实位置（见 resumePositionSec）：UI 位置
+            // 在界面被清/冻结期间是旧的，拿它比偏差再 seek 回去会把
+            // 听完的进度拉回旧断点（389 集 480 秒点播放回 50 秒）。
             val pausedLong = pausedAtMs > 0 &&
                 System.currentTimeMillis() - pausedAtMs >= 5_000
-            val pos = if (pausedLong) {
-                (player.positionSec - settings.resumeRewindSec).coerceAtLeast(0f)
-            } else {
-                player.positionSec
-            }
+            val controllerPosSec = controller.positionMs / 1000f
+            val pos = resumePositionSec(
+                controllerPosSec, pausedLong, settings.resumeRewindSec,
+            )
             if (controller.playbackState == Player.STATE_BUFFERING) {
                 scheduleBufferingSpinner()
             } else {
                 clearBufferingSpinner()
             }
-            // 先出声再刷 UI。关键：pos 是每秒 tick 的整数秒、controller 是
-            // 毫秒精确位置，两者几乎永不相等——原先每次点播放都 seek 一次，
-            // 触发重新缓冲顿一下（2026-12-27 用户「点播放会顿」根因）。
-            // 只在真要回退（暂停久了）或偏差 >2 秒时才 seek。
+            // 先出声再刷 UI。只在真要回退几秒接剧情时才 seek，
+            // 其余情况原地 resume，不触发重新缓冲顿一下。
             if (player.volume < 1f) controller.setVolume(1f)
-            val driftSec = kotlin.math.abs(pos - controller.positionMs / 1000f)
-            if (pausedLong && settings.resumeRewindSec > 0 || driftSec > 2f) {
+            if (pos < controllerPosSec - 0.5f) {
                 controller.seekTo(pos.toLong())
             }
+            io.github.aaa0820.audiobook.player.DiagLog.log(
+                "toggleResume idx=${player.chapterIndex} " +
+                    "controllerPos=${controllerPosSec.toInt()} pos=${pos.toInt()}",
+            )
             controller.resume()
             player = player.copy(playing = true, positionSec = pos, volume = 1f)
         } else {
@@ -5676,6 +5747,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             delay(1000)
             // 服务还在播但 UI 没认领（重建/恢复顺序竞态）：每秒兜底认领一次
             if (mediaKeyLoaded == null) reconcileServicePlayback()
+            // 服务已兜底连播到后面的集、UI 还认着旧集：tick 同步被
+            // key 不等挡住，位置/集号永远停在旧集，点播放就拉回去。
+            // 发现服务集号在 UI 前面就强制重新认领（加载/推进中不抢）。
+            if (mediaKeyLoaded != null && !playerLoading && !advancing &&
+                controller.currentMediaId != null &&
+                controller.currentMediaId != mediaKeyLoaded
+            ) {
+                val serviceIdx =
+                    parseMediaKey(controller.currentMediaId)?.second
+                if (serviceIdx != null && serviceIdx > player.chapterIndex) {
+                    reconcileServicePlayback(force = true)
+                }
+            }
             maybeApplyPendingIntroSeek()
             if (playerBook == null) continue
             val key = mediaKeyLoaded

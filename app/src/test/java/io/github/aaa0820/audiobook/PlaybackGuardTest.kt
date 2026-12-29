@@ -77,7 +77,8 @@ class PlaybackGuardTest {
         val root = File("src/main/java/io/github/aaa0820/audiobook")
         val vm = File(root, "ui/AppViewModel.kt").readText()
         assert(!vm.contains("if (pos != controller.positionMs")) { "恢复播放仍无条件 seek 会顿" }
-        assert(vm.contains("driftSec > 2f")) { "恢复播放 seek 应只在偏差大/回退时" }
+        assert(vm.contains("resumePositionSec(")) { "恢复播放落点应只认播放器真实位置" }
+        assert(!vm.contains("driftSec")) { "不许拿 UI 旧位置比偏差 seek 回旧断点" }
         // 跳头尾智能化：两集先锁定、付费只用已缓存地址、设置状态显示
         assert(vm.contains("lockSkipDetection")) { "两集锁定未接" }
         assert(vm.contains("paidSaver")) { "付费源分析应只用已缓存地址" }
