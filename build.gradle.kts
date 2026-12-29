@@ -38,12 +38,24 @@ gradle.buildFinished {
     }
     val reports = file("app/build/test-results")
     if (reports.exists()) {
+        // 注解每步上限约 10 条：先汇总计数，非 Robolectric 拉取失败
+        // （网络抖动、成批重复）优先逐条打，拉取失败只打一条汇总，
+        // 防真失败被重复注解挤掉看不见
+        val failures = mutableListOf<Pair<String, String>>()
         reports.walkTopDown().filter { it.extension == "xml" }.forEach { f ->
             val text = f.readText()
             Regex("""<(?:failure|error) message="([^"]*)"""").findAll(text).forEach { m ->
-                val msg = m.groupValues[1].replace("\n", " | ").take(900)
-                println("::error::TESTFAIL ${f.name}: $msg")
+                failures.add(f.name to m.groupValues[1].replace("\n", " | ").take(700))
             }
+        }
+        val roboFetch = failures.filter { it.second.contains("Failed to fetch maven artifact") }
+        val real = failures.filterNot { it.second.contains("Failed to fetch maven artifact") }
+        println("::error::TESTSUMMARY total=${failures.size} robolectricFetch=${roboFetch.size} real=${real.size}")
+        real.distinct().take(6).forEach { (name, msg) ->
+            println("::error::TESTFAIL $name: $msg")
+        }
+        if (roboFetch.isNotEmpty()) {
+            println("::error::TESTFAIL robolectricFetch x${roboFetch.size}: ${roboFetch.first().second}")
         }
     }
 }
