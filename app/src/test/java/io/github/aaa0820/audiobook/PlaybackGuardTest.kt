@@ -135,7 +135,7 @@ class PlaybackGuardTest {
             "通知控件槽位顺序应为后退15/上一集/下一集/快进15"
         }
         // provider 拼装同序：seekBack 在上一集前、下一集在 seekForward 前
-        val provider = service.substringAfter("FiveButtonNotificationProvider(")
+        val provider = service.substringAfter("private class FiveButtonNotificationProvider(")
         assert(provider.indexOf("seekBack?.let") in 0 until provider.indexOf("\"上一集\"")) {
             "通知 provider 后退15 应在上一集前"
         }
