@@ -10,7 +10,7 @@ import java.net.InetAddress
 import java.net.URLEncoder
 import java.net.UnknownHostException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.Call
@@ -373,7 +373,7 @@ suspend fun <T> withTimeoutCancellingCalls(
     registry: ActiveCallRegistry,
     timeoutMs: Long,
     block: suspend () -> T,
-): T? = coroutineScope {
+): T? = supervisorScope {
     val timedOut = AtomicBoolean(false)
     val deferred = async { block() }
     // 看门狗做唯一计时器：同期限 withTimeoutOrNull 先到期进
@@ -388,7 +388,8 @@ suspend fun <T> withTimeoutCancellingCalls(
         deferred.await()
     } catch (e: kotlinx.coroutines.CancellationException) {
         // 外部取消：先打断在途 HTTP 让 block 退出，coroutineScope
-        // 才等得到子协程结束（invokeOnCompletion 默认等完成会互等）
+        // 才等得到子协程结束（supervisorScope 防 async 异常
+        // 抢先取消父作用域、绕过下面的超时转换）
         registry.cancelAll()
         if (timedOut.get()) null else throw e
     } catch (t: Throwable) {
