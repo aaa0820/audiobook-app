@@ -367,7 +367,7 @@ class ActiveCallRegistry {
  * 跑脚本时，普通 withTimeoutOrNull 取消不了阻塞中的 execute() 且
  * 要等它结束才返回。看门狗协程到点先 cancelAll 打断 socket，
  * block 抛错退出后按超时返回 null；外部
- * 取消（用户离开页面）经 onCancelling 回调同样打断在途请求。
+ * 取消（用户离开页面）同样先打断在途请求再抛。
  */
 suspend fun <T> withTimeoutCancellingCalls(
     registry: ActiveCallRegistry,
@@ -376,11 +376,6 @@ suspend fun <T> withTimeoutCancellingCalls(
 ): T? = coroutineScope {
     val timedOut = AtomicBoolean(false)
     val deferred = async { block() }
-    // onCancelling=true：取消一请求就打断在途 HTTP，不等 block
-    // 完成（默认 false 会和阻塞中的 execute 互等死锁）
-    deferred.invokeOnCompletion(onCancelling = true) { cause ->
-        if (cause is kotlinx.coroutines.CancellationException) registry.cancelAll()
-    }
     // 看门狗做唯一计时器：同期限 withTimeoutOrNull 先到期进
     // finally 取消看门狗，cancelAll 永远没机会执行
     val watchdog = launch {
@@ -392,6 +387,9 @@ suspend fun <T> withTimeoutCancellingCalls(
     try {
         deferred.await()
     } catch (e: kotlinx.coroutines.CancellationException) {
+        // 外部取消：先打断在途 HTTP 让 block 退出，coroutineScope
+        // 才等得到子协程结束（invokeOnCompletion 默认等完成会互等）
+        registry.cancelAll()
         if (timedOut.get()) null else throw e
     } catch (t: Throwable) {
         // 看门狗取消后 block 抛的 Canceled 按超时返回，
