@@ -100,8 +100,9 @@ object CoverBorrowRules {
             when {
                 n.contains("书音") -> 0
                 n.contains("喜马") -> 1
-                n.contains("听友") -> 2
-                else -> 3
+                // 听友 2026-12-29 用户「把听友去了」：已移出合包，不再给借封面优先序
+                // （手机已装的听友不自动删，仍按其余源原序参与借封面）
+                else -> 2
             }
         }
 }

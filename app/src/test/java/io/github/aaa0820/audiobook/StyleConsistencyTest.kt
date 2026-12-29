@@ -120,9 +120,9 @@ class StyleConsistencyTest {
         // 用户拍板「喜马挪左边，右边改设置」：左站源胶囊/中搜索/右设置钮，耳机等级钮去掉
         assertFalse("首页无耳机等级钮", home.contains("Icons.Rounded.Headphones") ||
             home.contains("vm.screen = Screen.Level"))
-        assertTrue("左站源胶囊开选择站源弹窗", home.contains("Icons.Rounded.SwapHoriz") &&
-            home.contains("homeSourceShortName(source?.name)") &&
-            home.contains(".clickable { showSourceSheet = true }"))
+        assertTrue("左站源胶囊开选择站源弹窗", home.contains("Icons.Rounded.KeyboardArrowDown") &&
+            home.contains("SourceSwitchCapsule(\"喜马拉雅\")") &&
+            home.contains("{ showSourceSheet = true }"))
         // 用户照 ts-agk 弹窗图「我想这里直接换源」，后强调「和我上面发的一样」：
         // 不是底部抽屉，是源胶囊下方贴左浮层（用户「靠左」左边缘15dp对齐胶囊/宽约屏宽82%/背景变暗/小灰字标题/
         // 行无卡片底、只有当前行有框）；真数据/启用的在前/当前高亮/
@@ -132,7 +132,7 @@ class StyleConsistencyTest {
             home.contains("Dialog(") &&
             home.contains(".fillMaxWidth(0.82f)") &&
             home.contains("Alignment.TopStart") &&
-            home.contains("padding(top = 58.dp, start = 15.dp") &&
+            home.contains("padding(top = 76.dp, start = 15.dp") &&
             home.contains("Color.Black.copy(alpha = 0.45f)") &&
             home.contains("vm.sources.filter { !it.isRadio }.sortedByDescending { it.enabled }"))
         assertTrue("浮层量图尺寸", home.contains("Modifier.size(36.dp)") &&
@@ -155,12 +155,21 @@ class StyleConsistencyTest {
             home.contains("vm.screen = Screen.Sources"))
         assertTrue("弹窗行说明只拼真字段", home.contains("fun sourceSwitchSubtitle") &&
             home.contains("source.capabilities.take(3)"))
-        assertTrue("右设置钮进设置页（唯一入口）", home.contains("Icons.Rounded.Settings") &&
+        // 2026-12-29 用户「换源那里弄个胶囊，设置放到我的」+照漫读参考图「这样的」：
+        // 左上角悬浮毛玻璃胶囊（高54dp/白底alpha0.72/44dp砖红大圆白四宫格/
+        // 源名16sp/下拉箭头15dp），首页顶行只留它，设置移我的页唯一入口
+        assertTrue("首页换源胶囊照漫读参考图", home.contains("private fun SourceSwitchCapsule") &&
+            home.contains(".height(54.dp)") &&
+            home.contains("Palette.Surface.copy(alpha = 0.72f)") &&
+            home.contains("Modifier.size(44.dp)") &&
+            home.contains(".background(Palette.Accent)") &&
+            home.contains("fontSize = 16.sp") &&
+            home.contains("Icons.Rounded.KeyboardArrowDown") &&
+            home.contains("contentDescription = \"切换站源\"") &&
+            home.contains("Modifier.size(15.dp)"))
+        assertFalse("首页无设置齿轮", home.contains("Icons.Rounded.Settings") ||
             home.contains("vm.screen = Screen.PlaybackSettings"))
-        // 2026-12-29 底栏改漫读样式：搜索移到底栏右侧圆形钮，顶行左源右设置、无重复搜索框
-        assertTrue("顶行左源右设置无搜索框",
-            !home.contains("SearchCapsule(") &&
-            home.indexOf("Icons.Rounded.SwapHoriz") < home.indexOf("Icons.Rounded.Settings"))
+        assertTrue("顶行无搜索框", !home.contains("SearchCapsule("))
         val dockRoot = File(ui, "AppRoot.kt").readText()
         assertTrue("漫读式底栏胶囊+圆形搜索钮",
             dockRoot.contains(".height(64.dp)") &&
@@ -170,21 +179,18 @@ class StyleConsistencyTest {
             dockRoot.contains("vm.screen = Screen.Search") &&
             dockRoot.contains("Modifier.size(56.dp)") &&
             dockRoot.contains("Palette.AccentSoft.copy(alpha = 0.9f)"))
-        // 用户指出「喜马和那个符号反了」：胶囊内文字在前、⇄符号在后
-        assertTrue("源胶囊文字在前符号在后",
-            home.indexOf("homeSourceShortName(source?.name)") <
-            home.indexOf("contentDescription = \"切换站源\""))
-        // 用户指出左胶囊与「热门推荐」对不齐：源胶囊最小宽 76dp 与其同宽、
-        // 字号同分类胶囊 12sp、⇄图标 16dp、内容居中；设置齿轮 16dp 不大一圈
-        assertTrue("左源胶囊与热门推荐同宽同字号居中",
-            home.contains("widthIn(min = 76.dp)") &&
-            home.contains("horizontalArrangement = Arrangement.Center") &&
-            home.contains("fontSize = 12.sp, lineHeight = 16.sp"))
-        assertTrue("设置齿轮16dp", home.contains(
-            "Icons.Rounded.Settings, contentDescription = \"设置\",\n" +
-            "                        tint = Palette.AccentText, modifier = Modifier.size(16.dp)"))
+        // 胶囊内序照参考图：左侧大圆图标在前、源名居中、下拉箭头在后，
+        // 不再写「⇄ 换源」字样
+        val capsuleStart = home.indexOf("private fun SourceSwitchCapsule")
+        val capsule = home.substring(capsuleStart, home.indexOf("fun HomeScreen", capsuleStart))
+        assertTrue("源胶囊圆图标源名下拉序",
+            capsule.indexOf("Modifier.size(44.dp)") < capsule.indexOf("label, color = Palette.Text") &&
+            capsule.indexOf("label, color = Palette.Text") <
+            capsule.indexOf("contentDescription = \"切换站源\"") &&
+            !capsule.contains("SwapHoriz") &&
+            !capsule.contains("\"换源\""))
         val plugin = File(ui, "PluginScreen.kt").readText()
-        assertFalse("插件页无设置齿轮（设置只在首页顶行）", plugin.contains("Screen.PlaybackSettings"))
+        assertFalse("插件页无设置齿轮（设置只在我的页）", plugin.contains("Screen.PlaybackSettings"))
         // 2026-12-25 用户「插件按照这个」：插件行照选择站源浮层行样式，
         // 彩色短名图标+粗名+一行灰说明+开关，当前源灰边框+当前徽章+对勾，
         // 展开/拖动/批量/导入功能保留
@@ -201,23 +207,34 @@ class StyleConsistencyTest {
         assertTrue("底栏我的入口", root.contains("NavItem(\"我的\", Icons.Rounded.Person"))
         assertTrue("我的页路由", root.contains("Screen.Profile -> MineScreen"))
         val mine = File(ui, "MineScreen.kt").readText()
-        // 用户红圈删底部入口列表；设置挪首页顶行右钮，我的页无齿轮
-        assertFalse("我的页无设置齿轮", mine.contains("Icons.Rounded.Settings") ||
-            mine.contains("Screen.PlaybackSettings"))
+        // 用户红圈删底部入口列表；2026-12-29「把设置展开一级二级」：
+        // 设置六组一级卡片默认展开在我的页，二级控件卡内直接操作，不跳设置页
+        assertTrue("我的页设置一级二级展开", mine.contains("SettingsGroupCard(") &&
+            mine.contains("PlaybackSettingsGroup(vm)") &&
+            mine.contains("DownloadSettingsGroup(vm)") &&
+            mine.contains("PluginSettingsGroup(vm)") &&
+            mine.contains("AppearanceSettingsGroup(vm)") &&
+            mine.contains("DataSettingsGroup(vm)") &&
+            mine.contains("AboutSettingsGroup(vm)") &&
+            mine.contains("mutableStateOf(true)"))
+        assertFalse("我的页不跳独立设置页", mine.contains("vm.screen = Screen.PlaybackSettings"))
         assertFalse("我的页无底部入口列表", mine.contains("MineEntry") ||
             mine.contains("\"插件管理\"") || mine.contains("\"播放历史\"") ||
             mine.contains("\"等级与成就\""))
-        assertTrue("我的页真统计", mine.contains("vm.mineStats"))
-        // 用户「听友这块同色调」：头像行灰色渐变，不走等级绿框/蓝灰头像底
-        assertTrue("我的头像行同灰色调", mine.contains("MineAvatar(vm.account.nickname, vm.avatarFile)") &&
-            !mine.contains("Avatar(vm.account.nickname, vm.account.avatarColor"))
-        // 用户「听友点进去换头像和名字」：头像行整行进编辑资料，
-        // 不再点头像弹菜单/点昵称弹改名框，相机角标只作提示无独立点击
-        assertTrue("头像行整行进编辑资料", mine.contains("vm.screen = Screen.ProfileEdit") &&
-            !mine.contains("vm.screen = Screen.Level"))
+        // 2026-12-29 用户「把下面这些去了吧」：统计卡全删
+        assertFalse("我的页无统计卡", mine.contains("vm.mineStats") ||
+            mine.contains("MineCard") || mine.contains("GoalRing") ||
+            mine.contains("WeekBars") || mine.contains("SourceDonut"))
+        // 2026-12-29 用户「把听友去了/我是说我的里面」：顶部头像/昵称/等级卡删，
+        // 我的页只留喜马账号+展开的设置，不另塞编辑资料入口
+        assertTrue("我的页喜马卡+展开设置", mine.contains("XimalayaAccountCard(vm)") &&
+            mine.contains("SettingsGroupCard("))
+        assertFalse("我的页无听友头像等级卡", mine.contains("MineAvatar") ||
+            mine.contains("vm.account.nickname") || mine.contains("Levels.of") ||
+            mine.contains("成长值") || mine.contains("Screen.ProfileEdit") ||
+            mine.contains("Icons.Rounded.PhotoCamera"))
         assertFalse("我的页无分散换头像改名弹窗", mine.contains("showAvatarMenu") ||
             mine.contains("showRename") || mine.contains("PickVisualMedia"))
-        assertTrue("头像相机角标保留作提示", mine.contains("Icons.Rounded.PhotoCamera"))
         assertTrue("编辑资料页路由", root.contains("Screen.ProfileEdit -> ProfileEditScreen"))
         val edit = File(ui, "ProfileEditScreen.kt").readText()
         assertTrue("编辑页换头像走系统相册", edit.contains("ActivityResultContracts.PickVisualMedia()") &&
@@ -230,12 +247,8 @@ class StyleConsistencyTest {
             edit.contains("vm.screen = Screen.Level"))
         val level = File(ui, "LevelScreen.kt").readText()
         assertTrue("等级页头像同步新图", level.contains("30.dp, vm.avatarFile)"))
-        // 照 ts-agk 参考图：今日大卡/目标环/一周柱状/按源分析/排行/每日目标，全真数据
-        assertTrue("我的页今日大卡", mine.contains("今日收听") && mine.contains("GoalRing(goalPct)"))
-        assertTrue("我的页一周柱状", mine.contains("WeekBars("))
-        assertTrue("我的页按源分析", mine.contains("收听类型分析") && mine.contains("mine.bySource"))
-        assertTrue("我的页真排行", mine.contains("收听排行") && mine.contains("mine.ranking"))
-        assertTrue("每日目标真设置", mine.contains("DAILY_GOAL_OPTIONS") &&
+        // 统计卡已删（同上），每日目标入口随卡删除不另找地方塞
+        assertFalse("我的页无每日目标卡", mine.contains("DAILY_GOAL_OPTIONS") ||
             mine.contains("dailyGoalMinutes = m"))
         assertTrue("两排胶囊真分类拆分", home.contains("homeCategoryRows(categories)"))
         assertTrue("砖红竖条分区标题", home.contains("HomeSectionHead("))

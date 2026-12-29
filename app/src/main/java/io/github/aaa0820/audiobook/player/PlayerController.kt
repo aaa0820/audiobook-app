@@ -91,13 +91,24 @@ class PlayerController(private val context: Context) {
     /** 第 6 参为事件所属 mediaId：旧集迟到 error/ENDED 不得归到新集头上 */
     var onPlayerEvent: ((Boolean, Long, Long, Int, String?, String?) -> Unit)? = null
 
+    /** 最近一次 playWhenReady 变化 reason（区分用户暂停/外部打停） */
+    @Volatile
+    var lastPlayWhenReadyReason: Int = 0
+        private set
+
+    /** 断开期间用户点的暂停：重连后立即执行，不许服务继续播 */
+    @Volatile
+    private var pendingPause = false
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = emit(null)
         override fun onPlaybackStateChanged(playbackState: Int) = emit(null)
         // playWhenReady 被外部打停（焦点/耳机/系统面）也要即时上报：
         // 跳片头守卫靠它立刻恢复，不等每秒 tick（2026-12-28 落点暂停）
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            lastPlayWhenReadyReason = reason
             emit(null)
+        }
         override fun onPlayerError(error: PlaybackException) =
             emit(playbackErrorMessage(error.errorCode))
 
@@ -118,7 +129,14 @@ class PlayerController(private val context: Context) {
     private var connectGeneration = 0
 
     fun connect() {
-        if (controller != null) return
+        // 已连接且活着才跳过；服务进程重启后旧 controller 已断开，
+        // 原先非空就永不重连，resume/pause 全空操作像暂停停死
+        if (controller?.isConnected == true) return
+        if (controller != null) {
+            controller?.removeListener(listener)
+            controller = null
+            _connected.value = false
+        }
         if (controllerFuture?.isDone == true) controllerFuture = null // 连接失败可重试
         if (controllerFuture != null) return
         val generation = ++connectGeneration
@@ -134,6 +152,10 @@ class PlayerController(private val context: Context) {
                     runCatching { controller = future.get() }
                     controller?.addListener(listener)
                     _connected.value = controller != null
+                    if (pendingPause) {
+                        pendingPause = false
+                        controller?.pause()
+                    }
                 },
                 MoreExecutors.directExecutor(),
             )
@@ -171,8 +193,21 @@ class PlayerController(private val context: Context) {
         return true
     }
 
-    fun pause() = controller?.pause()
-    fun resume() = controller?.play()
+    fun pause() {
+        val c = controller
+        if (c == null || !c.isConnected) {
+            pendingPause = true
+            connect()
+        } else {
+            c.pause()
+        }
+    }
+
+    fun resume() {
+        pendingPause = false
+        val c = controller
+        if (c == null || !c.isConnected) connect() else c.play()
+    }
     fun seekTo(positionSec: Long) = controller?.seekTo(positionSec * 1000)
     fun setSpeed(speed: Float) = controller?.setPlaybackSpeed(speed)
 
@@ -183,8 +218,10 @@ class PlayerController(private val context: Context) {
     /** 停播并卸掉媒体：只 stop() 时 ExoPlayer 保留 MediaItem，
      *  currentMediaId 还在，UI 认领逻辑会把关掉的胶囊顶回来 */
     fun stop() {
+        pendingPause = true
         controller?.stop()
         controller?.clearMediaItems()
+        if (controller?.isConnected != true) connect()
     }
 
     val isPlaying: Boolean get() = controller?.isPlaying == true

@@ -8,8 +8,14 @@ import io.github.aaa0820.audiobook.data.AudioQuality
  * 播放服务 STATE_ENDED 时先接事件——界面还在就交回界面 advance
  * （目录刷新/定时/换源等全套逻辑在界面侧），界面已被系统清掉
  * （endedHandler 注销）时服务凭快照自己解析下一集播，不再停在集尾。
- * 快照只含下一集的定位信息，地址解析走 PrefetchManager 已解析/已缓冲
- * 缓存（预缓冲通常已把后面几集解析+下载好），服务不重复实现源 JS 引擎。
+ * 快照只含下一集的定位信息，地址先走 PrefetchManager 已解析/已缓冲
+ * 缓存；缓存 miss 时服务凭 [PlaybackQueueBridge.addressResolver] 真走源
+ * 解析（2026-12-29 日志实证：预取窗口只有界面在时才滚动，界面被清后
+ * 服务连播 397→398 把预取的 3 集耗尽，399 集 resolve miss 三次
+ * giveUp noAddress 停在集尾，界面回来才续——只靠预取缓存必然耗尽）。
+ * 取址闭包由界面发布快照时注册、只捕获引擎/源/书/目录等独立对象，
+ * 不捕获 ViewModel，界面被清后进程与服务同在、闭包仍可用；进程被杀
+ * 服务与播放一起停，不存在闭包失效还要连播的场景。
  */
 /** 目录轻量行：服务兜底连播只需标题+时长，不带源侧字段 */
 data class ChapterLite(val title: String, val durationSec: Int)
@@ -30,9 +36,30 @@ data class QueueSnapshot(
     val sleepLeft: Int,
     /** 本集装载起播时刻（防误跳锁②：起播宽限） */
     val startedAtMs: Long,
+    /**
+     * 是否允许提前预解析后面集地址（滚动预取）：付费省积分/
+     * capabilities.prefetch=false 时为 false，服务只在集尾真推进时
+     * 解析下一集（实际播放调用），不提前取址扣分/违源约定。
+     */
+    val prefetchAllowed: Boolean = true,
+    /**
+     * 已知总集数（详情/书架口径）：已加载目录是部分前缀/旧缓存时
+     * chapters.size 不是真末尾。服务兜底到已加载末尾但已知还有
+     * 更多集时，凭取址闭包拉新目录确认，不直接 giveUp 停播。
+     */
+    val knownTotal: Int = 0,
+    /**
+     * 分钟定时截止时刻（epoch ms，0=未设）：分钟定时原先只在 VM
+     * tick 里倒计时，界面被清就永不触发（播过头）。快照带截止
+     * 时刻，服务看门狗到点停播，界面在不在都生效。
+     */
+    val sleepDeadlineMs: Long = 0L,
 ) {
     val nextIndex: Int get() = chapterIndex + 1
     val hasNext: Boolean get() = nextIndex in chapters.indices
+    /** 已加载目录之外已知还有集（部分前缀/旧缓存）：末尾要先确认再停 */
+    val mayHaveMoreBeyondLoaded: Boolean
+        get() = !hasNext && nextIndex < knownTotal
     val stopAfterThis: Boolean get() = sleepLeft == 1
 }
 
@@ -49,13 +76,24 @@ object PlaybackQueueBridge {
     @Volatile
     var endedHandler: ((String) -> Boolean)? = null
 
+    /**
+     * 服务兜底取址：(bookId, 集号) -> 直链，界面发布快照时注册。
+     * 只捕获引擎/源/书/目录/预取管理器等独立对象，不捕获 ViewModel——
+     * VM onCleared 注销 endedHandler 但绝不注销它，界面没人接时服务
+     * 靠它真走源解析下一集，不再只等预取缓存（窗口耗尽必停，见文件头）。
+     * 关胶囊/停播随快照一并作废。
+     */
+    @Volatile
+    var addressResolver: (suspend (String, Int) -> ChapterAudio?)? = null
+
     fun publish(next: QueueSnapshot) {
         snapshot = next
     }
 
-    /** 关胶囊/停播：快照作废，服务不再兜底顶起 */
+    /** 关胶囊/停播：快照与取址闭包一并作废，服务不再兜底顶起 */
     fun clear() {
         snapshot = null
+        addressResolver = null
     }
 
     fun hasEndedCollector(): Boolean = endedHandler != null

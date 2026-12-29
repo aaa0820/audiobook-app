@@ -130,10 +130,11 @@ class CoverBorrowTest {
 
     @Test
     fun sourceOrderPutsShuyinXimalayaFirst() {
+        // 听友 2026-12-29 已移出合包、无借封面优先序，与其余源同档保持原序
         val order = CoverBorrowRules.orderSourcesForBorrow(
-            listOf("275听书", "喜马拉雅", "有听网", "书音FM", "听友"),
+            listOf("275听书", "喜马拉雅", "有听网", "书音FM", "听友听书"),
         )
-        assertEquals(listOf(3, 1, 4, 0, 2), order)
+        assertEquals(listOf(3, 1, 0, 2, 4), order)
     }
 
     @Test

@@ -364,5 +364,36 @@ class PlaybackGuardTest {
         }
         assert(vm.contains("AdvanceLocks.endedAccepted")) { "界面推进未走三道锁" }
         assert(vm.contains("PlaybackQueueBridge.clear()")) { "关胶囊未作废快照" }
+        // 服务兜底取址（2026-12-29 日志 399 集 giveUp noAddress）：
+        // 预取窗口只在界面在时滚动，界面被清后连播几集耗尽——
+        // 服务 miss 必须凭桥上闭包真走源解析，推进后滚动预解析补窗口，
+        // 不能只干等重试同一张空缓存表
+        val bridge = File(root, "player/AdvanceBridge.kt").readText()
+        assert(bridge.contains("var addressResolver")) { "桥上无服务兜底取址闭包" }
+        assert(bridge.contains("addressResolver = null")) {
+            "关胶囊未作废取址闭包"
+        }
+        assert(vm.contains("PlaybackQueueBridge.addressResolver =")) {
+            "发布快照未注册取址闭包"
+        }
+        // onCleared 只注销 endedHandler，绝不注销取址闭包——
+        // 注销了界面一被清服务又只能等预取缓存、窗口耗尽必停
+        val onClearedSeg = vm.substringAfter("override fun onCleared()")
+            .substringBefore("super.onCleared()")
+        assert(!onClearedSeg.contains("addressResolver")) {
+            "onCleared 注销了取址闭包，服务兜底取址失效"
+        }
+        assert(service.contains("serviceAdvance resolveViaSource")) {
+            "服务缓存 miss 未真走源解析"
+        }
+        assert(service.contains("serviceAdvance preResolve")) {
+            "服务推进后未滚动预解析补窗口"
+        }
+        assert(service.contains("snapshot.prefetchAllowed")) {
+            "滚动预解析未守付费省积分/prefetch=false"
+        }
+        assert(service.contains("serviceAdvance staleAddress")) {
+            "源解析失败无过期旧地址最后兜底"
+        }
     }
 }

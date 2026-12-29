@@ -142,7 +142,7 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.Detail -> DetailScreen(vm, padding)
                 Screen.Player -> PlayerScreen(vm, padding)
                 Screen.Sources -> SourcesScreen(vm, padding)
-                Screen.PlaybackSettings -> PlaybackSettingsScreen(vm, padding)
+                Screen.PlaybackSettings -> MineScreen(vm, padding) // 设置已展开在我的页，旧路由兜底回我的
                 Screen.Level -> LevelScreen(vm, padding)
                 Screen.Achievement -> AchievementScreen(vm, padding)
                 Screen.SourceLogin -> SourceLoginScreen(vm, padding)

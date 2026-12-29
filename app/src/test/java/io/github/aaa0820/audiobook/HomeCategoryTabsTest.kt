@@ -34,7 +34,7 @@ class HomeCategoryTabsTest {
         val vm = File(root, "ui/AppViewModel.kt").readText()
         // 顶行（源胶囊）之后紧跟分类胶囊，热门推荐胶囊回默认分类；
         // 搜索已移到底栏圆形钮，首页不再有搜索框（2026-12-29 漫读式底栏）
-        val sourceIdx = home.indexOf("Icons.Rounded.SwapHoriz")
+        val sourceIdx = home.indexOf("Icons.Rounded.KeyboardArrowDown")
         val tabIdx = home.indexOf("HomeCategoryPill(\"热门推荐\"")
         assert(!home.contains("SearchCapsule")) { "首页不应再有顶部搜索框" }
         assert(sourceIdx in 0 until tabIdx) { "分类胶囊应在顶行下方" }

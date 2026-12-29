@@ -184,11 +184,13 @@ object PrefetchCache {
      * 免得清完又被未完成下载写回来。
      */
     @Synchronized
-    fun clear(context: Context) {
+    fun clear(context: Context, keepKey: String? = null) {
         val c = cache
         if (c != null) {
-            c.keys.toList().forEach { key -> runCatching { c.removeResource(key) } }
-        } else {
+            // 正在播的集不删：播放器正读它的缓存 span，删了出错停播
+            c.keys.toList().filter { it != keepKey }
+                .forEach { key -> runCatching { c.removeResource(key) } }
+        } else if (keepKey == null) {
             cacheDir(context).deleteRecursively()
         }
     }
@@ -659,19 +661,22 @@ class PrefetchManager(private val context: Context) {
      * 清理缓存：先取消全部预下载并清状态，再真删缓存文件，
      * 返回清理后占用（应为 0）。已缓冲标识随状态回调一并清掉。
      */
-    fun clearCache(): Long {
+    fun clearCache(keepKey: String? = null): Long {
         scheduleJob?.cancel()
         runCatching {
             downloadManager.currentDownloads.map { it.request.id }
+                .filter { it != keepKey }
                 .forEach { id -> runCatching { downloadManager.removeDownload(id) } }
         }
-        (activeKeys + manualKeys).forEach { key -> emitState(key, null) }
-        activeKeys.clear()
-        manualKeys.clear()
+        (activeKeys + manualKeys).filter { it != keepKey }
+            .forEach { key -> emitState(key, null) }
+        activeKeys.removeAll { it != keepKey }
+        manualKeys.removeAll { it != keepKey }
         ensureResolvedLoaded()
-        resolved.clear()
-        persistResolvedDelete()
-        PrefetchCache.clear(context)
+        // 正在播的集地址保留，清缓存不清到停播
+        resolved.keys.removeAll { it != keepKey }
+        persistResolved()
+        PrefetchCache.clear(context, keepKey)
         return PrefetchCache.usageBytes(context)
     }
 

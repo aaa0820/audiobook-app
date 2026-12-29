@@ -1056,6 +1056,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setAudioQuality(quality: AudioQuality) {
         if (settings.audioQuality == quality) return
+        val previous = settings.audioQuality
         updateSettings { it.copy(audioQuality = quality) }
         val book = playerBook ?: return
         if (playerChapters.isEmpty() || mediaKeyLoaded == null) return
@@ -1064,7 +1065,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val index = player.chapterIndex
         val chapters = playerChapters.toList()
         launchPlay {
-            startChapter(book, chapters, index, pos)
+            try {
+                startChapter(book, chapters, index, pos)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 新档取址失败不许停播：回滚旧档同集断点续播，
+                // 旧档也失败才抛给 launchPlay 走换源/延迟重试
+                io.github.aaa0820.audiobook.player.DiagLog.log(
+                    "qualitySwitch failed revert=$previous err=${e.message}",
+                )
+                updateSettings { it.copy(audioQuality = previous) }
+                startChapter(book, chapters, index, pos)
+                showSkipNotice("音质切换失败，已保持原音质继续播放")
+            }
             if (!wasPlaying) {
                 controller.pause()
                 player = player.copy(playing = false)
@@ -1295,8 +1309,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 真清预缓冲/下载缓存（取消下载+删文件），清后占用读回应为 0 */
     fun clearCache() {
+        // 清缓存不删正在播的集：删了播放器读缓存 span 出错停播
+        val keepKey = mediaKeyLoaded
         viewModelScope.launch {
-            cacheUsageBytes = withContext(Dispatchers.IO) { prefetchManager.clearCache() }
+            cacheUsageBytes = withContext(Dispatchers.IO) {
+                prefetchManager.clearCache(keepKey)
+            }
             prefetchStates.clear()
             downloadedStates.clear()
             manualDownloadKeys.clear()
@@ -4285,6 +4303,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 正在后台自动换源（内部防重入，播放页不显示候选行） */
     private var switchingSource = false
+    /** 播放失败延迟重试轮次（网络恢复自愈）：同集失败清零 */
+    private var failureRetryRounds = 0
+    private var failureRetryJob: Job? = null
     private var switchJob: Job? = null
     private var switchForKey: String? = null
     private val switchTriedSources = mutableSetOf<String>()
@@ -4384,6 +4405,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     introGuardKey = null
                     introGuardTargetSec = 0
                     introGuardResumeAttempts = 0
+                }
+                // 用户/耳机键暂停：守卫立即解除不顶起（原先通知栏
+                // 暂停在守卫窗内会被恢复一次）
+                !controller.playWhenReady &&
+                    io.github.aaa0820.audiobook.player.KeepPlaying
+                        .isUserPauseReason(controller.lastPlayWhenReadyReason) -> {
+                    introGuardKey = null
+                    introGuardTargetSec = 0
+                    introGuardResumeAttempts = 0
+                    PlaybackService.disarmIntroGuard()
+                    if (pendingVolumeRestoreSec > 0) {
+                        pendingVolumeRestoreSec = 0
+                        controller.setVolume(1f)
+                    }
                 }
                 introGuardShouldResume(
                     elapsedMs, controller.playWhenReady, introGuardResumeAttempts,
@@ -4570,6 +4605,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: history.firstOrNull {
                 it.bookKey == bookId || "${it.sourceKey}|${it.bookUrl}" == bookId
             }?.toBook()
+            // 书架/历史/缓存都找不到（换源后新 id 没落盘等）：凭队列
+            // 快照拼书认领，集号/位置先对齐服务，目录随后补拉；
+            // 原先直接 return，界面永远认旧集、ENDED 无人接管停死
+            ?: PlaybackQueueBridge.snapshot
+                ?.takeIf { it.bookId == bookId }
+                ?.let { snap ->
+                    if (playerChapters.isEmpty()) {
+                        playerChapters = snap.chapters.mapIndexed { i, c ->
+                            Chapter(i, c.title, c.durationSec)
+                        }
+                    }
+                    Book(
+                        id = bookId,
+                        title = snap.bookTitle,
+                        author = "",
+                        narrator = "",
+                        sourceName = "",
+                        category = "",
+                        chapterCount = maxOf(
+                            snap.knownTotal, snap.chapters.size,
+                        ),
+                        coverColor = 0xFF8A8A8AL,
+                        coverUrl = snap.coverUrl,
+                        intro = "",
+                        plays = "",
+                        rating = "",
+                        updated = "",
+                        sourceKey = bookId.substringBefore('|', ""),
+                        bookUrl = bookId.substringAfter('|', ""),
+                    )
+                }
             ?: return
         val book = if (found.id == bookId) {
             found
@@ -4707,7 +4773,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 服务凭队列快照兜底连播
         PlaybackQueueBridge.endedHandler = { mediaId ->
             if (mediaId != mediaKeyLoaded) {
-                false
+                // 界面状态与服务集对不上（认领失败/服务兜底连播后
+                // UI 还认旧集）：先强制认领再判，不直接回 false
+                // 让这集 ENDED 无人接管停死在集尾
+                if (!playerLoading && !advancing) {
+                    reconcileServicePlayback(force = true)
+                }
+                if (mediaId == mediaKeyLoaded) {
+                    if (!playerLoading && !advancing) {
+                        advanceToNext(fromOutro = false)
+                    }
+                    true
+                } else {
+                    false
+                }
             } else {
                 if (!playerLoading && !advancing) advanceToNext(fromOutro = false)
                 true
@@ -4843,6 +4922,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chapters: List<Chapter>? = null,
     ) {
         miniClosedByUser = false
+        failureRetryJob?.cancel()
         bookCache[book.id] = book
         if (childLockedNow()) {
             // 先停正在播的旧书并按旧书落盘，再切到点的书，
@@ -5115,7 +5195,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 延迟清，错误紧跟装载时标记还在
         viewModelScope.launch {
             delay(10_000)
-            if (mediaKeyLoaded == mediaKey(book.id, idx)) errorRetryKey = null
+            if (mediaKeyLoaded == mediaKey(book.id, idx)) {
+            errorRetryKey = null
+            failureRetryRounds = 0
+        }
         }
         player = player.copy(playing = true)
         playerLoading = false
@@ -5136,13 +5219,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 发布连播队列快照给播放服务：界面被系统清掉后服务凭它兜底连播
-     * 下一集（地址走预解析缓存）。起播成功/定时集数变化/跳头尾锁定
-     * 后调用，快照里的跳片头秒数与定时剩余保持最新。
+     * 下一集。起播成功/定时集数变化/跳头尾锁定后调用，快照里的
+     * 跳片头秒数与定时剩余保持最新。
+     *
+     * 同时注册服务兜底取址闭包（2026-12-29 日志：预取窗口只在界面
+     * 在时滚动，界面被清后服务连播几集耗尽预取、399 集 giveUp
+     * noAddress 停集尾）：闭包只捕获下面取出的局部独立对象
+     * （引擎/源/书/目录副本/预取管理器），绝不引用 VM 成员，
+     * VM 被清后仍可用；onCleared 不注销它，关胶囊随快照一并作废。
      */
     private fun publishQueueSnapshot() {
         val book = playerBook ?: return
         val key = mediaKeyLoaded ?: return
         if (playerChapters.isEmpty()) return
+        val source = sourceByKey(book.sourceKey)
+        val prefetchOff = pointsSaverApplies(source) ||
+            source?.prefetchAllowed == false
         PlaybackQueueBridge.publish(
             QueueSnapshot(
                 currentMediaId = key,
@@ -5155,8 +5247,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 quality = settings.audioQuality,
                 sleepLeft = player.sleepEpisodes,
                 startedAtMs = lastStartAtMs,
+                prefetchAllowed = !prefetchOff,
+                // 已知总集数：已加载是部分前缀时服务到末尾先拉
+                // 新目录确认，不误认真末尾停播
+                knownTotal = maxOf(book.chapterCount, playerChapters.size),
+                // 分钟定时截止时刻：界面被清服务看门狗到点停播
+                sleepDeadlineMs = if (player.sleepRemainSec > 0) {
+                    System.currentTimeMillis() +
+                        player.sleepRemainSec * 1_000L
+                } else {
+                    0L
+                },
             ),
         )
+        // 以下全取局部变量再进闭包：闭包内出现任何 VM 成员引用都会
+        // 把整个 VM 钉在桥上（界面被清也回收不掉），改这里先查捕获。
+        // 付费源后台真解析不走 countPaidCall（计数状态在 VM 里，
+        // 捕获它会钉 VM 且与新 VM 计数竞态）：这是实际播放集的取址、
+        // 与界面推进同口径扣分，只是今日计数少记后台集，诊断日志有痕
+        val eng = engine
+        val src = source
+        val bk = book
+        // var：已加载目录之外取址时拉新目录后替换，后续集直接用新目录
+        var chs = playerChapters.toList()
+        // 拉新目录确认末尾的口径与界面 refreshAtEnd 一致：免费源
+        // 一律可拉，付费源只在已知还有更多集时拉（不白扣积分）
+        val mayFetchDetail = !pointsSaverApplies(source) ||
+            book.chapterCount > chs.size
+        val pm = prefetchManager
+        val quality = settings.audioQuality
+        val ttlMs = if (pointsSaverApplies(source)) {
+            PointsSaver.PAID_ADDRESS_TTL_MS
+        } else {
+            PrefetchManager.ADDRESS_TTL_MS
+        }
+        PlaybackQueueBridge.addressResolver = if (src == null) {
+            null
+        } else {
+            { bookId, chapterIndex ->
+                if (bookId != bk.id) {
+                    null
+                } else {
+                    var chapter = chs.getOrNull(chapterIndex)
+                    if (chapter == null && mayFetchDetail) {
+                        // 部分前缀/旧缓存到末尾：拉完整目录确认有没有
+                        // 这集（新集发布/补全），有就更新闭包目录续播，
+                        // 没有才算真末尾。原先直接 null 服务 giveUp 停播。
+                        val detail = eng.details(src, bk)
+                        if (detail.chapters.isNotEmpty()) {
+                            chs = detail.chapters
+                            chapter = chs.getOrNull(chapterIndex)
+                        }
+                    }
+                    if (chapter == null) {
+                        null
+                    } else {
+                        pm.peekResolved(bookId, chapterIndex, ttlMs, quality)
+                            ?: run {
+                                val audio = eng.resolveAudio(
+                                    src, bk, chapter, quality,
+                                )
+                                ChapterAudio(
+                                    chapterIndex = chapterIndex,
+                                    url = audio.url,
+                                    headers = audio.headers,
+                                    durationSec = chapter.durationSec,
+                                    actualQuality = audio.actualQuality,
+                                ).also {
+                                    pm.storeResolved(
+                                        bookId, chapterIndex, it, quality,
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
     }
 
     /** 胶囊 ×：停止播放并关闭迷你播放器（进度已落盘，历史里可续播） */
@@ -5165,6 +5331,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 恢复逻辑必须先看到已关闭，否则胶囊关掉又弹回来闪烁
         miniClosedByUser = true
         restoredOnce = true
+        failureRetryJob?.cancel()
+        failureRetryRounds = 0
         cancelPendingIntroSeek()
         flushProgress()
         playJob?.cancel()
@@ -5187,6 +5355,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 后台直接换、不显示候选行（2026-12-26 用户指令）；
      * 换源成功只有短暂轻提示可撤销（回原源）。
      */
+    /**
+     * 播放失败延迟重试：自愈重试+自动换源都失败多半是网络/源站
+     * 暂时问题，原先直接报错停播等用户点。退避 15/30/60 秒自动
+     * 重试原集（清换源尝试记录可再换一轮），用户切集/关胶囊/
+     * 已恢复播放即取消；3 轮仍失败才停下报错。
+     */
+    private fun scheduleFailureRetry(errorText: String) {
+        val book = playerBook ?: return
+        val index = player.chapterIndex
+        if (failureRetryRounds >= 3) return
+        val delaySec = listOf(15L, 30L, 60L)[failureRetryRounds]
+        failureRetryRounds++
+        io.github.aaa0820.audiobook.player.DiagLog.log(
+            "failureRetry round=$failureRetryRounds delaySec=$delaySec idx=$index",
+        )
+        playerError = "$errorText，${delaySec}秒后自动重试"
+        failureRetryJob?.cancel()
+        failureRetryJob = viewModelScope.launch {
+            delay(delaySec * 1_000L)
+            if (playerBook?.id != book.id ||
+                player.chapterIndex != index || player.playing ||
+                playerLoading || switchingSource
+            ) return@launch
+            switchTriedSources.clear()
+            switchForKey = null
+            prefetchManager.invalidateResolved(
+                book.id, index, settings.audioQuality,
+            )
+            mediaKeyLoaded = null
+            playBook(
+                book, index, player.positionSec.toInt(),
+                playerChapters.toList().ifEmpty { null },
+            )
+        }
+    }
+
     private fun handlePlaybackFailure(errorText: String) {
         val book = playerBook
         if (book == null || switchingSource) {
@@ -5212,8 +5416,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sources.filter { it.enabled && !it.isRadio && it.key !in switchTriedSources },
         ) { it.paid }
         if (others.isEmpty()) {
-            playerError = errorText
             playerLoading = false
+            scheduleFailureRetry(errorText)
+            if (failureRetryRounds >= 3) playerError = errorText
             return
         }
         val original = switchOriginal ?: SwitchSnapshot(
@@ -5300,7 +5505,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     playing = false,
                 )
                 mediaKeyLoaded = null
-                playerError = errorText
+                scheduleFailureRetry(errorText)
+                if (failureRetryRounds >= 3) playerError = errorText
             }
         }
     }
@@ -5466,6 +5672,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pendingIntroSeekSec == 0 && pendingVolumeRestoreSec == 0) {
             controller.setVolume(1f)
         }
+        // 截止时刻同步给服务：界面被清分钟定时也到点停
+        publishQueueSnapshot()
     }
 
     /** 定时按集数：播完 N 集停（N=1 即播完本集）；与分钟定时互斥，0=关闭 */
@@ -5547,6 +5755,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     endRefreshKey = null
                     endedHandledKey = null
                     player = player.copy(playing = true)
+                } else if (attempts < 10 &&
+                    controller.playbackState == Player.STATE_ENDED
+                ) {
+                    // 3 次快重试仍失败多半网络/源站暂时问题：原先直接
+                    // 停播等用户点。30 秒一轮延迟重试（共 10 轮），
+                    // 网络恢复自动续播；用户切集/暂停后状态变了不顶起
+                    player = player.copy(playing = true)
+                    showSkipNotice("目录刷新失败，30秒后自动重试") {
+                        endRefreshKey = null
+                        endRefreshAttempts.remove(key)
+                        endedHandledKey = null
+                        advanceToNext(fromOutro = false)
+                    }
+                    viewModelScope.launch {
+                        delay(30_000)
+                        if (controller.playbackState ==
+                            Player.STATE_ENDED &&
+                            playerBook?.id == book.id && !advancing &&
+                            !playerLoading
+                        ) {
+                            endRefreshKey = null
+                            endedHandledKey = null
+                            advanceToNext(fromOutro = false)
+                        }
+                    }
                 } else {
                     if (controller.playbackState == Player.STATE_ENDED) {
                         player = player.copy(playing = false, sleepEpisodes = 0)
@@ -5687,7 +5920,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pendingListenedSec = 0
         ticksSinceFlush = 0
         val now = System.currentTimeMillis()
-        viewModelScope.launch(Dispatchers.IO) {
+        // 独立作用域：onCleared 里 flush 时 viewModelScope 已取消，
+        // 挂它上面断点落盘根本不执行、重启恢复旧进度
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
             flushMutex.lock()
             try {
             db.shelfDao().get(book.coverKey)?.let { existing ->
@@ -5745,6 +5980,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun tickLoop() {
         while (true) {
             delay(1000)
+            // MediaController 断开（服务进程重启等）：重连，否则
+            // resume/pause 全是空操作、状态同步停死像暂停
+            if (!controller.connected.value) controller.connect()
             // 服务还在播但 UI 没认领（重建/恢复顺序竞态）：每秒兜底认领一次
             if (mediaKeyLoaded == null) reconcileServicePlayback()
             // 服务已兜底连播到后面的集、UI 还认着旧集：tick 同步被

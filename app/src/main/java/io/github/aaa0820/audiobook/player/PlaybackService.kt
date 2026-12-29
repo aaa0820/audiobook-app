@@ -2,6 +2,8 @@ package io.github.aaa0820.audiobook.player
 
 import android.app.PendingIntent
 import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.content.Intent
@@ -40,6 +42,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import io.github.aaa0820.audiobook.R
 import io.github.aaa0820.audiobook.MainActivity
+import io.github.aaa0820.audiobook.data.PlaybackGuard
 import io.github.aaa0820.audiobook.data.SettingsStore
 import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.mediaNotificationText
@@ -82,6 +85,71 @@ class PlaybackService : MediaSessionService() {
     private var fallbackIntroPending: Pair<String, Int>? = null
     /** 服务自己的预解析缓存入口（与界面共用落盘 resolved-audio.json） */
     private val servicePrefetch by lazy { PrefetchManager(this) }
+
+    // ---- 防暂停意图看门狗（2026-12-29「不要再出现暂停」全链审计）----
+    /**
+     * 播放意图：用户点播放=true，用户自己暂停（界面/通知/耳机键）或
+     * 定时/夜间/儿童锁等配置停播=false。焦点丢失/拔耳机/系统抑制
+     * 等外部打停不改意图，看门狗据此恢复——界面被清时 VM tick 全死，
+     * 恢复只能靠服务侧。判定纯逻辑见 KeepPlaying。
+     */
+    @Volatile private var wantPlaying = false
+    @Volatile private var lastKnockReason = 0
+    @Volatile private var lastKnockAtMs = 0L
+    private val focusResumeAtMs = mutableListOf<Long>()
+    @Volatile private var lastBluetoothRemovedAtMs = 0L
+    @Volatile private var pausedByBluetooth = false
+    // 设置缓存（settings collect 实时更新）：拔耳机/蓝牙/夜间/儿童锁
+    @Volatile private var pauseOnHeadsetUnplug = true
+    @Volatile private var pauseOnBluetoothDisconnect = true
+    @Volatile private var autoPlayOnBluetooth = false
+    @Volatile private var nightPauseEnabled = false
+    @Volatile private var nightPauseMinute = 120
+    @Volatile private var childLockEnabled = false
+    @Volatile private var childLockStartMinute = 22 * 60 + 30
+    @Volatile private var childLockEndMinute = 7 * 60
+    @Volatile private var nightPauseFiredDate: String? = null
+    // 缓冲卡死/假播放/集尾停死看门狗计数
+    private var stallSec = 0
+    private var stallAttempts = 0
+    private var stallPosMs = -1L
+    private var stallBufferedMs = -1L
+    private var fakePlayingSec = 0
+    private var endedSinceMs = 0L
+    /** ENDED 无人接管的集（界面 handler 明确不接/兜底 giveUp 后） */
+    @Volatile private var endedUnhandledMediaId: String? = null
+    private var errorRecoveryJob: kotlinx.coroutines.Job? = null
+    private var watchdogRunning = false
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            if (removedDevices.any { it.isBluetoothAudio() }) {
+                lastBluetoothRemovedAtMs = System.currentTimeMillis()
+            }
+        }
+
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            // 连蓝牙自动播放原先只在 VM 注册，界面被清就不生效；
+            // 服务侧补：蓝牙断开打停的、或设置开着且意图在播的，接回续播
+            if (!addedDevices.any { it.isBluetoothAudio() }) return
+            if (!::player.isInitialized) return
+            if ((pausedByBluetooth || (autoPlayOnBluetooth && wantPlaying)) &&
+                !player.playWhenReady &&
+                player.playbackState != Player.STATE_ENDED &&
+                player.mediaItemCount > 0
+            ) {
+                pausedByBluetooth = false
+                wantPlaying = true
+                DiagLog.log("keepPlaying bluetoothReconnect resume")
+                player.play()
+            }
+        }
+    }
+
+    private fun AudioDeviceInfo.isBluetoothAudio(): Boolean =
+        type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+            type == AudioDeviceInfo.TYPE_BLE_SPEAKER
 
     /** 服务兜底跳片头推进：静音播等缓冲到落点再 seek，
      *  位置自然到落点直接恢复音量；500ms 轮询直到处理完 */
@@ -168,7 +236,41 @@ class PlaybackService : MediaSessionService() {
                         "state=${player.playbackState} guardLeft=" +
                         "${introGuardRemainingSec(introGuardUntilMs, System.currentTimeMillis())}s",
                 )
-                if (playWhenReady) return
+                if (playWhenReady) {
+                    wantPlaying = true
+                    pausedByBluetooth = false
+                    return
+                }
+                // 意图判定：用户自己暂停改意图，看门狗/守卫都不许顶起；
+                // 外部打停只记 reason+时刻，意图不变、看门狗恢复。
+                // 拔耳机/蓝牙按设置该停的（用户配置的意图）同样改意图停下，
+                // 设置关着却被 noisy 误伤的意图不变、立即恢复。
+                lastKnockReason = reason
+                lastKnockAtMs = System.currentTimeMillis()
+                val fromBluetooth =
+                    lastKnockAtMs - lastBluetoothRemovedAtMs < 3_000
+                when {
+                    KeepPlaying.isUserPauseReason(reason) -> {
+                        wantPlaying = false
+                        disarmIntroGuard()
+                        return
+                    }
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY &&
+                        !KeepPlaying.resumeImmediatelyAfterKnock(
+                            reason, fromBluetooth, pauseOnHeadsetUnplug,
+                            pauseOnBluetoothDisconnect, enhanced,
+                        ) -> {
+                        wantPlaying = false
+                        pausedByBluetooth = fromBluetooth
+                        disarmIntroGuard()
+                        DiagLog.log(
+                            "keepPlaying noisyPause bluetooth=$fromBluetooth",
+                        )
+                        return
+                    }
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM ->
+                        return
+                }
                 if (System.currentTimeMillis() >= introGuardUntilMs) return
                 // 位置已越过落点+5秒守卫已完成：isPlaying 事件只在落点
                 // 附近发一次，越过 +5 不再发，只靠它解除会让 90 秒窗内
@@ -196,6 +298,17 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    if (endedSinceMs == 0L) {
+                        endedSinceMs = System.currentTimeMillis()
+                    }
+                } else {
+                    endedSinceMs = 0L
+                    if (playbackState == Player.STATE_READY) {
+                        stallSec = 0
+                        stallAttempts = 0
+                    }
+                }
                 when (playbackState) {
                     // 服务先接 ENDED：界面在就交回界面 advance，
                     // 界面已被清掉就凭队列快照自己连播（见 handleEnded）
@@ -232,6 +345,18 @@ class PlaybackService : MediaSessionService() {
                     fallbackIntroPending = null
                     player.volume = 1f
                 }
+                DiagLog.log(
+                    "playerError code=${error.errorCode} " +
+                        "collector=${PlaybackQueueBridge.hasEndedCollector()} " +
+                        "want=$wantPlaying pos=${player.currentPosition / 1000}",
+                )
+                // 界面在：VM 自愈重试+自动换源接管，服务不抢。
+                // 界面已被清：原先无人处理、错误即停播到用户回来；
+                // 服务凭取址闭包同集重新取址重试（退避表），
+                // 还失败跳下一集续播，不停死在坏集上。
+                if (!PlaybackQueueBridge.hasEndedCollector() && wantPlaying) {
+                    serviceErrorRecovery()
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -257,7 +382,7 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        mediaSession = MediaSession.Builder(this, ChapterForwardingPlayer(player) { chapterJumpHandler })
+        mediaSession = MediaSession.Builder(this, ChapterForwardingPlayer(player) { chapterJumpHandler ?: { d -> serviceJump(d) } })
             .setSessionActivity(openApp)
             .setBitmapLoader(ArtworkBitmapLoader())
             .setCallback(SessionCallback())
@@ -277,14 +402,41 @@ class PlaybackService : MediaSessionService() {
                 loudnessProcessor.enabled = settings.volumeBalance
                 audioFxProcessor.presetId = settings.audioFxPreset
                 audioFxProcessor.strengthPercent = settings.audioFxStrength
-                // 同时听增强：拔耳机/蓝牙断开也不暂停
+                pauseOnHeadsetUnplug = settings.pauseOnHeadsetUnplug
+                pauseOnBluetoothDisconnect =
+                    settings.pauseOnBluetoothDisconnect
+                autoPlayOnBluetooth = settings.autoPlayOnBluetooth
+                nightPauseEnabled = settings.nightPauseEnabled
+                nightPauseMinute = PlaybackGuard.minuteOfDay(
+                    settings.nightPauseHour, settings.nightPauseMinute,
+                )
+                childLockEnabled = settings.childLockEnabled
+                childLockStartMinute = PlaybackGuard.minuteOfDay(
+                    settings.childLockStartHour, settings.childLockStartMinute,
+                )
+                childLockEndMinute = PlaybackGuard.minuteOfDay(
+                    settings.childLockEndHour, settings.childLockEndMinute,
+                )
+                // noisy 一个开关管有线+蓝牙两类：任一设置开着就先停，
+                // 停错的那类由意图看门狗按设备类型立即恢复（见 pwr 监听）；
+                // 两个都关/增强模式不暂停
                 player.setHandleAudioBecomingNoisy(
-                    settings.pauseOnHeadsetUnplug && !settings.simultaneousEnhanced,
+                    (settings.pauseOnHeadsetUnplug ||
+                        settings.pauseOnBluetoothDisconnect) &&
+                        !settings.simultaneousEnhanced,
                 )
                 applyAudioFocusMode(settings.simultaneousPlay, settings.simultaneousEnhanced)
                 PrefetchCache.setMaxCacheBytes(settings.cacheLimitMb * 1024L * 1024L)
             }
         }
+        scope.launch {
+            SettingsStore(this@PlaybackService).nightPauseFiredDate.collect {
+                nightPauseFiredDate = it
+            }
+        }
+        (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+            ?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+        startKeepPlayingWatchdog()
     }
 
     @Volatile private var bluetoothNextChapter: Boolean = true
@@ -292,6 +444,343 @@ class PlaybackService : MediaSessionService() {
     private var enhanced: Boolean = false
     private var focusRequest: AudioFocusRequest? = null
     private var pausedByFocusLoss: Boolean = false
+
+
+    /**
+     * 防暂停看门狗（每秒）：界面在不在都跑，VM tick 死了服务照样救。
+     * 救四类停死：①外部打停后意图还在却没恢复（焦点永不回来/
+     * noisy 误伤/系统抑制）；②假播放（READY/IDLE 不出声）；
+     * ③缓冲卡死分级自愈；④集尾 ENDED 无人接管停死。
+     * 同时执行分钟定时/夜间暂停/儿童锁的服务侧停播（原先只在
+     * VM tick，界面被清定时永不触发、播过头）。
+     * 用户自己暂停/配置停播已改意图，看门狗绝不顶起。
+     */
+    private fun startKeepPlayingWatchdog() {
+        if (watchdogRunning) return
+        watchdogRunning = true
+        mainHandler.post(object : Runnable {
+            override fun run() {
+                if (!watchdogRunning) return
+                runCatching { keepPlayingTick() }
+                    .onFailure {
+                        DiagLog.log("keepPlaying tickFailed ${it.message}")
+                    }
+                mainHandler.postDelayed(this, 1_000L)
+            }
+        })
+    }
+
+    private fun keepPlayingTick() {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return
+        val now = System.currentTimeMillis()
+        val snapshot = PlaybackQueueBridge.snapshot
+
+        // ---- 配置停播（服务侧）：分钟定时/夜间/儿童锁 ----
+        if (wantPlaying && player.playWhenReady) {
+            val deadline = snapshot?.sleepDeadlineMs ?: 0L
+            if (deadline > 0 && now >= deadline) {
+                wantPlaying = false
+                // 截止时刻消费掉，防每秒重复触发；VM 若在，它的
+                // 倒计时归零也会停一次，无害
+                if (snapshot != null) {
+                    PlaybackQueueBridge.publish(
+                        snapshot.copy(sleepDeadlineMs = 0L),
+                    )
+                }
+                DiagLog.log("keepPlaying sleepDeadline stop")
+                player.pause()
+                return
+            }
+            val nowTime = java.time.LocalTime.now()
+            val nowMinute = PlaybackGuard.minuteOfDay(
+                nowTime.hour, nowTime.minute,
+            )
+            if (childLockEnabled && PlaybackGuard.isChildLocked(
+                    nowMinute, childLockStartMinute, childLockEndMinute,
+                )
+            ) {
+                wantPlaying = false
+                DiagLog.log("keepPlaying childLock stop")
+                player.pause()
+                return
+            }
+            if (nightPauseEnabled &&
+                PlaybackGuard.isNightPauseMinute(nowMinute, nightPauseMinute)
+            ) {
+                val today = java.time.LocalDate.now().toString()
+                if (nightPauseFiredDate != today) {
+                    nightPauseFiredDate = today
+                    wantPlaying = false
+                    scope.launch {
+                        runCatching {
+                            SettingsStore(this@PlaybackService)
+                                .saveNightPauseFiredDate(today)
+                        }
+                    }
+                    DiagLog.log("keepPlaying nightPause stop")
+                    player.pause()
+                    return
+                }
+            }
+        }
+
+        // ---- 集尾停死：ENDED 无人接管满 8 秒补推进 ----
+        if (player.playbackState == Player.STATE_ENDED) {
+            fakePlayingSec = 0
+            stallSec = 0
+            if (!wantPlaying || transitioning ||
+                errorRecoveryJob?.isActive == true ||
+                fallbackJob?.isActive == true
+            ) return
+            val mediaId = player.currentMediaItem?.mediaId ?: return
+            if (endedSinceMs == 0L) endedSinceMs = now
+            if (now - endedSinceMs < 8_000) return
+            if (snapshot?.stopAfterThis == true) {
+                wantPlaying = false
+                DiagLog.log("keepPlaying ended sleepStop")
+                return
+            }
+            val canAdvance = snapshot != null &&
+                snapshot.currentMediaId == mediaId &&
+                (snapshot.hasNext || snapshot.mayHaveMoreBeyondLoaded)
+            when {
+                // 界面明确不接/兜底 giveUp 后停死：服务补推进
+                endedUnhandledMediaId == mediaId && canAdvance -> {
+                    endedUnhandledMediaId = null
+                    endedSinceMs = now
+                    DiagLog.log("keepPlaying endedUnhandled advance")
+                    beginTransition()
+                    fallbackAdvance(snapshot, mediaId)
+                }
+                // 界面不在且快照对得上却没推进（事件丢失等）：补推进
+                !PlaybackQueueBridge.hasEndedCollector() && canAdvance -> {
+                    endedSinceMs = now
+                    DiagLog.log("keepPlaying endedNoCollector advance")
+                    beginTransition()
+                    fallbackAdvance(snapshot, mediaId)
+                }
+                // 真末尾：意图收掉，不再每秒空转判定
+                snapshot != null && snapshot.currentMediaId == mediaId &&
+                    !snapshot.hasNext && !snapshot.mayHaveMoreBeyondLoaded -> {
+                    wantPlaying = false
+                    DiagLog.log("keepPlaying ended trueEnd")
+                }
+            }
+            return
+        }
+
+        if (!wantPlaying) {
+            fakePlayingSec = 0
+            stallSec = 0
+            stallAttempts = 0
+            return
+        }
+
+        // ---- 外部打停未恢复：意图还在、pwr 被打停 ----
+        if (!player.playWhenReady) {
+            fakePlayingSec = 0
+            val fromBluetooth = now - lastBluetoothRemovedAtMs < 3_000
+            val resumeNow = KeepPlaying.resumeImmediatelyAfterKnock(
+                lastKnockReason, fromBluetooth, pauseOnHeadsetUnplug,
+                pauseOnBluetoothDisconnect, enhanced,
+            ) || (
+                lastKnockReason ==
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
+                    KeepPlaying.focusResumeDue(
+                        lastKnockAtMs, now, focusResumeAtMs,
+                    )
+                ) || (
+                // 无记录的打停（服务重建/事件丢失）：停满 10 秒恢复
+                lastKnockReason == 0 && lastKnockAtMs > 0 &&
+                    now - lastKnockAtMs >= 10_000
+                )
+            if (resumeNow && !transitioning) {
+                if (lastKnockReason ==
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                ) {
+                    focusResumeAtMs.add(now)
+                    focusResumeAtMs.removeAll {
+                        now - it >= KeepPlaying.FOCUS_RESUME_WINDOW_MS
+                    }
+                }
+                DiagLog.log(
+                    "keepPlaying resumeKnock reason=$lastKnockReason " +
+                        "stoppedSec=${(now - lastKnockAtMs) / 1000}",
+                )
+                lastKnockReason = 0
+                player.play()
+            }
+            return
+        }
+
+        // ---- 假播放：pwr=true 却不出声（READY 被按住/IDLE 媒体丢）----
+        if (!player.isPlaying &&
+            player.playbackState != Player.STATE_BUFFERING
+        ) {
+            fakePlayingSec++
+            if (KeepPlaying.fakePlayingDue(fakePlayingSec)) {
+                fakePlayingSec = 0
+                DiagLog.log(
+                    "keepPlaying fakePlaying state=${player.playbackState}",
+                )
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                player.play()
+            }
+        } else {
+            fakePlayingSec = 0
+        }
+
+        // ---- 缓冲卡死：位置与缓冲都不前进才算卡死 ----
+        if (player.playbackState == Player.STATE_BUFFERING &&
+            !player.isPlaying
+        ) {
+            val pos = player.currentPosition
+            val buffered = player.bufferedPosition
+            if (pos == stallPosMs && buffered == stallBufferedMs) {
+                stallSec++
+            } else {
+                stallSec = 0
+                stallAttempts = 0
+                stallPosMs = pos
+                stallBufferedMs = buffered
+            }
+            when (KeepPlaying.stallAction(stallSec, stallAttempts)) {
+                KeepPlaying.StallAction.Wait -> Unit
+                KeepPlaying.StallAction.Resume -> {
+                    stallAttempts++
+                    DiagLog.log(
+                        "keepPlaying stall resume pos=${pos / 1000} " +
+                            "buffered=${buffered / 1000}",
+                    )
+                    player.play()
+                }
+                KeepPlaying.StallAction.Reload -> {
+                    stallAttempts++
+                    DiagLog.log(
+                        "keepPlaying stall reload pos=${pos / 1000} " +
+                            "buffered=${buffered / 1000}",
+                    )
+                    // 同媒体同位置重装重拉流，救连接半死；
+                    // 不 seek 到未缓冲位置之外，落点就是当前位置
+                    player.currentMediaItem?.let { item ->
+                        player.setMediaItem(item, pos)
+                        player.prepare()
+                        player.play()
+                    }
+                }
+                KeepPlaying.StallAction.Reresolve -> {
+                    stallAttempts++
+                    DiagLog.log(
+                        "keepPlaying stall reresolve pos=${pos / 1000} " +
+                            "buffered=${buffered / 1000}",
+                    )
+                    // 界面在也救：卡死无 error 事件，VM 侧只有 resume
+                    serviceErrorRecovery(allowCollector = true)
+                }
+            }
+        } else {
+            stallSec = 0
+            stallAttempts = 0
+            stallPosMs = -1L
+            stallBufferedMs = -1L
+        }
+    }
+
+    /**
+     * 服务侧错误/卡死恢复（界面没人接时）：同集失效旧地址、凭
+     * 取址闭包重新取址装载到出错位置，退避重试；全失败跳下一集
+     * 续播（坏集不停死整本书）。界面回来接管/用户暂停/切集即停。
+     */
+    private fun serviceErrorRecovery(allowCollector: Boolean = false) {
+        if (errorRecoveryJob?.isActive == true) return
+        val mediaId = player.currentMediaItem?.mediaId ?: return
+        val snapshot = PlaybackQueueBridge.snapshot
+        val parsed = parseServiceMediaKey(mediaId)
+        val bookId = snapshot?.takeIf { it.currentMediaId == mediaId }
+            ?.bookId ?: parsed?.first ?: return
+        val index = snapshot?.takeIf { it.currentMediaId == mediaId }
+            ?.chapterIndex ?: parsed?.second ?: return
+        val quality = snapshot?.quality
+            ?: io.github.aaa0820.audiobook.data.AudioQuality.Standard
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        val resolver = PlaybackQueueBridge.addressResolver ?: return
+        beginTransition()
+        errorRecoveryJob = scope.launch {
+            var recovered = false
+            for ((attempt, delaySec) in
+                KeepPlaying.ERROR_RETRY_DELAYS_SEC.withIndex()) {
+                if (attempt > 0) delay(delaySec * 1_000L)
+                if (!wantPlaying ||
+                    player.currentMediaItem?.mediaId != mediaId
+                ) break
+                // 界面已回来：VM 自愈/换源接管，服务不抢（缓冲卡死
+                // 无 error 事件时 allowCollector 例外，VM 救不了卡死）
+                if (!allowCollector &&
+                    PlaybackQueueBridge.hasEndedCollector()) break
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        servicePrefetch.invalidateResolved(
+                            bookId, index, quality, keepAudioCache = true,
+                        )
+                    }
+                }
+                val audio = runCatching {
+                    withContext(
+                        io.github.aaa0820.audiobook.source.JsPriority.High,
+                    ) { resolver(bookId, index) }
+                }.getOrNull()
+                DiagLog.log(
+                    "keepPlaying errorRecovery attempt=${attempt + 1} " +
+                        "idx=$index ok=${audio != null}",
+                )
+                if (audio == null) continue
+                if (!wantPlaying ||
+                    player.currentMediaItem?.mediaId != mediaId
+                ) break
+                PrefetchCache.registerHeaders(audio.url, audio.headers)
+                val title = snapshot?.chapters?.getOrNull(index)?.title
+                    ?: "第${index + 1}集"
+                player.setMediaItem(
+                    mediaItem(
+                        mediaId, audio.url, title,
+                        snapshot?.bookTitle ?: "", snapshot?.coverUrl,
+                        mediaId,
+                    ),
+                    posMs,
+                )
+                player.prepare()
+                player.play()
+                recovered = true
+                break
+            }
+            if (!recovered && wantPlaying &&
+                player.currentMediaItem?.mediaId == mediaId &&
+                (allowCollector ||
+                    !PlaybackQueueBridge.hasEndedCollector()) &&
+                snapshot != null && snapshot.currentMediaId == mediaId &&
+                (snapshot.hasNext || snapshot.mayHaveMoreBeyondLoaded) &&
+                !snapshot.stopAfterThis
+            ) {
+                // 同集救不回：跳下一集续播并留日志，不停死在坏集
+                DiagLog.log("keepPlaying errorRecovery skipNext idx=$index")
+                fallbackAdvance(snapshot, mediaId)
+            } else {
+                endTransition()
+            }
+        }
+    }
+
+    /** mediaId（bookId:idx[@quality]）解析，与 VM parseMediaKey 同口径 */
+    private fun parseServiceMediaKey(mediaId: String): Pair<String, Int>? {
+        val base = mediaId.substringBefore('@')
+        val sep = base.lastIndexOf(':')
+        if (sep <= 0) return null
+        val index = base.substring(sep + 1).toIntOrNull() ?: return null
+        if (index < 0) return null
+        return base.substring(0, sep) to index
+    }
 
     /**
      * 同时听：不让 ExoPlayer 独占焦点，自己以可混音方式申请；
@@ -303,7 +792,11 @@ class PlaybackService : MediaSessionService() {
         if (nextSimultaneous == simultaneous && simultaneousEnhanced == enhanced) return
         simultaneous = nextSimultaneous
         enhanced = simultaneousEnhanced
-        pausedByFocusLoss = false
+        // 切换模式时正被焦点打停：保留待恢复，申请到焦点/切回
+        // ExoPlayer 独占后立即续播，不因切开关停死
+        pausedByFocusLoss = wantPlaying && !player.playWhenReady &&
+            player.mediaItemCount > 0 &&
+            player.playbackState != Player.STATE_ENDED
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
         focusRequest = null
@@ -313,6 +806,10 @@ class PlaybackService : MediaSessionService() {
             .build()
         if (!simultaneous) {
             player.setAudioAttributes(attrs, true)
+            if (pausedByFocusLoss) {
+                pausedByFocusLoss = false
+                player.play()
+            }
             return
         }
         player.setAudioAttributes(attrs, false)
@@ -326,11 +823,22 @@ class PlaybackService : MediaSessionService() {
             )
             .setOnAudioFocusChangeListener { change ->
                 when (change) {
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                         if (player.isPlaying) {
                             pausedByFocusLoss = true
                             player.pause()
+                        }
+                    }
+                    // CAN_DUCK 是「可以压低音量继续播」，原先和暂时丢失
+                    // 一样暂停，同时听被通知音/导航播报一打就停；
+                    // 同时听本意一起出声，不暂停也不动音量
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> Unit
+                    AudioManager.AUDIOFOCUS_LOSS -> {
+                        // 暂时打断后升级为永久丢失：保留待恢复标记，
+                        // 焦点回来仍续播；原先标记被清/永不恢复停死。
+                        // 本来在播的按同时听不暂停，一起出声。
+                        if (pausedByFocusLoss) {
+                            DiagLog.log("keepPlaying focusLossAfterTransient")
                         }
                     }
                     AudioManager.AUDIOFOCUS_GAIN -> {
@@ -352,7 +860,7 @@ class PlaybackService : MediaSessionService() {
      * 界面还在（endedHandler 已注册）就交回界面 advance——目录末尾
      * 刷新、定时停、真末尾明示、换源全在界面侧，服务不抢；
      * 界面已被系统清掉没人接，服务凭队列快照自己解析下一集播
-     * （预解析/已缓冲地址，3 次重试），不再停在集尾。
+     * （预解析/已缓冲优先，miss 凭桥上闭包真走源解析，3 次重试），不再停在集尾。
      */
     private fun handleEnded() {
         val mediaId = player.currentMediaItem?.mediaId
@@ -392,15 +900,19 @@ class PlaybackService : MediaSessionService() {
         DiagLog.log(
             "serviceEnded id=$mediaId hasNext=${snapshot?.hasNext} collector=$hasCollector",
         )
-        if (snapshot?.hasNext == true || !hasCollector) beginTransition()
+        if (snapshot?.hasNext == true ||
+            snapshot?.mayHaveMoreBeyondLoaded == true || !hasCollector
+        ) beginTransition()
         if (hasCollector) {
-            // 界面在：无论接不接都不抢（返回 false=这集不归界面当前
-            // 状态管，多半是切集迟到事件，服务兜底反而会双推进）
+            // 界面在先交界面（目录刷新/定时/换源全套在界面侧）；
+            // 返回 false 多半是切集迟到事件不抢，但若播放器仍停在
+            // 这集 ENDED（界面认领失败/状态对不上），看门狗 8 秒后
+            // 补推进，不让它停死在集尾（防暂停审计）
             if (PlaybackQueueBridge.endedHandler?.invoke(mediaId!!) == true) {
                 lastAdvanceAtMs = now
+                endedUnhandledMediaId = null
             } else {
-                // 界面明确不接（切集迟到事件）：过渡立即解除，
-                // 不白占 30 秒前台+唤醒锁
+                endedUnhandledMediaId = mediaId
                 endTransition()
             }
             return
@@ -408,21 +920,32 @@ class PlaybackService : MediaSessionService() {
         fallbackAdvance(snapshot, mediaId!!)
     }
 
-    /** 界面没人接时的服务兜底连播：解析下一集地址（3 次重试）装载播放 */
+    /** 界面没人接时的服务兜底连播：下一集地址缓存优先、miss 真走源解析（3 次重试）装载播放 */
     private fun fallbackAdvance(snapshot: QueueSnapshot?, endedMediaId: String) {
         if (snapshot == null || snapshot.currentMediaId != endedMediaId ||
-            !snapshot.hasNext || snapshot.stopAfterThis
+            (!snapshot.hasNext && !snapshot.mayHaveMoreBeyondLoaded) ||
+            snapshot.stopAfterThis
         ) {
             DiagLog.log(
                 "serviceAdvance giveUp snapshot=${snapshot != null} " +
                     "hasNext=${snapshot?.hasNext} stopAfter=${snapshot?.stopAfterThis}",
             )
+            // 定时集数到/真末尾是配置停播：意图收掉看门狗不顶起；
+            // 快照对不上不收意图，看门狗集尾判定再处理
+            if (snapshot != null &&
+                snapshot.currentMediaId == endedMediaId
+            ) {
+                wantPlaying = false
+            }
             endTransition()
             return
         }
         lastAdvanceAtMs = System.currentTimeMillis()
         val next = snapshot.nextIndex
-        val chapter = snapshot.chapters[next]
+        // 已加载目录之外（部分前缀/旧缓存）：章节信息未知，
+        // 取址闭包拉新目录确认有这集才解析得到，标题先占位
+        val chapter = snapshot.chapters.getOrNull(next)
+            ?: ChapterLite("第${next + 1}集", 0)
         fallbackJob?.cancel()
         fallbackJob = scope.launch {
             var audio: ChapterAudio? = null
@@ -441,13 +964,73 @@ class PlaybackService : MediaSessionService() {
                     }.getOrNull()
                 }
                 if (audio != null) break
+                // 预取缓存 miss 不再干等重试同一空表（2026-12-29 日志
+                // 399 集 miss 三次 giveUp）：凭桥上取址闭包真走源解析，
+                // 这是实际要播的下一集、与界面推进同口径；High 优先级
+                // 不排在后台预取后面。解析成功已 storeResolved 落盘
+                val resolver = PlaybackQueueBridge.addressResolver
+                if (resolver != null) {
+                    audio = runCatching {
+                        withContext(
+                            io.github.aaa0820.audiobook.source.JsPriority.High,
+                        ) { resolver(snapshot.bookId, next) }
+                    }.getOrNull()
+                    DiagLog.log(
+                        "serviceAdvance resolveViaSource next=$next " +
+                            "ok=${audio != null}",
+                    )
+                    if (audio != null) break
+                }
                 DiagLog.log("serviceAdvance resolve miss attempt=$attempt next=$next")
                 if (attempt < 3) delay(1_500L * attempt)
             }
+            // 3 次约 4.5 秒就 giveUp 时网络抖一下就断播：退避拉长
+            // 继续真解析（约 50 秒覆盖切网/源站慢），用户暂停/切集即停
             if (audio == null) {
-                // 地址没预解析到（付费源/预缓冲关）：停在集尾，
-                // 重开 App 后界面认领+tick 兜底会接续推进
+                for (delayMs in KeepPlaying.ADVANCE_RETRY_DELAYS_MS) {
+                    delay(delayMs)
+                    if (!wantPlaying ||
+                        player.currentMediaItem?.mediaId != endedMediaId ||
+                        PlaybackQueueBridge.hasEndedCollector()
+                    ) break
+                    val resolver = PlaybackQueueBridge.addressResolver
+                        ?: break
+                    audio = runCatching {
+                        withContext(
+                            io.github.aaa0820.audiobook.source.JsPriority.High,
+                        ) { resolver(snapshot.bookId, next) }
+                    }.getOrNull()
+                    DiagLog.log(
+                        "serviceAdvance resolveRetry next=$next " +
+                            "ok=${audio != null}",
+                    )
+                    if (audio != null) break
+                }
+            }
+            if (audio == null) {
+                // 最后兜底：过期旧地址也试播——不少 CDN 直链寿命远超
+                // 10 分钟 TTL，试播成功就不断播；真失效播放报错停下，
+                // 与停在集尾同结果，不比 giveUp 更差
+                audio = withContext(Dispatchers.IO) {
+                    runCatching {
+                        servicePrefetch.peekResolved(
+                            snapshot.bookId, next,
+                            PrefetchManager.RESOLVED_DISK_MAX_AGE_MS,
+                            snapshot.quality,
+                        )
+                    }.getOrNull()
+                }
+                if (audio != null) {
+                    DiagLog.log("serviceAdvance staleAddress next=$next")
+                }
+            }
+            if (audio == null) {
+                // 源解析也拿不到：标记无人接管，看门狗过会儿再补推进
+                // （网络恢复/源恢复即续播），不一次性停死；
+                // 意图还在就不收，用户点暂停才停
                 DiagLog.log("serviceAdvance giveUp noAddress next=$next")
+                endedUnhandledMediaId = endedMediaId
+                endedSinceMs = System.currentTimeMillis()
                 endTransition()
                 return@launch
             }
@@ -495,20 +1078,51 @@ class PlaybackService : MediaSessionService() {
                 ),
             )
             DiagLog.log("serviceAdvance playing next=$next intro=$intro")
-            // 5 秒还没出声也 seek 兜底并恢复音量，不永久静音
-            if (intro > 0) {
-                delay(5_000)
-                val pending = fallbackIntroPending
-                if (pending != null && pending.first == nextMediaId &&
-                    player.currentMediaItem?.mediaId == nextMediaId
-                ) {
-                    fallbackIntroPending = null
-                    armIntroGuard(pending.second)
-                    player.seekTo(pending.second * 1000L)
-                    player.play()
-                    player.volume = 1f
+            // 滚动预解析后面两集地址：界面在时预取窗口每集前移，
+            // 界面没了服务推进后不补窗口、连播几集就耗尽（399 集
+            // giveUp 根因）。只预解析地址不下音频（不偷跑流量、
+            // 不与界面 DownloadManager 双实例抢缓存），Low 优先级
+            // 不抢当前集；付费省积分/prefetch=false 不提前取址，
+            // 定时剩余集数之外的不解析（播不到的不白取）
+            if (snapshot.prefetchAllowed) {
+                val resolver = PlaybackQueueBridge.addressResolver
+                val sleepLeftAfter = if (snapshot.sleepLeft > 0) {
+                    snapshot.sleepLeft - 1
+                } else {
+                    0
+                }
+                if (resolver != null) {
+                    scope.launch {
+                        // 让当前集先起播攒缓冲，与界面预取同口径晚 3 秒
+                        delay(PrefetchManager.PREFETCH_START_DELAY_MS)
+                        for (ahead in 1..2) {
+                            val idx = next + ahead
+                            if (idx !in snapshot.chapters.indices) break
+                            if (sleepLeftAfter in 1..ahead) break
+                            // 界面已回来：预取窗口归界面 schedule 管，
+                            // 服务不再重复取址堵 JS 队列；快照已作废/
+                            // 换书（关胶囊/切书）同样停，不白取址
+                            if (PlaybackQueueBridge.hasEndedCollector()) break
+                            if (PlaybackQueueBridge.snapshot?.bookId !=
+                                snapshot.bookId
+                            ) break
+                            val ok = runCatching {
+                                withContext(
+                                    io.github.aaa0820.audiobook.source
+                                        .JsPriority.Low,
+                                ) { resolver(snapshot.bookId, idx) }
+                            }.getOrNull() != null
+                            DiagLog.log(
+                                "serviceAdvance preResolve idx=$idx ok=$ok",
+                            )
+                        }
+                    }
                 }
             }
+            // 不做「5 秒没出声就 seek」兜底：seek 进未缓冲区间正是
+            // 374 集停在落点像暂停的元凶。静音继续播等缓冲追上，
+            // maybeFallbackIntroSeek 500ms 轮询到落点才 seek/恢复音量；
+            // 出错时 onPlayerError 恢复音量，不永久静音。
         }
     }
 
@@ -529,7 +1143,21 @@ class PlaybackService : MediaSessionService() {
         }
         transitionTimeoutJob?.cancel()
         transitionTimeoutJob = scope.launch {
-            delay(TRANSITION_TIMEOUT_MS)
+            // 解析退避拉长后 30 秒可能还没解析完：兜底/恢复任务
+            // 还在跑就续期保持前台，不让系统冻结解析断连播
+            while (true) {
+                delay(TRANSITION_TIMEOUT_MS)
+                if (fallbackJob?.isActive == true ||
+                    errorRecoveryJob?.isActive == true
+                ) {
+                    runCatching {
+                        transitionWakeLock?.acquire(TRANSITION_TIMEOUT_MS)
+                    }
+                    DiagLog.log("serviceAdvance transition extend")
+                    continue
+                }
+                break
+            }
             DiagLog.log("serviceAdvance transition timeout")
             endTransition()
         }
@@ -564,8 +1192,11 @@ class PlaybackService : MediaSessionService() {
         mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // 划掉任务时若没在播就停服务；在播则保留前台服务继续
-        if ((!player.playWhenReady && !transitioning) || player.mediaItemCount == 0) stopSelf()
+        // 划掉任务时没在播且意图已停才停服务；在播/过渡中保留；
+        // 被焦点打停但意图还在的也保留，看门狗恢复不被划掉杀掉
+        if (((!player.playWhenReady && !wantPlaying && !transitioning)) ||
+            player.mediaItemCount == 0
+        ) stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -575,6 +1206,12 @@ class PlaybackService : MediaSessionService() {
                 .abandonAudioFocusRequest(it)
         }
         fallbackJob?.cancel()
+        errorRecoveryJob?.cancel()
+        watchdogRunning = false
+        runCatching {
+            (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        }
         endTransition()
         mainHandler.removeCallbacksAndMessages(null)
         scope.cancel()
@@ -589,6 +1226,85 @@ class PlaybackService : MediaSessionService() {
         if (transitionEnder === endTransitionRef) transitionEnder = null
         mediaSession = null
         super.onDestroy()
+    }
+
+    /**
+     * 界面不在时通知/锁屏/耳机上下集：原先 handler 未注册直接吞掉，
+     * 后台按下一集没反应像停播。服务凭快照+取址闭包自己装载目标集，
+     * 跳片头/快照前移与兜底连播同口径；目标不存在（已是首/末集且
+     * 已知无更多）不动当前集。
+     */
+    private fun serviceJump(delta: Int) {
+        val snapshot = PlaybackQueueBridge.snapshot ?: return
+        val currentId = player.currentMediaItem?.mediaId ?: return
+        if (snapshot.currentMediaId != currentId) return
+        val target = snapshot.chapterIndex + delta
+        if (target < 0) return
+        if (target !in snapshot.chapters.indices &&
+            !(delta > 0 && target < snapshot.knownTotal)
+        ) return
+        val resolver = PlaybackQueueBridge.addressResolver ?: return
+        wantPlaying = true
+        beginTransition()
+        fallbackJob?.cancel()
+        fallbackJob = scope.launch {
+            val chapter = snapshot.chapters.getOrNull(target)
+                ?: ChapterLite("第${target + 1}集", 0)
+            var audio: ChapterAudio? = withContext(Dispatchers.IO) {
+                runCatching {
+                    servicePrefetch.peekResolved(
+                        snapshot.bookId, target,
+                        PrefetchManager.ADDRESS_TTL_MS, snapshot.quality,
+                    ) ?: servicePrefetch.cachedAudio(
+                        snapshot.bookId, target, snapshot.quality,
+                    )
+                }.getOrNull()
+            }
+            if (audio == null) {
+                audio = runCatching {
+                    withContext(
+                        io.github.aaa0820.audiobook.source.JsPriority.High,
+                    ) { resolver(snapshot.bookId, target) }
+                }.getOrNull()
+            }
+            DiagLog.log(
+                "keepPlaying serviceJump delta=$delta target=$target " +
+                    "ok=${audio != null}",
+            )
+            if (audio == null ||
+                player.currentMediaItem?.mediaId != currentId
+            ) {
+                endTransition()
+                return@launch
+            }
+            val targetId = PrefetchCache.cacheKey(
+                snapshot.bookId, target, snapshot.quality,
+            )
+            val intro = snapshot.introSec.takeIf {
+                it > 0 && (chapter.durationSec <= 0 ||
+                    it < chapter.durationSec - 10)
+            } ?: 0
+            PrefetchCache.registerHeaders(audio.url, audio.headers)
+            if (intro > 0) player.volume = 0f
+            player.setMediaItem(
+                mediaItem(
+                    targetId, audio.url, chapter.title,
+                    snapshot.bookTitle, snapshot.coverUrl, targetId,
+                ),
+                0L,
+            )
+            player.prepare()
+            player.play()
+            fallbackIntroPending =
+                if (intro > 0) targetId to intro else null
+            PlaybackQueueBridge.publish(
+                snapshot.copy(
+                    currentMediaId = targetId,
+                    chapterIndex = target,
+                    startedAtMs = System.currentTimeMillis(),
+                ),
+            )
+        }
     }
 
     private fun mediaButtonPreferences(): List<CommandButton> = listOf(
@@ -663,11 +1379,8 @@ class PlaybackService : MediaSessionService() {
                     SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
                 )
             }
-            val handler = chapterJumpHandler
-                ?: return Futures.immediateFuture(
-                    SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE),
-                )
-            handler(delta)
+            // 界面不在时服务凭快照自己跳集，通知/锁屏上下集不死键
+            (chapterJumpHandler ?: { d: Int -> serviceJump(d) })(delta)
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
@@ -691,8 +1404,8 @@ class PlaybackService : MediaSessionService() {
                     else -> 0
                 }
                 if (delta != 0) {
-                    // handler 未注册同样吞掉，不落默认 seek 本集末尾/重播
-                    chapterJumpHandler?.invoke(delta)
+                    // 界面不在服务自己跳，不落默认 seek 本集末尾/重播
+                    (chapterJumpHandler ?: { d: Int -> serviceJump(d) })(delta)
                     return true
                 }
             }

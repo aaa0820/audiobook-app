@@ -26,12 +26,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +146,69 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
 }
 
 /**
+ * 首页换源胶囊（2026-12-29 用户照漫读参考图「这样的」）：
+ * 左上角悬浮毛玻璃胶囊，照 Yomari .home-top-capsule 量：高 54dp、
+ * 内边距 5/6dp、白底 alpha 0.72 高透+白描边+柔影；左侧 44dp 主色
+ * 大圆（听书走砖红）内白四宫格，源名 16sp 半粗，下拉箭头 15dp 灰。
+ * 点开选择站源浮层直接换源；设置已移「我的」页，首页顶行只留这颗
+ * 胶囊，不再放设置齿轮防重复，也不再写「⇄ 换源」字样。
+ */
+@Composable
+private fun SourceSwitchCapsule(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.height(54.dp).widthIn(max = 300.dp)
+            .shadow(10.dp, RoundedCornerShape(999.dp), clip = false)
+            .clip(RoundedCornerShape(999.dp))
+            .background(Palette.Surface.copy(alpha = 0.72f))
+            .border(
+                1.dp,
+                if (Palette.isDark) Color.White.copy(alpha = 0.16f)
+                else Color.White.copy(alpha = 0.85f),
+                RoundedCornerShape(999.dp),
+            )
+            .clickable { onClick() }
+            .padding(start = 5.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 左侧主色大圆+白四宫格（照参考图实心小方块，手绘防图标形状对不上）
+        Box(
+            Modifier.size(44.dp)
+                .shadow(4.dp, CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(Palette.Accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(2) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        repeat(2) {
+                            Box(
+                                Modifier.size(8.dp)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(Palette.OnPrimary),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(11.dp))
+        Text(
+            label, color = Palette.Text, fontSize = 16.sp,
+            lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 190.dp),
+        )
+        Spacer(Modifier.width(7.dp))
+        Icon(
+            Icons.Rounded.KeyboardArrowDown, contentDescription = "切换站源",
+            tint = Palette.Muted, modifier = Modifier.size(15.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+    }
+}
+
+/**
  * 首页（2026-12-25 照用户发的 ts-agk 网页版听书截图复刻）：
  * 浅灰底+砖红强调；顶行左白色胶囊站源切换（当前源短名，点开「选择站源」弹窗直接换源，
  * 2026-12-25 用户照 ts-agk 弹窗图要求，插件管理入口在弹窗底部）、
@@ -219,47 +283,15 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
         contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 10.dp, bottom = UiTokens.BottomContentPadding),
     ) {
         item {
-            // 顶行：左站源胶囊（弹窗直接换源）、右设置钮（设置唯一入口）；搜索在底栏圆形钮
+            // 顶行只留换源胶囊（设置已移「我的」，搜索在底栏圆形钮）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // 左胶囊：当前源短名 ⇄（文字在前符号在后，用户指出反了），点开选择站源弹窗直接换源。
-                // 宽度与下方第一排「热门推荐」胶囊对齐（14dp 内边距×2+4字×12sp≈76dp），
-                // 字号与分类胶囊同为 12sp、内容居中，长源名时自适应变宽不截断
-                Row(
-                    Modifier.widthIn(min = 76.dp).height(34.dp).clip(RoundedCornerShape(999.dp))
-                        .background(Palette.Surface)
-                        .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
-                        .clickable { showSourceSheet = true }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        if (vm.sourcesLoaded) homeSourceShortName(source?.name) else "加载中",
-                        color = Palette.AccentText, fontSize = 12.sp, lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium, maxLines = 1,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Icons.Rounded.SwapHoriz, contentDescription = "切换站源",
-                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Spacer(Modifier.weight(1f)) // 搜索已移到底栏圆形钮（漫读样式），顶行不重复放搜索框
-                Spacer(Modifier.width(8.dp))
-                // 右设置钮：白胶囊与顶行同高，设置唯一入口
-                Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(999.dp))
-                        .background(Palette.Surface)
-                        .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
-                        .clickable { vm.screen = Screen.PlaybackSettings },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Settings, contentDescription = "设置",
-                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
-                    )
-                }
+                SourceSwitchCapsule(
+                    if (!vm.sourcesLoaded) {
+                        "加载中"
+                    } else {
+                        source?.name?.trim()?.ifEmpty { null } ?: "未添加源"
+                    },
+                ) { showSourceSheet = true }
             }
             Spacer(Modifier.height(16.dp))
             if (!vm.sourcesLoaded) {
@@ -450,7 +482,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 内置喜马首页（2026-12-28 用户定：首页喜马发现、其他源保留切换，源只播放）：
- * 顶行源胶囊显「喜马」点开切源、右设置；搜索在底栏圆形钮；分类胶囊两排横滑
+ * 顶行换源胶囊显「喜马拉雅」点开切源；设置在「我的」页，搜索在底栏圆形钮；分类胶囊两排横滑
  * （热门推荐/排行榜/男频女频/题材/频道，官网真分类）；登录后顶部
  * 「订阅更新」横滑（未听徽章真数据），未登录不显示不冒充；
  * 下方 3 列网格同源首页样式，点书走已装喜马源详情/播放。
@@ -484,41 +516,9 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues, onSour
         contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 10.dp, bottom = UiTokens.BottomContentPadding),
     ) {
         item {
+            // 顶行只留换源胶囊（设置已移「我的」，搜索在底栏圆形钮）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.widthIn(min = 76.dp).height(34.dp).clip(RoundedCornerShape(999.dp))
-                        .background(Palette.Surface)
-                        .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
-                        .clickable { onSourceSheet() }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        "喜马", color = Palette.AccentText, fontSize = 12.sp,
-                        lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        Icons.Rounded.SwapHoriz, contentDescription = "切换站源",
-                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Spacer(Modifier.weight(1f)) // 搜索已移到底栏圆形钮（漫读样式），顶行不重复放搜索框
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(999.dp))
-                        .background(Palette.Surface)
-                        .border(1.dp, Palette.HomeOutline, RoundedCornerShape(999.dp))
-                        .clickable { vm.screen = Screen.PlaybackSettings },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Settings, contentDescription = "设置",
-                        tint = Palette.AccentText, modifier = Modifier.size(16.dp),
-                    )
-                }
+                SourceSwitchCapsule("喜马拉雅") { onSourceSheet() }
             }
             Spacer(Modifier.height(14.dp))
             // 分类胶囊两排横滑（原版）：第一排热门推荐/排行榜/男频女频/题材，
@@ -723,7 +723,7 @@ private fun SourceSwitchSheet(
         ) {
             Column(
                 Modifier.align(Alignment.TopStart)
-                    .padding(top = 58.dp, start = 15.dp, bottom = 16.dp)
+                    .padding(top = 76.dp, start = 15.dp, bottom = 16.dp)
                     .fillMaxWidth(0.82f)
                     .widthIn(max = 330.dp)
                     .clip(RoundedCornerShape(16.dp))
