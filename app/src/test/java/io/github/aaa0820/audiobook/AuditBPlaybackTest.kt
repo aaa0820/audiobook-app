@@ -46,7 +46,7 @@ class AuditBPlaybackTest {
         assertEquals(1, registry.activeCount)
     }
 
-    @Test
+    @Test(timeout = 10_000)
     fun timeoutCancelsBlockedCallInsteadOfWaitingBudget() = runBlocking {
         val registry = ActiveCallRegistry()
         val call = newCall()

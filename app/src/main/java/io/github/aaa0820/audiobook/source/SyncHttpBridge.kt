@@ -13,13 +13,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 
 /**
@@ -366,44 +366,41 @@ class ActiveCallRegistry {
  * 带 HTTP 取消的入口超时：[block] 在单线程 dispatcher 上同步阻塞
  * 跑脚本时，普通 withTimeoutOrNull 取消不了阻塞中的 execute() 且
  * 要等它结束才返回。看门狗协程到点先 cancelAll 打断 socket，
- * block 抛错退出后 withTimeoutOrNull 才按超时返回 null；外部
- * 取消（用户离开页面）经 invokeOnCancellation 同样打断在途请求。
+ * block 抛错退出后按超时返回 null；外部
+ * 取消（用户离开页面）经 onCancelling 回调同样打断在途请求。
  */
 suspend fun <T> withTimeoutCancellingCalls(
     registry: ActiveCallRegistry,
     timeoutMs: Long,
     block: suspend () -> T,
 ): T? = coroutineScope {
-    val startedAtMs = System.currentTimeMillis()
+    val timedOut = AtomicBoolean(false)
     val deferred = async { block() }
-    deferred.invokeOnCompletion { cause ->
+    // onCancelling=true：取消一请求就打断在途 HTTP，不等 block
+    // 完成（默认 false 会和阻塞中的 execute 互等死锁）
+    deferred.invokeOnCompletion(onCancelling = true) { cause ->
         if (cause is kotlinx.coroutines.CancellationException) registry.cancelAll()
     }
+    // 看门狗做唯一计时器：同期限 withTimeoutOrNull 先到期进
+    // finally 取消看门狗，cancelAll 永远没机会执行
     val watchdog = launch {
         delay(timeoutMs)
+        timedOut.set(true)
         registry.cancelAll()
-    }
-    try {
-        withTimeoutOrNull(timeoutMs) { deferred.await() }
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (t: Throwable) {
-        // 竞态：看门狗取消 HTTP 后 block 抛 Canceled，可能抢在
-        // withTimeoutOrNull 到期前冒出来；已到预算就按超时返回
-        // null（调用方统一报超时），预算内真错误原样抛
-        if (registry.cancelled &&
-            System.currentTimeMillis() - startedAtMs >= timeoutMs - 50
-        ) {
-            null
-        } else {
-            throw t
-        }
-    } finally {
-        watchdog.cancel()
         deferred.cancel()
     }
+    try {
+        deferred.await()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        if (timedOut.get()) null else throw e
+    } catch (t: Throwable) {
+        // 看门狗取消后 block 抛的 Canceled 按超时返回，
+        // 预算内真错误原样抛
+        if (timedOut.get()) null else throw t
+    } finally {
+        watchdog.cancel()
+    }
 }
-
 /** 源请求响应体上限：大目录 JSON/HTML 页远小于此，超限视为异常站 */
 private const val MAX_BODY_BYTES = 32 * 1024 * 1024
 
