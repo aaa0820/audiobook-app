@@ -112,7 +112,7 @@ class StyleConsistencyTest {
     @Test
     fun homeIsTsAgkStyleWithoutCommercialBlocks() {
         // 2026-12-25 照 ts-agk 参考图：浅灰底灰强调/左站源胶囊/搜索框/右设置钮/
-        // 两排分类胶囊/灰竖条分区标题/三列紧凑封面网格+VIP免费徽章；商业元素不加
+        // 两排横滑分类胶囊/砖红竖条分区标题/三列紧凑封面网格+VIP免费徽章；商业元素不加
         val home = File(ui, "HomeShelf.kt").readText()
         assertTrue("浅灰底", home.contains("background(Palette.HomeBg)"))
         // 用户拍板「喜马挪左边，右边改设置」：左站源胶囊/中搜索/右设置钮，耳机等级钮去掉
@@ -241,7 +241,8 @@ class StyleConsistencyTest {
         // 统计卡已删（同上），每日目标入口随卡删除不另找地方塞
         assertFalse("我的页无每日目标卡", mine.contains("DAILY_GOAL_OPTIONS") ||
             mine.contains("dailyGoalMinutes = m"))
-        assertTrue("两排胶囊真分类拆分", home.contains("homeCategoryRows(categories)"))
+        assertTrue("分类胶囊真分类拆两排", home.contains("homeCategoryRows(categories)") &&
+            home.contains("HomeCategoryPillRow(") && !home.contains("HomeCategoryIconGrid"))
         assertTrue("砖红竖条分区标题", home.contains("HomeSectionHead("))
         assertTrue("封面网格照参考图比例", home.contains("aspectRatio(0.75f)"))
         assertFalse("首页单网格无排行榜分区", home.contains("HomeSectionBlock"))

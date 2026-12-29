@@ -45,9 +45,16 @@ class SecurityAuditTest {
 
     @Test fun manifestExportedSurfaceStaysMinimal() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
-        // 只有 MainActivity + 播放服务 exported（成就分享 FileProvider 已随死页面删除）
+        // 只有 MainActivity + 播放服务 exported；FileProvider 只为更新包
+        // 交系统安装器，必须 exported=false 且只暴露 cache/update/
         assertEquals(2, manifest.split("android:exported=\"true\"").size - 1)
-        assertFalse(manifest.contains("FileProvider"))
+        assertTrue(manifest.contains("androidx.core.content.FileProvider"))
+        assertTrue(manifest.contains("android:grantUriPermissions=\"true\""))
+        val paths = File("src/main/res/xml/file_paths.xml").readText()
+        assertTrue(paths.contains("cache-path"))
+        assertTrue(paths.contains("path=\"update/\""))
+        assertFalse(paths.contains("files-path"))
+        assertFalse(paths.contains("external"))
     }
 
     private fun zipWithBigEntry(bigName: String, bigBytes: Long): ByteArray {

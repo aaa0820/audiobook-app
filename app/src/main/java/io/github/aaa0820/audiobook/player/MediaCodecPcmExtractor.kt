@@ -4,8 +4,13 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.max
 
 /**
@@ -23,19 +28,53 @@ internal fun downsampledRate(sampleRate: Int): Int =
 
 class MediaCodecPcmExtractor : PcmExtractor {
 
+    /**
+     * 总超时含 setDataSource：原先 deadline 在 setDataSource 之后
+     * 才起算，站点连上不回数据时 native 调用无限阻塞，分析协程
+     * 与 IO 线程被永久占住（并行抽 6 段能占满）。抽取跑专用有界
+     * 线程池，超时调用方先返回 null；native 阻塞的线程等 socket
+     * 自己断（池有界，不拖垮 Dispatchers.IO），排队任务过期自弃。
+     */
     override suspend fun extract(
         url: String,
         headers: Map<String, String>,
         startSec: Int,
         durationSec: Int,
-    ): PcmClip? = runCatching { extractBlocking(url, headers, startSec, durationSec) }
-        .getOrNull()
+    ): PcmClip? {
+        val deadlineMs = System.currentTimeMillis() + TIMEOUT_MS
+        val future = extractExecutor.submit<PcmClip?> {
+            if (System.currentTimeMillis() > deadlineMs) {
+                null
+            } else {
+                runCatching {
+                    extractBlocking(url, headers, startSec, durationSec, deadlineMs)
+                }.getOrNull()
+            }
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                future.get(
+                    (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L),
+                    TimeUnit.MILLISECONDS,
+                )
+            } catch (e: TimeoutException) {
+                future.cancel(true)
+                null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                future.cancel(true)
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
 
     private fun extractBlocking(
         url: String,
         headers: Map<String, String>,
         startSec: Int,
         durationSec: Int,
+        deadlineMs: Long,
     ): PcmClip? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -72,7 +111,6 @@ class MediaCodecPcmExtractor : PcmExtractor {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            val deadlineMs = System.currentTimeMillis() + TIMEOUT_MS
             while (!outputDone && System.currentTimeMillis() < deadlineMs) {
                 if (!inputDone) {
                     val inIndex = codec.dequeueInputBuffer(10_000)
@@ -156,5 +194,10 @@ class MediaCodecPcmExtractor : PcmExtractor {
     private companion object {
         const val TARGET_SAMPLE_RATE = 8000
         const val TIMEOUT_MS = 90_000L
+
+        /** 专用抽取池：native 卡死只占这里，不占 Dispatchers.IO */
+        val extractExecutor = Executors.newFixedThreadPool(4) { r ->
+            Thread(r, "pcm-extract").apply { isDaemon = true }
+        }
     }
 }

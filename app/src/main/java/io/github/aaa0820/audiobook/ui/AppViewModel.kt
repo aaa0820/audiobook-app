@@ -67,6 +67,7 @@ import io.github.aaa0820.audiobook.data.startOfDayMs
 import io.github.aaa0820.audiobook.data.XIMALAYA_HOME_CATEGORIES
 import io.github.aaa0820.audiobook.data.ximalayaAlbumIdFromUrl
 import io.github.aaa0820.audiobook.data.ximalayaUidFromCookie
+import io.github.aaa0820.audiobook.data.COOKIE_SCOPE_XIMALAYA
 import io.github.aaa0820.audiobook.data.SourceData
 import io.github.aaa0820.audiobook.data.ShelfEntity
 import io.github.aaa0820.audiobook.data.SkipCacheEntity
@@ -107,6 +108,7 @@ import io.github.aaa0820.audiobook.source.DiscoverCategory
 import io.github.aaa0820.audiobook.source.InstalledSource
 import io.github.aaa0820.audiobook.source.JsPriority
 import io.github.aaa0820.audiobook.source.MusicFreeEngine
+import io.github.aaa0820.audiobook.source.guardedDns
 import io.github.aaa0820.audiobook.source.PluginFileKind
 import io.github.aaa0820.audiobook.source.RumiExtensions
 import io.github.aaa0820.audiobook.source.SubscriptionPlugin
@@ -138,6 +140,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalTime
@@ -495,7 +498,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 订阅页两分区滚动位置，进详情返回不回位（与首页同口径） */
     val subscribeUpdatesListState = LazyListState()
     val subscribeListState = LazyListState()
-    /** 首页分类胶囊两排横滑位置（源首页/喜马首页各两排+订阅更新横滑），进详情返回不回位 */
+    /** 首页两排分类胶囊+订阅更新横滑位置，进详情返回不回位 */
     val homeCatRow1Scroll = ScrollState(0)
     val homeCatRow2Scroll = ScrollState(0)
     val xmCatRow1Scroll = ScrollState(0)
@@ -646,6 +649,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** MusicFree 旧式 id（整段 JSON）存量迁移已处理过的旧 key，防 collect 反复迁 */
     private val mfLegacyMigrated = mutableSetOf<String>()
 
+    /** 迁移在途旧 key：成功才进 mfLegacyMigrated，失败清在途下轮 collect 重试 */
+    private val mfLegacyMigrating = mutableSetOf<String>()
+
     /**
      * MusicFree 书 id 已改稳定身份（sourceKey|mf:type:...）：存量书架/历史
      * 行 key 还是旧式 "$sourceKey|<整段JSON>" 时迁到新 id，否则新搜索结果
@@ -658,52 +664,75 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         historyRows: List<HistoryEntity>,
     ) {
         val shelfMoves = shelfRows.mapNotNull { row ->
-            if (row.key in mfLegacyMigrated) return@mapNotNull null
+            if (row.key in mfLegacyMigrated || row.key in mfLegacyMigrating) {
+                return@mapNotNull null
+            }
             if (row.key != "${row.sourceKey}|${row.bookUrl}") return@mapNotNull null
             val newKey = MusicFreeEngine.stableIdForStoredBook(row.toBook())
                 ?: return@mapNotNull null
             if (newKey == row.key) return@mapNotNull null
-            mfLegacyMigrated += row.key
             row to newKey
         }
         val historyMoves = historyRows.mapNotNull { row ->
-            if (row.key in mfLegacyMigrated) return@mapNotNull null
+            if (row.key in mfLegacyMigrated || row.key in mfLegacyMigrating) {
+                return@mapNotNull null
+            }
             if (row.bookKey != "${row.sourceKey}|${row.bookUrl}") return@mapNotNull null
             val newBookKey = MusicFreeEngine.stableIdForStoredBook(row.toBook())
                 ?: return@mapNotNull null
             if (newBookKey == row.bookKey) return@mapNotNull null
-            mfLegacyMigrated += row.key
             row to newBookKey
         }
         if (shelfMoves.isEmpty() && historyMoves.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            shelfMoves.forEach { (row, newKey) ->
-                val existing = db.shelfDao().get(newKey)
-                if (existing == null || row.updatedAt >= existing.updatedAt) {
-                    db.shelfDao().upsert(row.copy(key = newKey))
-                }
-                db.shelfDao().delete(row.key)
-            }
-            historyMoves.forEach { (row, newBookKey) ->
-                val newKey = "$newBookKey|${row.dayEpoch}"
-                val existing = db.historyDao().get(newKey)
-                if (existing == null || row.updatedAt >= existing.updatedAt) {
-                    db.historyDao().upsert(
-                        row.copy(key = newKey, bookKey = newBookKey),
-                    )
-                }
-                // 历史无按 key 删除的 DAO：用 deleteByBook 只删旧 bookKey 的行，
-                // 但同书多天行会一并删——故逐行迁移时先收集，见下
-            }
-            historyMoves.map { it.first.bookKey }.distinct().forEach { oldBookKey ->
-                // 旧 bookKey 全部天行已逐行迁走（或被新行合并），整组清掉旧身份
-                if (historyMoves.none {
-                        it.first.bookKey == oldBookKey &&
-                            it.second == oldBookKey
+        val moveKeys = shelfMoves.map { it.first.key } +
+            historyMoves.map { it.first.key }
+        mfLegacyMigrating += moveKeys
+        // 整批一个事务：中途失败整体回滚，不留迁一半的身份分叉；
+        // 成功才标记已迁，失败清在途标记、下轮 collect 自动重试
+        // （旧写法先标记再异步迁，失败永不重试且异常未捕获会崩）
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    db.withTransaction {
+                        shelfMoves.forEach { (row, newKey) ->
+                            val existing = db.shelfDao().get(newKey)
+                            if (existing == null || row.updatedAt >= existing.updatedAt) {
+                                db.shelfDao().upsert(row.copy(key = newKey))
+                            }
+                            db.shelfDao().delete(row.key)
+                        }
+                        historyMoves.forEach { (row, newBookKey) ->
+                            val newKey = "$newBookKey|${row.dayEpoch}"
+                            val existing = db.historyDao().get(newKey)
+                            if (existing == null || row.updatedAt >= existing.updatedAt) {
+                                db.historyDao().upsert(
+                                    row.copy(key = newKey, bookKey = newBookKey),
+                                )
+                            }
+                            // 历史无按 key 删除的 DAO：用 deleteByBook 只删旧 bookKey 的行，
+                            // 但同书多天行会一并删——故逐行迁移时先收集，见下
+                        }
+                        historyMoves.map { it.first.bookKey }.distinct().forEach { oldBookKey ->
+                            // 旧 bookKey 全部天行已逐行迁走（或被新行合并），整组清掉旧身份
+                            if (historyMoves.none {
+                                    it.first.bookKey == oldBookKey &&
+                                        it.second == oldBookKey
+                                }
+                            ) {
+                                db.historyDao().deleteByBook(oldBookKey)
+                            }
+                        }
                     }
-                ) {
-                    db.historyDao().deleteByBook(oldBookKey)
                 }
+                mfLegacyMigrated += moveKeys
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                io.github.aaa0820.audiobook.player.DiagLog.log(
+                    "mfLegacy migrate failed err=${t.message}",
+                )
+            } finally {
+                mfLegacyMigrating -= moveKeys.toSet()
             }
         }
     }
@@ -784,6 +813,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun refreshSubscribeUpdates(force: Boolean = false) {
         val current = ximalayaAccount
+        val gen = ximalayaSessionGen
         if (!current.loggedIn) {
             ximalayaUpdates.clear()
             return
@@ -808,6 +838,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     XimalayaApi.fetchSubscriptions(current.cookie, 1)
                 }
             }
+            // 退出/换账号后旧账号在途结果不许写回（busy/pending 已由
+            // logout 清、新会话可能已置位，这里不许动）
+            if (gen != ximalayaSessionGen) return@launch
             if (reused == null) {
                 ximalayaUpdatesBusy = false
                 if (force) toast("订阅更新拉取失败，检查网络或重新登录")
@@ -843,6 +876,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }.flatMap { it.await() }
             }
+            // 拉最新集期间退出/换账号：整批丢弃，不写回旧账号时间线
+            if (gen != ximalayaSessionGen) return@launch
             val fresh = episodes
                 .filter { it.publishedAt >= windowStart }
                 .sortedByDescending { it.publishedAt }
@@ -942,6 +977,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val uidFromCookie = ximalayaUidFromCookie(cookie)
         ximalayaBusy = true
         ximalayaMessage = "正在校验登录…"
+        val genAtStart = ximalayaSessionGen
         viewModelScope.launch {
             val profile = withContext(Dispatchers.IO) {
                 XimalayaApi.fetchProfile(cookie, uidFromCookie)
@@ -949,6 +985,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ?.takeIf { XimalayaApi.fetchCounts(cookie, it) != null }
                         ?.let { XimalayaAccount(uid = it) }
             }
+            // 校验期间已退出/换账号：旧校验结果不许把账号复活写回
+            if (genAtStart != ximalayaSessionGen) return@launch
             ximalayaBusy = false
             if (profile == null || profile.uid <= 0) {
                 ximalayaMessage = "登录校验没通过，再登录一次试试"
@@ -967,8 +1005,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         .expiresAt(System.currentTimeMillis() + 180L * 24 * 3600 * 1000)
                         .build()
                 }
-                SourceData.saveCookies(cookies)
-                SourceData.registerAudioCookieDomains(listOf(".ximalaya.com"))
+                SourceData.saveCookies(COOKIE_SCOPE_XIMALAYA, cookies)
+                SourceData.registerAudioCookieDomains(
+                    COOKIE_SCOPE_XIMALAYA, listOf(".ximalaya.com"),
+                )
             }
             ximalayaMessage = null
             toast("喜马拉雅登录成功")
@@ -1002,8 +1042,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     } ?: current.favoriteCount,
                 )
             }
+            if (gen != ximalayaSessionGen) return@launch
             ximalayaBusy = false
-            if (gen == ximalayaSessionGen && ximalayaAccount.uid == current.uid) {
+            if (ximalayaAccount.uid == current.uid) {
                 saveXimalaya(updated)
             }
         }
@@ -1029,13 +1070,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ximalayaFavsMaxPage = 0
         ximalayaSubCheckedAlbum = 0
         ximalayaSubBusyAlbum = null
+        // 忙碌态一并清：在途旧请求回来靠代次丢弃且不再动 busy，
+        // 这里不清会把新会话的刷新/分页永久堵死
+        ximalayaBusy = false
+        ximalayaUpdatesBusy = false
+        ximalayaUpdatesForcePending = false
         ximalayaUpdatesAt = 0
         xmHomeUpdatesAt = 0
         ximalayaMessage = null
         viewModelScope.launch { ximalayaStore.clear() }
         // 同步给喜马源的 Cookie 与 WebView 登录态一并清，
         // 否则源仍带旧账号、再进登录页会被旧 token 自动登回
-        runCatching { SourceData.clearCookiesFor(listOf("ximalaya.com")) }
+        runCatching {
+            SourceData.clearCookies(COOKIE_SCOPE_XIMALAYA, listOf("ximalaya.com"))
+        }
         runCatching {
             android.webkit.CookieManager.getInstance()
                 .removeAllCookies(null)
@@ -1060,10 +1108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 XimalayaApi.fetchSubscriptions(current.cookie, page)
             }
-            if (gen != ximalayaSessionGen) {
-                ximalayaBusy = false
-                return@launch
-            }
+            if (gen != ximalayaSessionGen) return@launch
             if (result == null) {
                 toast("订阅列表拉取失败，检查网络或重新登录")
             } else {
@@ -1091,10 +1136,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 XimalayaApi.fetchFavorites(current.cookie, page)
             }
-            if (gen != ximalayaSessionGen) {
-                ximalayaBusy = false
-                return@launch
-            }
+            if (gen != ximalayaSessionGen) return@launch
             if (result == null) {
                 toast("收藏列表拉取失败，检查网络或重新登录")
             } else {
@@ -1176,18 +1218,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshDetailSubscription(book: Book) {
         val albumId = ximalayaAlbumId(book) ?: return
         val current = ximalayaAccount
+        val gen = ximalayaSessionGen
         if (!current.loggedIn || ximalayaSubCheckedAlbum == albumId) return
         ximalayaSubCheckedAlbum = albumId
         viewModelScope.launch {
             var page = 1
+            var scanned = false
             while (page <= 20) {
                 val result = withContext(Dispatchers.IO) {
                     XimalayaApi.fetchSubscriptions(current.cookie, page)
-                } ?: break
+                }
+                // 退出/换账号后旧账号订阅页不许合并写回新会话列表
+                if (gen != ximalayaSessionGen) return@launch
+                if (result == null) break
+                scanned = true
                 val merged = mergeXimalayaSubscriptions(ximalayaSubscriptions, result.first)
                 ximalayaSubscriptions.clear(); ximalayaSubscriptions.addAll(merged)
                 if (result.first.any { it.albumId == albumId } || !result.second) break
                 page++
+            }
+            // 一页都没拉到（网络失败）：清已查标记，下次进详情可重试，
+            // 不许因失败永久跳过这本的订阅核对
+            if (!scanned && ximalayaSubCheckedAlbum == albumId) {
+                ximalayaSubCheckedAlbum = 0
             }
         }
     }
@@ -1203,10 +1256,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (ximalayaSubBusyAlbum != null || isXimalayaSubscribed(albumId)) return
         ximalayaSubBusyAlbum = albumId
+        val gen = ximalayaSessionGen
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 XimalayaApi.subscribe(current.cookie, albumId)
             }
+            // 退出/换账号后旧结果不写回订阅列表/账号计数（busy 已由
+            // logout 清、新会话可能已置位，不许动）
+            if (gen != ximalayaSessionGen) return@launch
             ximalayaSubBusyAlbum = null
             if (ok) {
                 ximalayaSubscriptions.removeAll { it.albumId == albumId }
@@ -1235,10 +1292,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val current = ximalayaAccount
         if (!current.loggedIn || ximalayaSubBusyAlbum != null) return
         ximalayaSubBusyAlbum = albumId
+        val gen = ximalayaSessionGen
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 XimalayaApi.unsubscribe(current.cookie, albumId)
             }
+            if (gen != ximalayaSessionGen) return@launch
             ximalayaSubBusyAlbum = null
             if (ok) {
                 ximalayaSubscriptions.removeAll { it.albumId == albumId }
@@ -1332,10 +1391,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var settings by mutableStateOf(PlaybackSettings())
         private set
 
-    /** 改设置统一入口：先更新界面状态，再落盘；缓存上限同步给 LRU 淘汰器 */
+    /**
+     * 设置读写锁：updateSettings 的读-改-写与 DataStore 回流 collect
+     * 共用，防并发改设置互相覆盖、旧落盘值回流顶掉新值。
+     * pending>0 表示有本地改动还没落盘确认，回流值先暂存不应用。
+     */
+    private val settingsLock = Any()
+    private var settingsPendingSaves = 0
+    private var settingsPendingLoaded: PlaybackSettings? = null
+
+    /**
+     * 改设置统一入口：先更新界面状态，再落盘；缓存上限同步给 LRU 淘汰器。
+     * 落盘走 SettingsStore.update(transform)：DataStore edit 内对最新
+     * 落盘值原子应用 transform（旧写法整表 snapshot 异步 save，快速连改
+     * 时旧 snapshot 可能后落盘覆盖新值；首次加载完成前改设置还会拿
+     * 默认值整表覆盖已存设置）。transform 须为纯函数（本地与落盘各
+     * 应用一次），现有调用全是 copy 式纯变换。
+     */
     fun updateSettings(transform: (PlaybackSettings) -> PlaybackSettings) {
-        val before = settings
-        settings = transform(settings)
+        var before = settings
+        synchronized(settingsLock) {
+            before = settings
+            settings = transform(settings)
+            settingsPendingSaves++
+        }
         if (before.pointsSaver != settings.pointsSaver) {
             // 省积分开关变化：首页自动/手动加载形态随之切换
             maybeReloadHomeForce()
@@ -1348,8 +1427,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playerBook?.let { ensureCoverEnhanced(it) }
         }
         PrefetchCache.setMaxCacheBytes(settings.cacheLimitMb * 1024L * 1024L)
-        val snapshot = settings
-        viewModelScope.launch { settingsStore.save(snapshot) }
+        viewModelScope.launch {
+            try {
+                settingsStore.update(transform)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                io.github.aaa0820.audiobook.player.DiagLog.log(
+                    "updateSettings save failed err=${t.message}",
+                )
+            } finally {
+                // 落盘确认后应用暂存的回流值（落盘真值）：首次加载前
+                // 改设置时本地是默认值+变换，靠它把已存字段补回来
+                val loaded = synchronized(settingsLock) {
+                    settingsPendingSaves--
+                    if (settingsPendingSaves <= 0) {
+                        settingsPendingSaves = 0
+                        settingsPendingLoaded.also { settingsPendingLoaded = null }
+                    } else {
+                        null
+                    }
+                }
+                if (loaded != null) applyLoadedSettings(loaded)
+            }
+        }
+    }
+
+    /** DataStore 回流值应用到界面状态（collect 与落盘确认共用） */
+    private fun applyLoadedSettings(loaded: PlaybackSettings) {
+        var saverChanged = false
+        synchronized(settingsLock) {
+            saverChanged = settings.pointsSaver != loaded.pointsSaver
+            settings = loaded
+        }
+        if (saverChanged) maybeReloadHomeForce()
+        PrefetchCache.setMaxCacheBytes(loaded.cacheLimitMb * 1024L * 1024L)
+        if (!settingsLoaded) {
+            // 首次加载：播放器倍速跟默认倍速；之后改其他设置不覆盖临时调速
+            settingsLoaded = true
+            player = player.copy(speed = loaded.defaultSpeed)
+        }
     }
 
     /** 当前集实际音质显示名（源回退后如实标，如 高清/源默认/缓存） */
@@ -1410,15 +1527,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             settingsStore.settings.collect { loaded ->
-                val saverChanged = settings.pointsSaver != loaded.pointsSaver
-                settings = loaded
-                if (saverChanged) maybeReloadHomeForce()
-                PrefetchCache.setMaxCacheBytes(loaded.cacheLimitMb * 1024L * 1024L)
-                if (!settingsLoaded) {
-                    // 首次加载：播放器倍速跟默认倍速；之后改其他设置不覆盖临时调速
-                    settingsLoaded = true
-                    player = player.copy(speed = loaded.defaultSpeed)
+                // 本地改动未落盘确认时回流的是旧值：先暂存不应用，
+                // 防快速连改时界面被旧值顶回去、后续 transform 基于旧值；
+                // 落盘确认后由 updateSettings 应用最新暂存值
+                val applyNow = synchronized(settingsLock) {
+                    if (settingsPendingSaves > 0) {
+                        settingsPendingLoaded = loaded
+                        false
+                    } else {
+                        true
+                    }
                 }
+                if (applyNow) applyLoadedSettings(loaded)
             }
         }
     }
@@ -1456,15 +1576,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (pointsCallsLoaded) return@collect
                 pointsCallsLoaded = true
                 val decoded = PointsCallCodec.decode(raw, LocalDate.now().toString())
+                var hadPreLoadCalls = false
+                var snapshot: Pair<String, Map<String, Int>> =
+                    pointsCallsDate to emptyMap()
                 synchronized(pointsCallsLock) {
                     // 落盘值加载完成前 HTTP 回调可能已记了几笔，
                     // 与落盘值相加合并，不整表覆盖丢计数
+                    hadPreLoadCalls = pointsCallsToday.isNotEmpty()
                     val merged = decoded.toMutableMap()
                     pointsCallsToday.forEach { (k, v) ->
                         merged[k] = (merged[k] ?: 0) + v
                     }
                     pointsCallsToday.clear()
                     pointsCallsToday.putAll(merged)
+                    snapshot = pointsCallsDate to pointsCallsToday.toMap()
+                }
+                // 加载前记的几笔此前没落盘（防覆盖已存计数），
+                // 合并后整表补落盘一次
+                if (hadPreLoadCalls) {
+                    settingsStore.savePointsCalls(
+                        PointsCallCodec.encode(snapshot.first, snapshot.second),
+                    )
                 }
             }
         }
@@ -1491,6 +1623,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pointsCallsToday[sourceKey] = (pointsCallsToday[sourceKey] ?: 0) + 1
         }
         viewModelScope.launch {
+            // 初始落盘值还没加载合并前不落盘：此时内存只有本次启动后
+            // 的几笔，整表写回会把已存计数覆盖丢掉；合并时统一补落盘
+            if (!pointsCallsLoaded) return@launch
             val (date, snapshot) = synchronized(pointsCallsLock) {
                 pointsCallsDate to pointsCallsToday.toMap()
             }
@@ -1767,6 +1902,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var updateApkUrl by mutableStateOf<String?>(null)
         private set
+    var downloadingUpdate by mutableStateOf(false)
+        private set
+    private var updateAvailable: UpdateCheck.Result.Available? = null
 
     fun checkForUpdate() {
         if (checkingUpdate) return
@@ -1774,17 +1912,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateMessage = "正在检查…"
         viewModelScope.launch {
             val result = UpdateCheck.check(appVersion)
-            updateApkUrl = (result as? UpdateCheck.Result.Available)?.apkUrl
+            updateAvailable = result as? UpdateCheck.Result.Available
+            updateApkUrl = updateAvailable?.apkUrl
             updateMessage = when (val r = result) {
                 is UpdateCheck.Result.NotConfigured ->
                     "更新源未配置（仓库建好后接 Release 检查）"
                 is UpdateCheck.Result.Latest -> "已是最新版本 ${r.currentVersion}"
                 is UpdateCheck.Result.Available ->
                     "有新版本 ${r.latestVersion}（当前 ${r.currentVersion}）" +
-                        (r.notes?.let { "：$it" } ?: "")
+                        (r.notes?.let { "：$it" } ?: "") +
+                        if (r.apkUrl == null) "（更新源缺少校验信息，暂不能下载）" else ""
                 is UpdateCheck.Result.Failed -> "检查失败：${r.message}"
             }
             checkingUpdate = false
+        }
+    }
+
+    /**
+     * 下载新版：App 内下载并校验 SHA-256/包名/版本/签名者（见
+     * UpdateCheck.downloadAndVerify），全过才交系统安装器；
+     * 不再把链接交浏览器下载（下完无从校验）。
+     */
+    fun downloadUpdate() {
+        val available = updateAvailable ?: return
+        if (downloadingUpdate) return
+        downloadingUpdate = true
+        updateMessage = "正在下载新版 ${available.latestVersion}…"
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            when (val r = UpdateCheck.downloadAndVerify(app, available)) {
+                is UpdateCheck.DownloadResult.Verified -> {
+                    updateMessage = "校验通过，正在打开安装…"
+                    runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            app, "${app.packageName}.fileprovider", r.file,
+                        )
+                        app.startActivity(
+                            Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(
+                                    uri,
+                                    "application/vnd.android.package-archive",
+                                )
+                                .addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                                ),
+                        )
+                    }.onFailure {
+                        updateMessage = "打开安装失败，允许本应用安装应用后重试"
+                    }
+                }
+                is UpdateCheck.DownloadResult.Failed -> updateMessage = r.message
+            }
+            downloadingUpdate = false
         }
     }
 
@@ -2316,6 +2496,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val pluginHttpClient by lazy {
         okhttp3.OkHttpClient.Builder()
+            // 内网阻断 DNS：订阅/插件链接不许打局域网（DNS 重绑定同样拦）；
+            // 明文 http 保留（现有订阅可能还是 http，用户未拍板禁明文）
+            .dns(guardedDns())
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -2944,12 +3127,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 先校验后落盘：校验失败不留 Cookie，UI 未登录但请求
             // 带登录态的口径矛盾（checkUrl 请求本身走 WebView Cookie）
             val nickname = withContext(Dispatchers.IO) {
-                SourceData.saveCookies(cookies)
+                SourceData.saveCookies(source.key, cookies)
                 checkSourceLogin(source)
             }
             sourceLoginBusy = false
             if (nickname == null && login.checkUrl != null) {
-                SourceData.clearCookiesFor(domains)
+                SourceData.clearCookies(source.key, domains)
                 SourceData.setAccount(source.key, null)
                 if (screen == Screen.SourceLogin) {
                     loginMessage = "登录校验没通过，再登录一次试试"
@@ -2958,7 +3141,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (source.module.extensions?.loginApplyTo?.contains("audio") == true) {
-                SourceData.registerAudioCookieDomains(domains)
+                SourceData.registerAudioCookieDomains(source.key, domains)
             }
             SourceData.setAccount(source.key, nickname ?: "")
             refreshSourceAccount(source)
@@ -2982,6 +3165,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val response = io.github.aaa0820.audiobook.source.SourceHttp.executeOptions(
                 source.module,
                 org.json.JSONObject().put("url", checkUrl),
+                sourceKey = source.key,
             )
             if (response.status >= 400) return null
             val json = org.json.JSONObject(response.body)
@@ -3011,7 +3195,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val domains = login?.cookieDomains?.ifEmpty {
             listOfNotNull(runCatching { java.net.URI(login.url).host }.getOrNull())
         } ?: emptyList()
-        SourceData.clearCookiesFor(domains)
+        SourceData.clearCookies(source.key, domains)
         SourceData.setAccount(source.key, null)
         // WebView 侧 Cookie 一并清，免得下次打开还是登录态
         val cookieManager = android.webkit.CookieManager.getInstance()
@@ -3437,6 +3621,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 订阅更新：登录后拉第一页订阅，未听在前；10 分钟内不重复拉 */
     fun refreshXmHomeUpdates(force: Boolean = false) {
         val current = ximalayaAccount
+        val gen = ximalayaSessionGen
         if (!current.loggedIn) {
             xmHomeUpdates.clear()
             return
@@ -3444,11 +3629,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && xmHomeUpdatesAt > 0 &&
             System.currentTimeMillis() - xmHomeUpdatesAt < HOME_CATEGORY_CACHE_MS
         ) return
-        xmHomeUpdatesAt = System.currentTimeMillis()
+        val startedAt = System.currentTimeMillis()
+        xmHomeUpdatesAt = startedAt
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 XimalayaApi.fetchSubscriptions(current.cookie, 1)
-            } ?: return@launch
+            }
+            // 退出/换账号后旧账号订阅不许写回首页更新/订阅列表
+            if (gen != ximalayaSessionGen) return@launch
+            if (result == null) {
+                // 拉取失败不占 10 分钟缓存窗：下次进首页可立即重试
+                // （只清自己这轮的时间戳，不动更新一轮的）
+                if (xmHomeUpdatesAt == startedAt) xmHomeUpdatesAt = 0
+                return@launch
+            }
             val sorted = result.first.sortedWith(
                 compareByDescending<XimalayaSubscription> { it.unreadNum > 0 }
                     .thenByDescending { it.lastUpdateAt },
@@ -3701,14 +3895,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var detailSwitchJob: Job? = null
     private var detailSwitchBookId: String? = null
 
-    /** 章节缓存（bookId -> 正序章节），播放/预缓冲/跳片头按此解析 */
-    private val chaptersCache = mutableMapOf<String, List<Chapter>>()
+    /**
+     * 章节缓存（bookId -> 正序章节），播放/预缓冲/跳片头按此解析。
+     * 主线程 openDetail/loadDetail 与 IO 线程 PrefetchManager/
+     * chapterAudioProvider/resolveChapterAudioInternal 并发读写，
+     * 普通 HashMap 并发写会损坏/迭代抛 ConcurrentModificationException，
+     * 四个缓存统一 ConcurrentHashMap（keys.removeAll 弱一致迭代安全）。
+     */
+    private val chaptersCache = ConcurrentHashMap<String, List<Chapter>>()
 
     /** 源声明倒序标记缓存（bookId -> desc）：只决定详情初始展示方向，缓存命中也不丢 */
-    private val detailDescCache = mutableMapOf<String, Boolean>()
-    private val chaptersCacheAt = mutableMapOf<String, Long>()
+    private val detailDescCache = ConcurrentHashMap<String, Boolean>()
+    private val chaptersCacheAt = ConcurrentHashMap<String, Long>()
     /** 书目缓存（bookId -> Book），各列表出现过的书都登记 */
-    private val bookCache = mutableMapOf<String, Book>()
+    private val bookCache = ConcurrentHashMap<String, Book>()
 
     /** 目录落盘缓存：重启/隔天再进同书先显缓存，不再干等源多页抓章 */
     private val detailDiskCache by lazy {
@@ -3809,17 +4009,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 分析先走；延迟期间点新集会被 cancelCoverEnhanceForPlayback
         // 取消，起播后 startChapter 重新触发。取址慢时 playerLoading
         // 一直真，借搜不会在起播中途插进来抢 JS 队列。
+        // 等待有界：playerLoading 若因异常路径长期不清，旧写法
+        // while(playerLoading) delay 无限转、job 登记永不释放，
+        // 这本书的封面增强再也触发不了。最多等 2 分钟放弃本轮，
+        // 登记释放后下次进播放页/起播可重触发；换书立即退出。
+        var waitedMs = 0L
         while (true) {
-            while (playerLoading) delay(500)
+            while (playerLoading) {
+                if (playerBook?.coverKey != book.coverKey) return
+                if (waitedMs >= 120_000L) return
+                delay(500)
+                waitedMs += 500
+            }
             delay(COVER_ENHANCE_DELAY_MS)
+            waitedMs += COVER_ENHANCE_DELAY_MS
             if (!playerLoading) break
+            if (waitedMs >= 120_000L) return
         }
         currentCoroutineContext().ensureActive()
         // 已换书/关播放器：旧书不抢队列，新书 ensure 自会跑，
         // 回旧书进播放页 LaunchedEffect 重触发
         if (playerBook?.coverKey != book.coverKey) return
         // 探原图（升大图后）真实尺寸：够大直接负缓存，不借不超分
-        val upgradedUrl = upgradeCoverUrl(book.coverUrl!!)
+        // （coverUrl 入口已判非空，这里仍安全取，不用 !! 赌调用方）
+        val coverUrl = book.coverUrl?.takeIf { it.isNotBlank() } ?: return
+        val upgradedUrl = upgradeCoverUrl(coverUrl)
         val originalBytes = fetchCoverBytes(book, upgradedUrl)
         // 同步 HTTP 打不断，取消后到这里立即停，不写负缓存毒化 7 天
         currentCoroutineContext().ensureActive()
@@ -3903,7 +4117,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             for (candidate in results) {
                 currentCoroutineContext().ensureActive()
                 if (!CoverBorrowRules.isBorrowCandidate(book, candidate)) continue
-                val url = upgradeCoverUrl(candidate.coverUrl!!)
+                val candidateCover = candidate.coverUrl
+                    ?.takeIf { it.isNotBlank() } ?: continue
+                val url = upgradeCoverUrl(candidateCover)
                 val size = probeCoverSize(candidate, url) ?: continue
                 val score = CoverBorrowRules.borrowScore(
                     book, candidate, size.first, size.second,
@@ -4061,6 +4277,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Detail
         if (cachedChapters != null) {
             detailJob?.cancel()
+            // 旧 loadDetail 的等待句柄作废：其 invokeOnCompletion 会
+            // completeExceptionally 唤醒已捕获它的点播走 fallback，
+            // 这里摘掉引用防后续误等已取消的旧目录
+            detailCompletion = null
             detailChapters = cachedChapters
             detailDescOrder = detailDescCache[book.id] ?: false
             if (playerBook?.id == book.id && playerChapters.size < cachedChapters.size) {
@@ -4185,9 +4405,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }.mapNotNull { it.await() }
             }
-            // 搜索期间用户已离开/换了书：迟到结果不串页
+            // 搜索期间用户已离开/换了书：迟到结果不串页，
+            // 也不许把新书正在跑的换源搜索转圈关掉
             if (detailBook?.id != book.id) {
-                detailSwitchLoading = false
+                if (detailSwitchBookId == book.id) detailSwitchLoading = false
                 return@launch
             }
             detailSwitchCandidates = found
@@ -4214,19 +4435,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .filter { it.bookKey == original.id || it.bookKey == original.coverKey }
             .maxByOrNull { it.updatedAt }
         val isCurrent = playerBook?.id == original.id
-        val resumeIndex = when {
+        var resumeIndex = when {
             isCurrent -> player.chapterIndex
             shelfItem != null -> shelfItem.chapterIndex
             histItem != null -> histItem.chapterIndex
             else -> 0
         }
-        val resumePos = when {
+        var resumePos = when {
             isCurrent -> player.positionSec.toInt()
             shelfItem != null -> shelfItem.positionSec
             histItem != null -> histItem.positionSec
             else -> 0
         }
-        val resumeTitle = detailChapters.getOrNull(resumeIndex)?.title
+        var resumeTitle = detailChapters.getOrNull(resumeIndex)?.title
             ?: shelfItem?.chapterTitle?.takeIf { it.isNotEmpty() }
             ?: histItem?.chapterTitle ?: ""
         val originalCount = detailChapters.size.takeIf { it > 0 }
@@ -4245,13 +4466,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?: resumeIndex.coerceIn(0, chapters.lastIndex)
                 Result.success(Triple(fullBook, chapters, desc) to matched)
             } catch (e: kotlinx.coroutines.CancellationException) {
+                // 被取消（切书/新一轮换源）：只清自己这轮的忙碌标记
+                if (detailSwitchingKey == candidate.sourceKey) {
+                    detailSwitchingKey = null
+                }
                 throw e
             } catch (t: Throwable) {
                 Result.failure(t)
             }
-            detailSwitchingKey = null
+            // 只清自己这轮的标记：迟到结果不许把新书/新一轮的防重入关掉
+            if (detailSwitchingKey == candidate.sourceKey) {
+                detailSwitchingKey = null
+            }
             if (detailBook?.id != original.id) return@launch
-            result.onSuccess { (detail, matched) ->
+            result.onSuccess { (detail, matched0) ->
+                var matched = matched0
+                // 拉目录期间进度可能已推进（连播下一集/拖动/断点落盘）：
+                // 以此刻真实进度重新对位，不拿发起时的旧集号/秒数
+                // 覆盖迁移与续播，防进度被换源拉回去
+                val freshIndex: Int?
+                val freshPos: Int?
+                val freshTitle: String?
+                if (isCurrent && playerBook?.id == original.id) {
+                    freshIndex = player.chapterIndex
+                    freshPos = player.positionSec.toInt()
+                    freshTitle = playerChapters.getOrNull(freshIndex)?.title
+                        ?: detailChapters.getOrNull(freshIndex)?.title
+                } else {
+                    val freshShelf = shelf.firstOrNull {
+                        it.key == original.id || it.key == original.coverKey
+                    }
+                    val freshHist = history
+                        .filter {
+                            it.bookKey == original.id ||
+                                it.bookKey == original.coverKey
+                        }
+                        .maxByOrNull { it.updatedAt }
+                    freshIndex = freshShelf?.chapterIndex
+                        ?: freshHist?.chapterIndex
+                    freshPos = freshShelf?.positionSec
+                        ?: freshHist?.positionSec
+                    freshTitle = freshShelf?.chapterTitle
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: freshHist?.chapterTitle
+                }
+                if (freshIndex != null && freshPos != null &&
+                    (freshIndex != resumeIndex || freshPos != resumePos)
+                ) {
+                    resumeIndex = freshIndex
+                    resumePos = freshPos
+                    if (!freshTitle.isNullOrEmpty()) resumeTitle = freshTitle
+                    matched = matchChapterIndex(
+                        chapters, resumeTitle, resumeIndex, originalCount,
+                    ).takeIf { it >= 0 }
+                        ?: resumeIndex.coerceIn(0, chapters.lastIndex)
+                }
                 val (fullBook, chapters, desc) = detail
                 // 只换音频来源不换封面（同自动换源口径），源名显示新源
                 val switched = keepOriginalDisplay(original, fullBook)
@@ -4338,43 +4607,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val shelfSnapshot = shelf.toList()
         val historySnapshot = history.toList()
         viewModelScope.launch(Dispatchers.IO) {
-            flushMutex.lock()
-            try {
-                db.withTransaction {
-                    val nowMs = System.currentTimeMillis()
-                    // 内存快照可能落后刚落盘的 flush：书架各 key 与
-                    // 历史今日各 key 再从 DB 取最新，DB 版优先
-                    val shelfRows = (
-                        identityKeys.mapNotNull { db.shelfDao().get(it) } +
-                            shelfSnapshot.filter { it.key in identityKeys }
-                        ).distinctBy { it.key }
-                    val today = LocalDate.now().toEpochDay()
-                    val historyRows = (
-                        identityKeys.mapNotNull { db.historyDao().get("$it|$today") } +
-                            historySnapshot.filter { it.bookKey in identityKeys }
-                        ).distinctBy { it.key }
-                    mergedShelfRowForSwitch(
-                        shelfRows, identityKeys, switched, chapters.size,
-                        matchedIndex, chapter.title, chapter.durationSec,
-                        positionSec, nowMs,
-                    )?.let { merged ->
-                        identityKeys.filter { it != switched.coverKey }
-                            .forEach { db.shelfDao().delete(it) }
-                        db.shelfDao().upsert(merged)
+            // DB 事务内失败整体回滚（不留半迁）；但界面/播放已切新源，
+            // 强行回滚 UI 会打断已起播的新源，故失败退避重试整批迁移，
+            // 仍失败明确提示（旧写法异常未捕获直接崩、身份永久分叉）
+            var attempt = 0
+            while (true) {
+                try {
+                    flushMutex.lock()
+                    try {
+                        db.withTransaction {
+                            val nowMs = System.currentTimeMillis()
+                            // 内存快照可能落后刚落盘的 flush：书架各 key 与
+                            // 历史今日各 key 再从 DB 取最新，DB 版优先
+                            val shelfRows = (
+                                identityKeys.mapNotNull { db.shelfDao().get(it) } +
+                                    shelfSnapshot.filter { it.key in identityKeys }
+                                ).distinctBy { it.key }
+                            val today = LocalDate.now().toEpochDay()
+                            val historyRows = (
+                                identityKeys.mapNotNull { db.historyDao().get("$it|$today") } +
+                                    historySnapshot.filter { it.bookKey in identityKeys }
+                                ).distinctBy { it.key }
+                            mergedShelfRowForSwitch(
+                                shelfRows, identityKeys, switched, chapters.size,
+                                matchedIndex, chapter.title, chapter.durationSec,
+                                positionSec, nowMs,
+                            )?.let { merged ->
+                                identityKeys.filter { it != switched.coverKey }
+                                    .forEach { db.shelfDao().delete(it) }
+                                db.shelfDao().upsert(merged)
+                            }
+                            val mergedHistory = mergedHistoryRowsForSwitch(
+                                historyRows, identityKeys, switched, chapters.size,
+                                matchedIndex, chapter.title, chapter.durationSec,
+                                positionSec, nowMs,
+                            )
+                            if (mergedHistory.isNotEmpty()) {
+                                identityKeys.filter { it != switched.coverKey }
+                                    .forEach { db.historyDao().deleteByBook(it) }
+                                mergedHistory.forEach { db.historyDao().upsert(it) }
+                            }
+                        }
+                    } finally {
+                        flushMutex.unlock()
                     }
-                    val mergedHistory = mergedHistoryRowsForSwitch(
-                        historyRows, identityKeys, switched, chapters.size,
-                        matchedIndex, chapter.title, chapter.durationSec,
-                        positionSec, nowMs,
+                    break
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    attempt++
+                    io.github.aaa0820.audiobook.player.DiagLog.log(
+                        "migrateSwitchIdentity failed attempt=$attempt err=${t.message}",
                     )
-                    if (mergedHistory.isNotEmpty()) {
-                        identityKeys.filter { it != switched.coverKey }
-                            .forEach { db.historyDao().deleteByBook(it) }
-                        mergedHistory.forEach { db.historyDao().upsert(it) }
+                    if (attempt >= 3) {
+                        withContext(Dispatchers.Main) {
+                            toast("换源进度迁移失败，书架/历史可能还停在旧源")
+                        }
+                        break
                     }
+                    delay(1_000L * attempt)
                 }
-            } finally {
-                flushMutex.unlock()
             }
         }
     }
@@ -4388,11 +4680,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailChapters = emptyList()
         val completion = CompletableDeferred<Triple<Book, List<Chapter>, Boolean>>()
         detailCompletion = completion
-        detailJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             // 落盘缓存先显：重启/隔天再进同书，目录秒出不等源抓章；
             // 过期且免费源后台低优先级静默刷新，付费源不自动刷新扣分
             if (!forceNetwork) {
                 val disk = withContext(Dispatchers.IO) { detailDiskCache.load(book.id) }
+                if (disk != null && detailBook?.id != book.id) {
+                    // 已切到别的书：不再白拉网络，等待者立即走 fallback
+                    completion.completeExceptionally(
+                        IllegalStateException("详情已切换"),
+                    )
+                    return@launch
+                }
                 if (disk != null && detailBook?.id == book.id) {
                     detailBook = disk.book
                     detailChapters = disk.chapters
@@ -4423,7 +4722,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             // 部分目录先显（详情头+首批集），补全后整表替换；
                             // 回调在源线程，切主线程改状态，且只增不减防乱序覆盖
                             viewModelScope.launch(Dispatchers.Main) {
-                                if (detailBook?.id == book.id && detailLoading &&
+                                // 只认本轮 loadDetail 的部分目录：已取消的
+                                // 旧轮迟到回调不许写进新一轮同书详情
+                                if (detailCompletion === completion &&
+                                    detailBook?.id == book.id && detailLoading &&
                                     chapters.size > detailChapters.size
                                 ) {
                                     detailBook = fullBook
@@ -4441,7 +4743,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 Result.failure(t)
             }
             if (detailBook?.id != book.id) {
-                detailLoading = false
+                // 等待者必须被唤醒走 fallback，不许永久 await；
+                // loading 只在本轮仍是当前轮时清，防把新书的转圈关掉
+                completion.completeExceptionally(
+                    IllegalStateException("详情已切换"),
+                )
+                if (detailCompletion === completion) {
+                    detailLoading = false
+                    detailPartialLoading = false
+                }
                 return@launch
             }
             result.onSuccess { (fullBook, chapters, desc) ->
@@ -4460,8 +4770,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 detailError = friendlyError(it)
                 completion.completeExceptionally(it)
             }
-            detailLoading = false
-            detailPartialLoading = false
+            if (detailCompletion === completion) {
+                detailLoading = false
+                detailPartialLoading = false
+            }
+        }
+        detailJob = job
+        // 兜底：detailJob 被切书/点播/返回取消时 completion 永不
+        // complete，pending.await() 的点播/取址会永久挂起。job 无论
+        // 怎么结束，未 complete 的一律异常完成唤醒等待者走 fallback；
+        // 本轮仍是当前轮时顺带清 loading，不留转圈死页。
+        job.invokeOnCompletion { cause ->
+            if (!completion.isCompleted) {
+                completion.completeExceptionally(
+                    cause?.takeIf {
+                        it !is kotlinx.coroutines.CancellationException
+                    } ?: IllegalStateException("详情加载已取消"),
+                )
+            }
+            if (detailCompletion === completion) {
+                detailLoading = false
+                detailPartialLoading = false
+            }
         }
     }
 
@@ -4474,9 +4804,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         detailRefreshJob = viewModelScope.launch {
             delay(DETAIL_REFRESH_DELAY_MS)
             if (detailBook?.id != book.id || screen != Screen.Detail) return@launch
-            val result = runCatching {
-                fetchDetail(book, forceNetwork = true, priority = JsPriority.Low)
+            val result = try {
+                Result.success(
+                    fetchDetail(book, forceNetwork = true, priority = JsPriority.Low),
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
             }
+            // 刷新期间被取消（切书/点播）：迟到结果不写详情/播放列表
+            currentCoroutineContext().ensureActive()
             result.onSuccess { (fullBook, chapters, desc) ->
                 if (detailBook?.id == book.id && screen == Screen.Detail) {
                     detailBook = fullBook
@@ -4590,6 +4928,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
             normalize(detail)
         }
+        // 调用方已取消（切书/点播取消详情加载）：迟到目录不写缓存/
+        // 落盘，防旧轮结果覆盖新一轮同书目录与时间戳
+        currentCoroutineContext().ensureActive()
         bookCache[fullBook.id] = fullBook
         detailDescCache[fullBook.id] = desc
         // 残缺目录不进完整缓存/落盘：否则被当完整永不刷新、集数错误
@@ -4617,9 +4958,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 delay(DETAIL_REFRESH_DELAY_MS)
-                val (fullBook, chapters, desc) = runCatching {
+                val (fullBook, chapters, desc) = try {
                     fetchDetail(book, forceNetwork = true, priority = JsPriority.Low)
-                }.getOrNull() ?: return@launch
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    return@launch
+                }
+                currentCoroutineContext().ensureActive()
                 if (chapters.isEmpty()) return@launch
                 if (playerBook?.id == book.id && playerChapters.size < chapters.size) {
                     playerChapters = chapters
@@ -4938,6 +5284,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var endedHandledKey: String? = null
     /** 已在列表末尾刷新过目录的集 key：同集只刷新一次，仍末尾就真停 */
     private var endRefreshKey: String? = null
+    /** 末尾目录刷新 30 秒延迟重试 job（只留一轮，防匿名 delay 叠加重复推进） */
+    private var endRefreshRetryJob: Job? = null
     /** 末尾刷新失败重试计数（key=bookId:chapterIndex）：拉目录失败/超时
      *  不算确认末尾，清标记让 tick 兜底重试，封顶 3 次防死循环刷源 */
     private val endRefreshAttempts = mutableMapOf<String, Int>()
@@ -5621,10 +5969,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 延迟清，错误紧跟装载时标记还在
         viewModelScope.launch {
             delay(60_000)
-            if (mediaKeyLoaded == mediaKey(book.id, idx) && controller.isPlaying) {
-            errorRetryKey = null
-            failureRetryRounds = 0
-        }
+            // 只认本轮起播：期间切集又切回同集时旧计时不许清掉
+            // 新一轮的失败重试计数
+            if (generation == playGeneration &&
+                mediaKeyLoaded == mediaKey(book.id, idx) && controller.isPlaying
+            ) {
+                errorRetryKey = null
+                failureRetryRounds = 0
+            }
         }
         player = player.copy(playing = true)
         playerLoading = false
@@ -5684,6 +6036,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     0L
                 },
+                // 服务端断点落盘字段：界面被清后服务凭它写 shelf/history
+                shelfKey = book.coverKey,
+                sourceKey = book.sourceKey,
+                bookUrl = book.bookUrl,
+                urlAsIs = book.urlAsIs,
+                author = book.author,
+                narrator = book.narrator,
+                sourceName = book.sourceName,
+                coverColor = book.coverColor,
             ),
         )
         // 以下全取局部变量再进闭包：闭包内出现任何 VM 成员引用都会
@@ -6188,7 +6549,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         endedHandledKey = null
                         advanceToNext(fromOutro = false)
                     }
-                    viewModelScope.launch {
+                    endRefreshRetryJob?.cancel()
+                    endRefreshRetryJob = viewModelScope.launch {
                         delay(30_000)
                         if (controller.playbackState ==
                             Player.STATE_ENDED &&
@@ -6635,16 +6997,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = skipDetection
         return if (settings.autoSkipIntro && d != null &&
             skipBookId == playerBook?.id &&
-            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.introSec != null
-        ) d.userIntroSec ?: d.introSec else settings.skipIntroSec
+            d.introUsable
+        ) d.userIntroSec ?: d.introSec!! else settings.skipIntroSec
     }
 
     fun effectiveOutroSec(): Int {
         val d = skipDetection
         return if (settings.autoSkipOutro && d != null &&
             skipBookId == playerBook?.id &&
-            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.outroSec != null
-        ) d.userOutroSec ?: d.outroSec else settings.skipOutroSec
+            d.outroUsable
+        ) d.userOutroSec ?: d.outroSec!! else settings.skipOutroSec
     }
 
     /** 按书取生效片尾秒数（起播时 playerBook 可能还没切到本书，不能走 effectiveOutroSec） */
@@ -6652,8 +7014,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = skipDetection
         return if (settings.autoSkipOutro && d != null &&
             skipBookId == bookId &&
-            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.outroSec != null
-        ) d.userOutroSec ?: d.outroSec else settings.skipOutroSec
+            d.outroUsable
+        ) d.userOutroSec ?: d.outroSec!! else settings.skipOutroSec
     }
 
     /**
@@ -6666,10 +7028,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = skipDetection
         if (settings.autoSkipIntro && book != null && d != null &&
             skipBookId == book.id &&
-            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.introSec != null
+            d.introUsable
         ) {
             val updated = d.copy(
-                userIntroSec = adjustedSkipSec(d.userIntroSec ?: d.introSec, delta),
+                userIntroSec = adjustedSkipSec(d.userIntroSec ?: d.introSec!!, delta),
             )
             skipDetection = updated
             persistSkipDetection(book.id, updated)
@@ -6685,10 +7047,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = skipDetection
         if (settings.autoSkipOutro && book != null && d != null &&
             skipBookId == book.id &&
-            d.confidence >= CommonSegmentFinder.MIN_CONFIDENCE && d.outroSec != null
+            d.outroUsable
         ) {
             val updated = d.copy(
-                userOutroSec = adjustedSkipSec(d.userOutroSec ?: d.outroSec, delta),
+                userOutroSec = adjustedSkipSec(d.userOutroSec ?: d.outroSec!!, delta),
             )
             skipDetection = updated
             persistSkipDetection(book.id, updated)
@@ -6708,7 +7070,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         bookKey = bookId,
                         introSec = result.introSec,
                         outroSec = result.outroSec,
-                        confidence = result.confidence,
+                        confidence = result.persistConfidence,
                         episodesUsed = result.episodesUsed,
                         sourceChapterIndex = result.sourceChapterIndex,
                         analyzedAt = System.currentTimeMillis(),

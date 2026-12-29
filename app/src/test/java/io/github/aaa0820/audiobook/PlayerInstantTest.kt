@@ -287,7 +287,9 @@ class PlaybackSpeedTest {
             .substringBefore("private fun applyEnhancedCover")
         assertTrue(runCover.indexOf("applyEnhancedCover(cached)") <
             runCover.indexOf("delay(COVER_ENHANCE_DELAY_MS)"))
-        assertTrue(runCover.contains("while (playerLoading) delay(500)"))
+        // 等起播有界（2 分钟放弃本轮释放登记），不再无限 while delay
+        assertTrue(runCover.contains("while (playerLoading) {"))
+        assertTrue(runCover.contains("waitedMs >= 120_000L"))
         // 点集/上下集/startChapter 入口都取消借搜，起播后补触发
         assertTrue(vm.contains("cancelCoverEnhanceForPlayback()"))
         assertTrue(vm.split("cancelCoverEnhanceForPlayback()").size - 1 >= 4)

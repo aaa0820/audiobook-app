@@ -39,6 +39,7 @@ data class SegmentResult(
 data class SkipDetection(
     val introSec: Int?,
     val outroSec: Int?,
+    /** 总体置信（展示/落盘兼容）：有分段置信时为两者较大者 */
     val confidence: Float,
     val episodesUsed: Int,
     /** 识别所依据的起始集序号（缓存失效判断用） */
@@ -47,10 +48,26 @@ data class SkipDetection(
      *  后台复验只更新识别值、不覆盖微调值 */
     val userIntroSec: Int? = null,
     val userOutroSec: Int? = null,
+    /**
+     * 片头/片尾各自置信：原先 confidence=min(intro,outro) 一份共用，
+     * 片尾弱识别会连带把可信片头判不可用（反之亦然）。空=旧缓存
+     * 只有总体置信，两段回退用 [confidence]。
+     */
+    val introConfidence: Float? = null,
+    val outroConfidence: Float? = null,
 ) {
-    val usable: Boolean
-        get() = confidence >= CommonSegmentFinder.MIN_CONFIDENCE &&
-            (introSec != null || outroSec != null)
+    val introUsable: Boolean
+        get() = introSec != null &&
+            (introConfidence ?: confidence) >= CommonSegmentFinder.MIN_CONFIDENCE
+    val outroUsable: Boolean
+        get() = outroSec != null &&
+            (outroConfidence ?: confidence) >= CommonSegmentFinder.MIN_CONFIDENCE
+    val usable: Boolean get() = introUsable || outroUsable
+
+    /** 落盘用保守置信：旧缓存格式只有一列，存两段较小者不虚报 */
+    val persistConfidence: Float
+        get() = listOfNotNull(introConfidence, outroConfidence)
+            .minOrNull() ?: confidence
 }
 
 /** 跳头尾秒数上限：手动 chips 与 −1/+1 微调共用同一钳制 */

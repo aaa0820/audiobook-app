@@ -35,6 +35,7 @@ internal object SourceErrorText {
         val msg = (e.message ?: "").lowercase()
         return when {
             "明文" in msg -> "站点跳到不安全连接，已拦截"
+            msg == "canceled" || "cancelled" in msg -> "请求已取消"
             "内网" in msg -> "不允许连接内网地址"
             "过大" in msg -> "站点返回数据过大"
             e is UnknownHostException ||

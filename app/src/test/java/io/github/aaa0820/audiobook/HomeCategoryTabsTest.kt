@@ -7,7 +7,8 @@ import java.io.File
 
 /**
  * 首页单网格（2026-12-25 用户长截图定版）：顶部源胶囊+搜索+设置，
- * 分类胶囊横滑（热门推荐=源默认分类），下方单个三列长网格连续滚动分页，
+ * 两排横滑分类胶囊（2026-12-29 用户「保持原来的」撤图标格恢复，热门推荐=源默认分类），
+ * 下方单个三列长网格连续滚动分页，
  * 不再小编精选/排行榜等重复分区，分类切换真过滤分页。
  */
 class HomeCategoryTabsTest {
@@ -32,18 +33,20 @@ class HomeCategoryTabsTest {
         val root = File("src/main/java/io/github/aaa0820/audiobook")
         val home = File(root, "ui/HomeShelf.kt").readText()
         val vm = File(root, "ui/AppViewModel.kt").readText()
-        // 顶行（源胶囊）之后紧跟分类胶囊，热门推荐胶囊回默认分类；
+        // 顶行（源胶囊）之后紧跟两排横滑分类胶囊，热门推荐胶囊回默认分类；
         // 搜索已移到底栏圆形钮，首页不再有搜索框（2026-12-29 漫读式底栏）
         val sourceIdx = home.indexOf("Icons.Rounded.KeyboardArrowDown")
-        val tabIdx = home.indexOf("HomeCategoryPill(\"热门推荐\"")
+        val tabIdx = home.indexOf("HomeCatEntry(\"热门推荐\"")
         assert(!home.contains("SearchCapsule")) { "首页不应再有顶部搜索框" }
         assert(sourceIdx in 0 until tabIdx) { "分类胶囊应在顶行下方" }
         assert(home.contains("vm.selectHomeAll()")) { "热门推荐应回默认分类" }
-        assert(home.contains("vm.selectHomeCategory(cat)")) { "点胶囊应真过滤" }
-        assert(home.contains("homeCategoryRows(categories)")) { "胶囊应由真分类拆分" }
-        // 默认分类只以热门推荐出现一次，不与推荐胶囊重复
-        assert(home.contains("channelCats.filter { it.id != defaultId }"))
-        assert(home.contains("genreCats.filter { it.id != defaultId }"))
+        assert(home.contains("vm.selectHomeCategory(cat)")) { "点分类胶囊应真过滤" }
+        assert(home.contains("homeCategoryRows(categories)")) { "分类胶囊应由真分类拆两排" }
+        assert(home.contains("HomeCategoryPillRow(")) { "两排横滑分类胶囊应恢复" }
+        assert(home.contains("vm.homeCatRow1Scroll") && home.contains("vm.homeCatRow2Scroll")) { "源首页胶囊横滑位置应存 VM" }
+        assert(!home.contains("HomeCategoryIconGrid")) { "分类图标格已撤" }
+        // 默认分类只以热门推荐出现一次，不与推荐格重复
+        assert(home.contains("channelCats.filter { it.id != defaultId }") && home.contains("genreCats.filter { it.id != defaultId }"))
         // 单网格标题 + 分页加载，不再分区渲染/查看全部
         assert(home.contains("if (vm.homeOnDefaultCategory) \"热门推荐\""))
         assert(home.contains("vm.loadMoreHome()")) { "长网格应滚到底分页" }
@@ -71,9 +74,9 @@ class HomeCategoryTabsTest {
         assert(vm.contains("resetHomeRevealRows(\"src|"))
         assert(vm.contains("resetHomeRevealRows(\"xm|"))
         assert(vm.contains("resetSourceHomeRevealRows()"))
-        // 分类胶囊横滑位置同样存 VM，返回不回位
-        assert(home.contains("vm.homeCatRow1Scroll"))
-        assert(home.contains("vm.xmCatRow1Scroll"))
+        // 分类胶囊两排+订阅更新横滑位置存 VM，返回不回位
+        assert(home.contains("vm.xmUpdatesScroll"))
+        assert(vm.contains("homeCatRow1Scroll") && vm.contains("xmCatRow1Scroll")) { "分类胶囊横滑状态应存 VM" }
         assert(!home.contains("rememberScrollState()")) { "首页横滑不应再本地 remember" }
     }
 }

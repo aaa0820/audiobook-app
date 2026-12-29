@@ -4,6 +4,7 @@ import io.github.aaa0820.audiobook.data.parseXimalayaCounts
 import io.github.aaa0820.audiobook.data.parseXimalayaFavorites
 import io.github.aaa0820.audiobook.data.parseXimalayaProfile
 import io.github.aaa0820.audiobook.data.parseXimalayaSubscriptions
+import io.github.aaa0820.audiobook.data.parseXimalayaUserAvatar
 import io.github.aaa0820.audiobook.data.toBook
 import io.github.aaa0820.audiobook.data.ximalayaCoverUrl
 import io.github.aaa0820.audiobook.data.ximalayaAlbumIdFromUrl
@@ -29,6 +30,8 @@ class XimalayaAccountTest {
         assertEquals("https://imagev2.xmcdn.com/a/b.jpg", ximalayaCoverUrl("a/b.jpg"))
         assertEquals("https://imagev2.xmcdn.com/a.jpg", ximalayaCoverUrl("//imagev2.xmcdn.com/a.jpg"))
         assertEquals("https://x.com/a.jpg", ximalayaCoverUrl("https://x.com/a.jpg"))
+        // xmcdn http 头像升 https
+        assertEquals("https://imagev2.xmcdn.com/a.jpg", ximalayaCoverUrl("http://imagev2.xmcdn.com/a.jpg"))
         assertEquals("", ximalayaCoverUrl(" "))
     }
 
@@ -41,6 +44,24 @@ class XimalayaAccountTest {
         assertEquals("https://imagev2.xmcdn.com/group1/a.jpg", profile.avatarUrl)
         assertNull(parseXimalayaProfile("""{"ret":401}""", 0))
         assertNull(parseXimalayaProfile("not json", 0))
+    }
+
+    @Test
+    fun avatarFallbackParse() {
+        // getCurrentUserInfo 无头像字段时 revision/user?includeProfile=1 兜底：
+        // data 直属头像字段认，专辑列表 coverPath 不串成头像
+        val withAvatar = """{"ret":200,"data":{"uid":1,"logoPic":"group1/me.jpg",
+            "pubPageInfo":{"pubInfoList":[{"id":9,"coverPath":"group1/album.jpg"}]}}}"""
+        assertEquals(
+            "https://imagev2.xmcdn.com/group1/me.jpg",
+            parseXimalayaUserAvatar(withAvatar),
+        )
+        val onlyAlbum = """{"ret":200,"data":{"uid":1,
+            "pubPageInfo":{"pubInfoList":[{"id":9,"coverPath":"group1/album.jpg"}]}}}"""
+        assertEquals("", parseXimalayaUserAvatar(onlyAlbum))
+        // 资料接口头像字段别名（largeLogo/smallHeader）也认
+        val alias = """{"ret":200,"data":{"nickname":"x","smallHeader":"h.jpg"}}"""
+        assertEquals("https://imagev2.xmcdn.com/h.jpg", parseXimalayaProfile(alias, 7)!!.avatarUrl)
     }
 
     @Test

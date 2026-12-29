@@ -9,10 +9,17 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,7 +31,10 @@ import java.util.concurrent.TimeUnit
  * 规则（与元气格式对齐）：
  *  - HTTPS 始终允许；明文 HTTP 只允许模块 allowedHttpHosts 白名单域名
  *  - 模块 headers 作为默认请求头，单次请求 headers 覆盖同名项
- *  - Cookie 按域持久化；插件访客 Cookie 与登录 Cookie 合并、同名登录优先
+ *  - Cookie 按源隔离持久化（见 data/ScopedCookieJar）：只注入请求源
+ *    自己 jar 的 Cookie，yqp 源限声明域名（baseUrl/login/
+ *    allowedHttpHosts），MusicFree 每插件独立 jar；插件访客 Cookie
+ *    与登录 Cookie 合并、同名登录优先
  *  - 返回 status / headers / body / finalUrl，脚本侧再 .json() 解析
  *  - 付费计数：sharedClient 网络拦截器在每一跳发出前判断 host，
  *    到 api.vsaa.cn 的真实请求按归属源 key 记一次（口径见
@@ -47,6 +57,12 @@ class SyncHttpBridge(
      * 线程上下文兜底，都没有则付费请求不计数（不误记到别的源）。
      */
     private val sourceKey: String = "",
+    /**
+     * MusicFree 插件无声明域名：true 时用每插件独立 jar（只回放该
+     * 插件自己收到过的 Cookie，不限域名）；yqp 源 false，只注入
+     * 声明域名内的自有 Cookie。
+     */
+    private val unrestrictedCookieJar: Boolean = false,
 ) {
     fun get(url: String, query: Map<String, String> = emptyMap(), headers: Map<String, String> = emptyMap()): SyncHttpResponse =
         request("GET", url, query, null, null, headers)
@@ -75,13 +91,21 @@ class SyncHttpBridge(
         // 上下文兜底），随 tag 走每一跳：拦截器只认 tag，不读它
         // 所在线程的上下文，归属不随线程切换漂移
         val paidSourceKey = PaidCallCounter.resolveSourceKey(sourceKey)
+        val cookieDomains = if (unrestrictedCookieJar) {
+            null
+        } else {
+            cookieDomainsForModule(module)
+        }
         val reqBuilder = Request.Builder().url(initialUrl)
             // 初始 scheme/host/归属源随请求走（含重定向每一跳），网络
             // 拦截器据此拦 https->http 降级、跨域重定向剥
             // Cookie/Authorization，并按每一跳 host 做付费计数
             .tag(
                 InitialTarget::class.java,
-                InitialTarget(initialUrl.isHttps, initialUrl.host, paidSourceKey),
+                InitialTarget(
+                    initialUrl.isHttps, initialUrl.host, paidSourceKey,
+                    cookieDomains = cookieDomains,
+                ),
             )
         module.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
@@ -96,13 +120,26 @@ class SyncHttpBridge(
             )
         }
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            return SyncHttpResponse(
-                status = resp.code,
-                headers = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") },
-                body = readBodyBounded(resp.body),
-                finalUrl = resp.request.url.toString(),
-            )
+        // 登记到本次入口的取消注册表（调用方在执行线程上设置，见
+        // withCallRegistry）：入口超时/用户离开时看门狗 call.cancel()
+        // 打断同步 execute()，单线程 JS 队列不再被卡死请求占满预算。
+        // 注册表已取消（超时发生在两次请求之间）时新请求直接取消，
+        // 不许脚本在预算外又发一轮请求把队列继续占住。
+        val call = client.newCall(reqBuilder.build())
+        val registry = currentCallRegistry.get()
+        registry?.register(call)
+        try {
+            call.execute().use { resp ->
+                return SyncHttpResponse(
+                    status = resp.code,
+                    headers = resp.headers.toMultimap()
+                        .mapValues { it.value.joinToString(", ") },
+                    body = readBodyBounded(resp.body),
+                    finalUrl = resp.request.url.toString(),
+                )
+            }
+        } finally {
+            registry?.unregister(call)
         }
     }
 
@@ -150,6 +187,51 @@ class SyncHttpBridge(
 
     companion object {
         /**
+         * 当前入口的 HTTP 取消注册表（ThreadLocal，同 PaidCallCounter
+         * 归属上下文口径）：引擎在 JS/声明式执行线程上设置，脚本内
+         * 同步请求自动登记；没设置的直调路径（如界面侧一次性请求）
+         * 只靠 sharedClient 的 callTimeout 兜底。
+         */
+        private val currentCallRegistry = ThreadLocal<ActiveCallRegistry?>()
+
+        /** 在执行线程上绑定注册表跑 [block]，结束恢复原值（可嵌套） */
+        fun <T> withCallRegistry(registry: ActiveCallRegistry, block: () -> T): T {
+            val previous = currentCallRegistry.get()
+            currentCallRegistry.set(registry)
+            try {
+                return block()
+            } finally {
+                if (previous == null) {
+                    currentCallRegistry.remove()
+                } else {
+                    currentCallRegistry.set(previous)
+                }
+            }
+        }
+
+        /**
+         * suspend 版（MusicFree 轮询要挂起）：只许在单线程 dispatcher
+         * 上用，挂起期间同线程插队的任务各自绑定/恢复自己的注册表，
+         * 与 PaidCallCounter.withSourceSuspend 同口径。
+         */
+        suspend fun <T> withCallRegistrySuspend(
+            registry: ActiveCallRegistry,
+            block: suspend () -> T,
+        ): T {
+            val previous = currentCallRegistry.get()
+            currentCallRegistry.set(registry)
+            try {
+                return block()
+            } finally {
+                if (previous == null) {
+                    currentCallRegistry.remove()
+                } else {
+                    currentCallRegistry.set(previous)
+                }
+            }
+        }
+
+        /**
          * 防回归守卫：同步网络绝不能跑主线程（真机曾因 QuickJS evaluate
          * 未切线程抛 NetworkOnMainThreadException）。JVM 单测里 Looper 是
          * stub，取不到就跳过，不误伤测试。
@@ -172,19 +254,16 @@ class SyncHttpBridge(
         val sharedClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            // 单请求总上限：readTimeout 只管两次读之间，慢滴水响应
+            // （每 14 秒吐一点）能把同步 execute 拖到入口预算耗尽；
+            // callTimeout 从发起到读完 body 全程计时，45 秒足够
+            // 正常大目录页，超限抛 InterruptedIOException 走中文超时
+            .callTimeout(45, TimeUnit.SECONDS)
             // DNS 过滤：域名解析到内网/回环/链路本地一律不连（防 DNS
             // 重绑定打局域网）。198.18/15 假 IP（代理 fake-ip）与
             // 100.64/10 不拦，免得误伤代理用户
-            .dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> {
-                    val addresses = Dns.SYSTEM.lookup(hostname)
-                    val allowed = addresses.filterNot { isBlockedAddress(it) }
-                    if (allowed.isEmpty()) {
-                        throw UnknownHostException("不允许连接内网地址：$hostname")
-                    }
-                    return allowed
-                }
-            })
+            .dns(guardedDns())
             .addNetworkInterceptor { chain ->
                 var request = chain.request()
                 val initial = request.tag(InitialTarget::class.java)
@@ -206,7 +285,12 @@ class SyncHttpBridge(
                     }
                 }
                 val loginCookie = io.github.aaa0820.audiobook.data.SourceData
-                    .cookiesFor(request.url)
+                    .cookiesFor(
+                        initial?.sourceKey ?: "",
+                        request.url,
+                        // null 是 MusicFree 独立 jar 标记，不能 elvis 成空列表
+                        if (initial == null) emptyList() else initial.cookieDomains,
+                    )
                     .takeIf { it.isNotEmpty() }
                     ?.joinToString("; ") { "${it.name}=${it.value}" }
                 val merged = io.github.aaa0820.audiobook.data.mergeCookieHeaders(
@@ -230,12 +314,90 @@ class SyncHttpBridge(
                 }
                 val response = chain.proceed(effective)
                 val setCookies = Cookie.parseAll(request.url, response.headers)
-                if (setCookies.isNotEmpty()) {
-                    io.github.aaa0820.audiobook.data.SourceData.saveCookies(setCookies)
+                if (setCookies.isNotEmpty() && initial != null) {
+                    // 只回存进请求源自己的 jar（yqp 限声明域名），
+                    // 任意站点 Set-Cookie 不再污染全局/别的源
+                    io.github.aaa0820.audiobook.data.SourceData.saveResponseCookies(
+                        initial.sourceKey,
+                        initial.cookieDomains,
+                        setCookies,
+                    )
                 }
                 response
             }
             .build()
+    }
+}
+
+/**
+ * 一次源入口执行期间的在途 HTTP 注册表：入口超时/协程取消时
+ * [cancelAll] 打断同步 execute()。原先只有 withTimeoutOrNull 包
+ * 单线程 dispatcher——协程取消打不断阻塞中的 socket 读，超时
+ * 返回也要等子协程真结束，卡死请求能把 JS 队列占满整个预算
+ * （details 180 秒），后面点集取址全排队干等。
+ */
+class ActiveCallRegistry {
+    private val calls = ConcurrentHashMap.newKeySet<Call>()
+
+    @Volatile
+    var cancelled: Boolean = false
+        private set
+
+    internal fun register(call: Call) {
+        calls.add(call)
+        // 取消已发生（超时落在两次请求之间）：新请求立即取消，
+        // execute() 会直接抛 Canceled，不再占队列
+        if (cancelled) call.cancel()
+    }
+
+    internal fun unregister(call: Call) {
+        calls.remove(call)
+    }
+
+    fun cancelAll() {
+        cancelled = true
+        calls.forEach { runCatching { it.cancel() } }
+    }
+
+    val activeCount: Int get() = calls.size
+}
+
+/**
+ * 带 HTTP 取消的入口超时：[block] 在单线程 dispatcher 上同步阻塞
+ * 跑脚本时，普通 withTimeoutOrNull 取消不了阻塞中的 execute() 且
+ * 要等它结束才返回。看门狗协程到点先 cancelAll 打断 socket，
+ * block 抛错退出后 withTimeoutOrNull 才按超时返回 null；外部
+ * 取消（用户离开页面）经 invokeOnCancellation 同样打断在途请求。
+ */
+suspend fun <T> withTimeoutCancellingCalls(
+    registry: ActiveCallRegistry,
+    timeoutMs: Long,
+    block: suspend () -> T,
+): T? = coroutineScope {
+    val startedAtMs = System.currentTimeMillis()
+    val deferred = async { block() }
+    deferred.invokeOnCancellation { registry.cancelAll() }
+    val watchdog = launch {
+        delay(timeoutMs)
+        registry.cancelAll()
+    }
+    try {
+        withTimeoutOrNull(timeoutMs) { deferred.await() }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (t: Throwable) {
+        // 竞态：看门狗取消 HTTP 后 block 抛 Canceled，可能抢在
+        // withTimeoutOrNull 到期前冒出来；已到预算就按超时返回
+        // null（调用方统一报超时），预算内真错误原样抛
+        if (registry.cancelled &&
+            System.currentTimeMillis() - startedAtMs >= timeoutMs - 50
+        ) {
+            null
+        } else {
+            throw t
+        }
+    } finally {
+        watchdog.cancel()
     }
 }
 
@@ -250,7 +412,59 @@ internal data class InitialTarget(
     val https: Boolean,
     val host: String,
     val sourceKey: String = "",
+    /**
+     * Cookie 声明域名（yqp：baseUrl/login/allowedHttpHosts 的 host）；
+     * null=MusicFree 每插件独立 jar 不限域名；空列表=无声明不注入。
+     * sourceKey 同时是 Cookie 作用域（空=无归属，不注入不回存）。
+     */
+    val cookieDomains: List<String>? = emptyList(),
 )
+
+/**
+ * yqp 源的 Cookie 声明域名：baseUrl、login url/alternateUrl/checkUrl、
+ * login.cookieDomains、allowedHttpHosts 的 host 去重。源脚本请求
+ * 声明外域名不带任何 jar Cookie（防借任意源调已登录接口）。
+ */
+internal fun cookieDomainsForModule(module: YqpModule): List<String> {
+    val hosts = mutableListOf<String>()
+    fun addUrl(url: String?) {
+        val host = url?.trim()?.takeIf { it.isNotEmpty() }
+            ?.toHttpUrlOrNull()?.host
+        if (host != null && host !in hosts) hosts += host
+    }
+    addUrl(module.baseUrl)
+    module.login?.let { login ->
+        addUrl(login.url)
+        addUrl(login.alternateUrl)
+        addUrl(login.checkUrl)
+        login.cookieDomains.forEach { domain ->
+            val clean = domain.trim().lowercase().removePrefix(".")
+            if (clean.isNotEmpty() && clean !in hosts) hosts += clean
+        }
+    }
+    module.allowedHttpHosts.forEach { host ->
+        val clean = host.trim().lowercase().removePrefix(".")
+        if (clean.isNotEmpty() && clean !in hosts) hosts += clean
+    }
+    return hosts
+}
+
+/**
+ * 内网阻断 DNS：域名解析到内网/回环/链路本地一律不连（防 DNS
+ * 重绑定打局域网，IP 字面量同样过此过滤）。198.18/15 假 IP
+ * （代理 fake-ip）与 100.64/10 不拦，免误伤代理用户。
+ * 源请求与插件/订阅下载共用。
+ */
+internal fun guardedDns(): Dns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val addresses = Dns.SYSTEM.lookup(hostname)
+        val allowed = addresses.filterNot { isBlockedAddress(it) }
+        if (allowed.isEmpty()) {
+            throw UnknownHostException("不允许连接内网地址：$hostname")
+        }
+        return allowed
+    }
+}
 
 /** 字面内网 host：localhost/.local/内网 IP 字面量（不触发 DNS） */
 internal fun isBlockedHostLiteral(host: String): Boolean {
@@ -316,6 +530,7 @@ object SourceHttp {
         module: YqpModule,
         options: JSONObject,
         sourceKey: String = "",
+        unrestrictedCookieJar: Boolean = false,
     ): SyncHttpResponse {
         val url = options.optString("url").trim()
         if (url.isEmpty()) throw IllegalStateException("源请求缺地址")
@@ -364,7 +579,11 @@ object SourceHttp {
         }
 
         return try {
-            SyncHttpBridge(module, sourceKey = sourceKey)
+            SyncHttpBridge(
+                module,
+                sourceKey = sourceKey,
+                unrestrictedCookieJar = unrestrictedCookieJar,
+            )
                 .request(method, url, query, body, contentType, headers)
         } catch (e: IOException) {
             // IOException 原文是英文技术信息，按类型映射中文，不透传

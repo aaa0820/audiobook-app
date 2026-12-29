@@ -81,9 +81,12 @@ class SkipAnalyzer(
             return SkipDetection(
                 introSec = intro?.durationSec,
                 outroSec = outro?.durationSec,
-                confidence = listOfNotNull(intro?.confidence, outro?.confidence).min(),
+                // 总体取较大者、两段各自记置信：弱片尾不连带否掉可信片头
+                confidence = listOfNotNull(intro?.confidence, outro?.confidence).max(),
                 episodesUsed = maxOf(heads.size, tails.size),
                 sourceChapterIndex = eps.first().chapterIndex,
+                introConfidence = intro?.confidence,
+                outroConfidence = outro?.confidence,
             )
         }
 

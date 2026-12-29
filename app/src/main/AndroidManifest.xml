@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- App 内更新：下载校验后交系统安装器（用户仍需在系统设置允许） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- usesCleartextTraffic=true：听书源音频常为 http 直链或 https 重定向到 http
          （如有听网 oss-links），禁明文会 Source error；源由用户自己添加 -->
@@ -41,6 +43,17 @@
             android:name="androidx.activity.ComponentActivity"
             android:exported="false"
             android:theme="@style/Theme.Audiobook" />
+
+        <!-- 更新包分享给系统安装器：只暴露 cache/update/，不对外导出 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- 播放服务：Media3 MediaSessionService，前台服务保后台/锁屏播放 -->
         <service

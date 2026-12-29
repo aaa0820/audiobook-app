@@ -54,6 +54,21 @@ data class QueueSnapshot(
      * 时刻，服务看门狗到点停播，界面在不在都生效。
      */
     val sleepDeadlineMs: Long = 0L,
+    /**
+     * 服务端断点落盘所需书目字段（界面发布时填）：界面被系统清掉后
+     * VM 的 flushProgress 不再跑，服务看门狗凭这些字段自己写
+     * shelf/history（见 PlaybackService.persistProgressIfUiGone）。
+     * shelfKey 是书架/历史行键（Book.coverKey，换源后仍是原书行），
+     * 与 bookId（当前源 id）可能不同。旧快照/测试构造默认空=不落盘。
+     */
+    val shelfKey: String = "",
+    val sourceKey: String = "",
+    val bookUrl: String = "",
+    val urlAsIs: Boolean = false,
+    val author: String = "",
+    val narrator: String = "",
+    val sourceName: String = "",
+    val coverColor: Long = 0L,
 ) {
     val nextIndex: Int get() = chapterIndex + 1
     val hasNext: Boolean get() = nextIndex in chapters.indices
@@ -147,4 +162,43 @@ object SilenceSkipTuning {
     const val MIN_SILENCE_US = 300_000L
     const val MAX_KEEP_US = 100_000L
     const val THRESHOLD_LEVEL: Short = 0x200
+}
+
+/**
+ * 服务端落盘的进度口径（与 VM flushProgress/bookProgress 同公式，
+ * 纯函数可单测）：本集进度 = 位置/时长钳 0..1（时长未知为 0）；
+ * 全书进度 = (已听集数 + 本集进度) / 总集数，总集数未知为 0。
+ */
+internal fun chapterProgressFraction(positionSec: Int, durationSec: Int): Float =
+    if (durationSec > 0) {
+        (positionSec.toFloat() / durationSec).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+internal fun bookProgressFraction(
+    chapterIndex: Int,
+    positionSec: Int,
+    durationSec: Int,
+    chapterCount: Int,
+): Float = if (chapterCount > 0) {
+    ((chapterIndex + chapterProgressFraction(positionSec, durationSec)) /
+        chapterCount).coerceIn(0f, 1f)
+} else {
+    0f
+}
+
+/** 服务端落盘节流判定：播放中每 interval 落一次；暂停时位置变了补落一次 */
+internal fun serviceProgressPersistDue(
+    nowMs: Long,
+    lastPersistAtMs: Long,
+    intervalMs: Long,
+    isPlaying: Boolean,
+    positionSec: Int,
+    lastPersistedPositionSec: Int,
+    sameMedia: Boolean,
+): Boolean = when {
+    !sameMedia -> true
+    isPlaying -> nowMs - lastPersistAtMs >= intervalMs
+    else -> positionSec != lastPersistedPositionSec
 }

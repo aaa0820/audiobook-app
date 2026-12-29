@@ -116,7 +116,7 @@ class PreReleaseAuditTest {
         assertTrue("空更新也走缓存", vm.contains("ximalayaUpdatesAt > 0"))
         assertTrue("强制刷新不吞点击", vm.contains("ximalayaUpdatesForcePending"))
         assertTrue("登出清听更新", vm.contains("ximalayaUpdates.clear()"))
-        assertTrue("登出清源 Cookie", vm.contains("SourceData.clearCookiesFor"))
+        assertTrue("登出清源 Cookie", vm.contains("SourceData.clearCookies"))
         assertTrue("作者页竞态序号", vm.contains("ximalayaAuthorSeq"))
         assertTrue("换源迟到结果不串页", vm.contains("if (detailBook?.id != original.id) return@launch"))
     }

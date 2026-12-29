@@ -69,13 +69,21 @@ class XimalayaDiscoverTest {
         assertTrue(home.contains("BuiltinXimalayaHome"))
         assertTrue(home.contains("喜马拉雅（内置）"))
         assertTrue(home.contains("订阅更新"))
+        // 右上角喜马账号头像（2026-12-29 用户「把喜马拉雅帐号放到右上角」）：
+        // 登录显头像点进我的，未登录点进扫码登录
+        assertTrue(home.contains("XimalayaAccountAvatar(vm, hazeState)"))
+        assertTrue(home.contains("vm.selectTab(Screen.Profile)"))
+        assertTrue(home.contains("else vm.screen = Screen.XimalayaLogin"))
         // 点书走已装喜马源（源只播放），没装提示导入不假播
         assertTrue(vm.contains("fun openXmHomeAlbum"))
-        // 首页保持原样（2026-12-28 用户「算了，保持原样」）：两排分类胶囊
-        // + 订阅更新 + 热门网格，特色版两版（分类格/今日推荐/排行榜横滑、
-        // 编辑精选轮播/继续收听/榜单列表）全部撤掉，无残留
-        assertTrue(home.contains("xmHomeCategories.take(9)"))
-        assertTrue(home.contains("xmHomeCategories.drop(9)"))
+        // 首页结构：两排横滑分类胶囊（2026-12-29 用户「保持原来的」撤图标格
+        // 恢复，18 真分类前9/后9两排）+ 订阅更新 + 热门网格；
+        // 2026-12-28 两版特色版（今日推荐/排行榜横滑、编辑精选轮播/
+        // 继续收听/榜单列表）仍全部撤掉，无残留
+        assertTrue(home.contains("vm.xmHomeCategories.take(9).map { cat ->"))
+        assertTrue(home.contains("vm.xmHomeCategories.drop(9).map { cat ->"))
+        assertTrue(home.contains("HomeCategoryPillRow("))
+        assertTrue(!home.contains("HomeCategoryIconGrid"))
         assertTrue(!home.contains("FeaturedCarousel"))
         assertTrue(!home.contains("编辑精选"))
         assertTrue(!home.contains("HorizontalPager"))

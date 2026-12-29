@@ -9,7 +9,6 @@ import io.github.aaa0820.audiobook.data.PaidCallCounter
 import io.github.aaa0820.audiobook.data.SourceData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -47,8 +46,12 @@ class QuickJsSourceEngine : SourceEngine {
     override suspend fun search(source: InstalledSource, keyword: String, page: Int): List<Book> {
         if (source.format == "musicfree") return MusicFreeEngine.search(source, keyword, page)
         if (!source.isJavascript) {
-            return withSourceTimeout(source, "search") {
-                withContext(jsDispatcher) { DeclarativeInterpreter.search(source, keyword, page) }
+            return withSourceTimeout(source, "search") { registry ->
+                withContext(jsDispatcher) {
+                    SyncHttpBridge.withCallRegistry(registry) {
+                        DeclarativeInterpreter.search(source, keyword, page)
+                    }
+                }
             }
         }
         val json = callJs(source, "search", ctxFields(source, keyword = keyword, page = page))
@@ -58,8 +61,12 @@ class QuickJsSourceEngine : SourceEngine {
     override suspend fun discover(source: InstalledSource, categoryId: String, page: Int): List<Book> {
         if (source.format == "musicfree") return MusicFreeEngine.discover(source, categoryId, page)
         if (!source.isJavascript) {
-            return withSourceTimeout(source, "discover") {
-                withContext(jsDispatcher) { DeclarativeInterpreter.discover(source, categoryId, page) }
+            return withSourceTimeout(source, "discover") { registry ->
+                withContext(jsDispatcher) {
+                    SyncHttpBridge.withCallRegistry(registry) {
+                        DeclarativeInterpreter.discover(source, categoryId, page)
+                    }
+                }
             }
         }
         val json = callJs(source, "discover", ctxFields(source, categoryId = categoryId, page = page))
@@ -76,9 +83,11 @@ class QuickJsSourceEngine : SourceEngine {
             return MusicFreeEngine.details(source, book, onPartial, allowPaging)
         }
         if (!source.isJavascript) {
-            return withSourceTimeout(source, "details") {
+            return withSourceTimeout(source, "details") { registry ->
                 withContext(jsDispatcher) {
-                    DeclarativeInterpreter.details(source, book, onPartial)
+                    SyncHttpBridge.withCallRegistry(registry) {
+                        DeclarativeInterpreter.details(source, book, onPartial)
+                    }
                 }
             }
         }
@@ -123,9 +132,11 @@ class QuickJsSourceEngine : SourceEngine {
             return MusicFreeEngine.resolveAudio(source, book, chapter, quality)
         }
         if (!source.isJavascript) {
-            return withSourceTimeout(source, "resolveAudio") {
+            return withSourceTimeout(source, "resolveAudio") { registry ->
                 withContext(jsDispatcher) {
-                    DeclarativeInterpreter.resolveAudio(source, book, chapter, quality)
+                    SyncHttpBridge.withCallRegistry(registry) {
+                        DeclarativeInterpreter.resolveAudio(source, book, chapter, quality)
+                    }
                 }
             }
         }
@@ -158,10 +169,14 @@ class QuickJsSourceEngine : SourceEngine {
     private suspend fun <T> withSourceTimeout(
         source: InstalledSource,
         entry: String,
-        block: suspend () -> T,
+        block: suspend (ActiveCallRegistry) -> T,
     ): T {
         val totalMs = timeoutBudgetMs(entry)
-        return withTimeoutOrNull(totalMs) { block() }
+        // 超时/取消时打断在途同步 HTTP（见 ActiveCallRegistry）：
+        // 只靠 withTimeoutOrNull 取消不了阻塞中的 execute()，
+        // 卡死请求会占满单线程队列整个预算
+        val registry = ActiveCallRegistry()
+        return withTimeoutCancellingCalls(registry, totalMs) { block(registry) }
             ?: throw IllegalStateException(
                 SourceErrorText.timeoutMessage(source.name, entry, totalMs),
             )
@@ -184,8 +199,9 @@ class QuickJsSourceEngine : SourceEngine {
         // evaluate：QuickJs.create(dispatcher) 只决定内部任务调度，
         // evaluate 在调用线程同步执行，宿主 http 同步阻塞，
         // 不切线程会在主线程抛 NetworkOnMainThreadException（真机已复现）。
-        val result = withSourceTimeout(source, entry) {
+        val result = withSourceTimeout(source, entry) { registry ->
             withContext(jsDispatcher) {
+              SyncHttpBridge.withCallRegistry(registry) {
                 // 付费计数归属：上下文必须设在 JS 线程上（协程切线程不传播
                 // ThreadLocal），脚本内 http 请求据此记到本源；hostCall 另显式传 key
                 PaidCallCounter.withSourceSuspend(source.key) {
@@ -218,6 +234,7 @@ class QuickJsSourceEngine : SourceEngine {
                         }
                     }
                 }
+              }
             }
         }
         if (result == MISSING_ENTRY) {

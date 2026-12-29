@@ -436,27 +436,19 @@ internal fun AboutSettingsGroup(vm: AppViewModel) {
             "连播 / 跳头尾事件，出问题复制发给开发者",
             "查看",
         ) { vm.screen = Screen.DiagLog }
-        val updateContext = LocalContext.current
         ActionRow(
             "检查更新",
             vm.updateMessage ?: "当前版本 ${vm.appVersion}",
             when {
                 vm.checkingUpdate -> "检查中"
+                vm.downloadingUpdate -> "下载中"
                 vm.updateApkUrl != null -> "下载新版"
                 else -> "检查"
             },
         ) {
-            val url = vm.updateApkUrl
-            if (url != null) {
-                runCatching {
-                    updateContext.startActivity(
-                        android.content.Intent(
-                            android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse(url),
-                        ),
-                    )
-                }
-            } else vm.checkForUpdate()
+            // App 内下载并校验 SHA-256/签名后再安装，不交浏览器
+            if (vm.updateApkUrl != null) vm.downloadUpdate()
+            else vm.checkForUpdate()
         }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 12.dp),

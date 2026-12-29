@@ -77,7 +77,9 @@ fun ximalayaCoverUrl(raw: String): String {
     val s = raw.trim()
     if (s.isEmpty()) return ""
     return when {
-        s.startsWith("http://") || s.startsWith("https://") -> s
+        // xmcdn 头像/封面常返 http 直链，统一升 https 防图片加载被拦
+        s.startsWith("http://") -> "https://" + s.removePrefix("http://")
+        s.startsWith("https://") -> s
         s.startsWith("//") -> "https:$s"
         else -> "https://imagev2.xmcdn.com/${s.trimStart('/')}"
     }
@@ -112,12 +114,47 @@ fun parseXimalayaProfile(json: String, fallbackUid: Long): XimalayaAccount? {
     if (ret != 200 && ret != 0) return null
     val nickname = findStringByKeys(root, listOf("nickname", "userName", "nickName", "name"))
     val avatar = ximalayaCoverUrl(
-        findStringByKeys(root, listOf("avatar", "avatarUrl", "logoPic", "smallLogo", "coverPath")),
+        findStringByKeys(
+            root,
+            listOf(
+                "largeLogo", "middleLogo", "logoPic", "avatar", "avatarUrl",
+                "smallLogo", "largeHeader", "middleHeader", "smallHeader",
+                "headPic", "header", "avatarPath", "cover", "coverPath",
+            ),
+        ),
     )
     val uid = findStringByKeys(root, listOf("uid", "userId")).toLongOrNull()
         ?.takeIf { it > 0 } ?: fallbackUid
     if (uid <= 0 && nickname.isEmpty()) return null
     return XimalayaAccount(uid = uid, nickname = nickname, avatarUrl = avatar)
+}
+
+/**
+ * 解析 revision/user?includeProfile=1 的本人头像：只看 data 直属与
+ * userInfo/profile 子对象，不进 pubInfoList 等专辑列表——那里的
+ * coverPath 是专辑封面，拿来当头像就是串图。
+ */
+fun parseXimalayaUserAvatar(json: String): String {
+    val root = runCatching { JSONObject(json) }.getOrNull() ?: return ""
+    val data = root.optJSONObject("data") ?: root
+    val scopes = listOfNotNull(
+        data,
+        data.optJSONObject("userInfo"),
+        data.optJSONObject("profile"),
+        data.optJSONObject("user"),
+    )
+    val keys = listOf(
+        "largeLogo", "middleLogo", "logoPic", "avatar", "avatarUrl",
+        "smallLogo", "largeHeader", "middleHeader", "smallHeader",
+        "headPic", "header", "avatarPath", "cover", "coverPath",
+    )
+    for (scope in scopes) {
+        for (k in keys) {
+            val v = scope.optString(k)
+            if (v.isNotBlank()) return ximalayaCoverUrl(v)
+        }
+    }
+    return ""
 }
 
 /** 解析 revision/user 四计数（收藏数该接口没有，保留旧值由调用方合并） */

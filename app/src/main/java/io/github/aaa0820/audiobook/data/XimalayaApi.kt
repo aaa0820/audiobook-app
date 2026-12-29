@@ -133,11 +133,33 @@ object XimalayaApi {
         return parseXimalayaAlbumTracks(json, sub, (lastPage - 1) * pageSize)
     }
 
-    /** 本人资料：昵称/头像/uid，登录态失效返回 null */
+    /**
+     * 本人资料：昵称/头像/uid，登录态失效返回 null。
+     * getCurrentUserInfo 有昵称没头像字段时（真机实证：昵称/计数都有、
+     * 头像恒空），用 revision/user?includeProfile=1 公开资料兜底头像，
+     * 再不行试 mobile-user/user/detail；头像拿到才算修好，不拿首字冒充。
+     */
     fun fetchProfile(cookie: String, fallbackUid: Long): XimalayaAccount? {
         val json = get(cookie, "https://www.ximalaya.com/revision/my/getCurrentUserInfo")
-            ?: return null
-        return parseXimalayaProfile(json, fallbackUid)
+        var profile = json?.let { parseXimalayaProfile(it, fallbackUid) }
+        val uid = profile?.uid?.takeIf { it > 0 } ?: fallbackUid
+        if (uid > 0 && profile?.avatarUrl.isNullOrEmpty()) {
+            val avatar = get(
+                cookie,
+                "https://www.ximalaya.com/revision/user?uid=$uid&includeProfile=1",
+            )?.let { parseXimalayaUserAvatar(it) }.orEmpty()
+                .ifEmpty {
+                    get(
+                        cookie,
+                        "https://mobile.ximalaya.com/mobile-user/user/detail" +
+                            "?uid=$uid&device=android",
+                    )?.let { parseXimalayaProfile(it, uid)?.avatarUrl }.orEmpty()
+                }
+            if (avatar.isNotEmpty()) {
+                profile = (profile ?: XimalayaAccount(uid = uid)).copy(avatarUrl = avatar)
+            }
+        }
+        return profile
     }
 
     /** 关注/粉丝/订阅计数 */

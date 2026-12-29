@@ -1,5 +1,6 @@
 package io.github.aaa0820.audiobook.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -62,6 +63,8 @@ import io.github.aaa0820.audiobook.data.cleanBookTitle
 import io.github.aaa0820.audiobook.data.toBook
 import io.github.aaa0820.audiobook.source.DiscoverCategory
 import io.github.aaa0820.audiobook.source.InstalledSource
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -154,7 +157,9 @@ fun ShelfScreen(vm: AppViewModel, padding: PaddingValues) {
  * 书封面/分类从胶囊下滚过、透出毛玻璃模糊（Haze，同底栏口径）；
  * 左侧棕金渐变大圆（录屏取色 #A67C40→#7E5E2E）内白描边四宫格，
  * 源名半粗+下拉箭头。点开选择站源浮层直接换源；设置在「我的」页，
- * 首页只留这颗胶囊，不写「⇄ 换源」字样。
+ * 不写「⇄ 换源」字样。右上角喜马账号头像悬浮（2026-12-29 用户
+ * 「把喜马拉雅帐号放到右上角」）：登录显头像、未登录显「喜」，
+ * 点进「我的」账号卡，未登录点进扫码登录。
  * 渲染层在 AppRoot 的 Haze source 之外（同底栏），防胶囊把自己糊进去。
  */
 @Composable
@@ -165,12 +170,15 @@ internal fun HomeSourceCapsuleOverlay(vm: AppViewModel, hazeState: HazeState) {
         !vm.sourcesLoaded -> "加载中"
         else -> vm.currentSource?.name?.trim()?.ifEmpty { null } ?: "未添加源"
     }
-    // 只占胶囊自身大小，不挡下方内容点击/滚动
-    Box(
-        Modifier.windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = 15.dp, top = 10.dp),
+    // 左胶囊右账号头像，同排悬浮；中间留空不挡下方内容点击/滚动
+    Row(
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 15.dp, end = 15.dp, top = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         SourceSwitchCapsule(label, hazeState) { showSourceSheet = true }
+        XimalayaAccountAvatar(vm, hazeState)
     }
     if (showSourceSheet) {
         SourceSwitchSheet(
@@ -181,6 +189,54 @@ internal fun HomeSourceCapsuleOverlay(vm: AppViewModel, hazeState: HazeState) {
                 vm.screen = Screen.Sources
             },
         )
+    }
+}
+
+/** 首页右上角喜马账号头像：登录显真头像、未登录显「喜」，点进我的/登录 */
+@Composable
+private fun XimalayaAccountAvatar(vm: AppViewModel, hazeState: HazeState) {
+    val account = vm.ximalayaAccount
+    // 头像为空时进首页自动刷一次资料（旧登录态没存头像，不用重登）
+    LaunchedEffect(account.loggedIn, account.avatarUrl.isEmpty()) {
+        if (account.loggedIn && account.avatarUrl.isEmpty()) vm.refreshXimalayaAccount()
+    }
+    val avatarGlass = HazeStyle(
+        backgroundColor = Color.Transparent,
+        tint = HazeTint(Palette.Surface.copy(alpha = 0.55f)),
+        blurRadius = 20.dp,
+        noiseFactor = 0.04f,
+        fallbackTint = HazeTint(Palette.Surface.copy(alpha = 0.94f)),
+    )
+    Box(
+        Modifier.size(52.dp)
+            .shadow(10.dp, CircleShape, clip = false)
+            .clip(CircleShape)
+            .hazeEffect(state = hazeState, style = avatarGlass)
+            .border(
+                1.dp,
+                if (Palette.isDark) Color.White.copy(alpha = 0.16f)
+                else Color.White.copy(alpha = 0.85f),
+                CircleShape,
+            )
+            .clickable {
+                if (account.loggedIn) vm.selectTab(Screen.Profile)
+                else vm.screen = Screen.XimalayaLogin
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            if (account.loggedIn) account.nickname.take(1).ifEmpty { "喜" } else "喜",
+            color = Palette.AccentText,
+            fontSize = 20.sp, fontWeight = FontWeight.Bold,
+        )
+        if (account.loggedIn && account.avatarUrl.isNotEmpty()) {
+            AsyncImage(
+                model = account.avatarUrl,
+                contentDescription = "喜马账号",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
     }
 }
 
@@ -258,9 +314,8 @@ private fun SourceSwitchCapsule(label: String, hazeState: HazeState, onClick: ()
  * 顶部没有搜索框/设置钮：搜索唯一入口是底栏右侧圆形钮（AppRoot），
  * 设置在「我的」页；换源胶囊是 AppRoot 悬浮层（HomeSourceCapsuleOverlay，
  * 毛玻璃悬浮、滚动时内容从其下过），列表顶部留 78dp 静止时不被压。
- * 源首页：两排横滑分类胶囊（白底、选中浅砖红底砖红字）：第一排「热门推荐」
- * （源默认分类）+频道类真分类，第二排题材类真分类，两排不重复、不编造
- * 二级分类，源分类太少时第二排自动隐藏；下方单个标题+三列长网格连续
+ * 源首页：两排横滑分类胶囊（选中浅砖红底砖红字）：「热门推荐」
+ * （源默认分类）打头+频道类一排、题材类一排真分类，不重复、不编造二级分类；下方单个标题+三列长网格连续
  * 滚动分页（不再小编精选/排行榜等重复分区），点分类真过滤分页、
  * 「热门推荐」回默认分类；无源/无分类空状态引导导入。
  * 封面左上 VIP/免费徽章只在源声明 paidState 时显示；播放量只详情页
@@ -337,38 +392,32 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
                     onImport = { vm.goImportSource() },
                 )
             } else {
-                // 两排分类胶囊：第一排热门推荐（默认分类）+频道类、第二排题材类；
+                // 两排横滑分类胶囊（2026-12-29 用户「保持原来的」撤图标格恢复）：
+                // 第一排热门推荐（默认分类）打头 + 频道类，第二排题材类，
                 // 默认分类只以「热门推荐」出现一次，其余真分类各出现一次
                 val (channelCats, genreCats) = homeCategoryRows(categories)
                 val defaultId = vm.homeDefaultCategory?.id
-                Row(
-                    Modifier.horizontalScroll(vm.homeCatRow1Scroll),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HomeCategoryPill("热门推荐", active = vm.homeOnDefaultCategory) {
-                        vm.selectHomeAll()
-                    }
-                    channelCats.filter { it.id != defaultId }.forEach { cat ->
-                        HomeCategoryPill(
-                            homeGenreLabel(cat.name),
-                            active = cat.id == vm.homeCategory?.id,
-                        ) { vm.selectHomeCategory(cat) }
-                    }
-                }
-                val genreShown = genreCats.filter { it.id != defaultId }
-                if (genreShown.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        Modifier.horizontalScroll(vm.homeCatRow2Scroll),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        genreShown.forEach { cat ->
-                            HomeCategoryPill(
-                                homeGenreLabel(cat.name),
-                                active = cat.id == vm.homeCategory?.id,
-                            ) { vm.selectHomeCategory(cat) }
+                HomeCategoryPillRow(
+                    listOf(
+                        HomeCatEntry("热门推荐", vm.homeOnDefaultCategory) { vm.selectHomeAll() },
+                    ) + channelCats.filter { it.id != defaultId }.map { cat ->
+                        HomeCatEntry(cat.name, cat.id == vm.homeCategory?.id) {
+                            vm.selectHomeCategory(cat)
                         }
-                    }
+                    },
+                    vm.homeCatRow1Scroll,
+                )
+                if (genreCats.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    HomeCategoryPillRow(
+                        genreCats.filter { it.id != defaultId }.map { cat ->
+                            HomeCatEntry(
+                                homeGenreLabel(cat.name),
+                                cat.id == vm.homeCategory?.id,
+                            ) { vm.selectHomeCategory(cat) }
+                        },
+                        vm.homeCatRow2Scroll,
+                    )
                 }
                 Spacer(Modifier.height(24.dp))
                 // 单网格标题：默认分类叫「热门推荐」，其余显分类名；不再查看全部（网格本身分页全量）
@@ -494,7 +543,7 @@ fun HomeScreen(vm: AppViewModel, padding: PaddingValues) {
 
 /**
  * 内置喜马首页（2026-12-28 用户定：首页喜马发现、其他源保留切换，源只播放）：
- * 顶行换源胶囊显「喜马拉雅」点开切源；设置在「我的」页，搜索在底栏圆形钮；分类胶囊两排横滑
+ * 顶行换源胶囊显「喜马拉雅」点开切源；设置在「我的」页，搜索在底栏圆形钮；两排横滑分类胶囊
  * （热门推荐/排行榜/男频女频/题材/频道，官网真分类）；登录后顶部
  * 「订阅更新」横滑（未听徽章真数据），未登录不显示不冒充；
  * 下方 3 列网格同源首页样式，点书走已装喜马源详情/播放。
@@ -535,29 +584,25 @@ private fun BuiltinXimalayaHome(vm: AppViewModel, padding: PaddingValues) {
         contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 78.dp, bottom = UiTokens.bottomContentPadding()),
     ) {
         item {
-            // 分类胶囊两排横滑（原版）：第一排热门推荐/排行榜/男频女频/题材，
-            // 第二排历史小说/科幻/免费/新品榜/频道类，每个真分类只出现一次
-            Row(
-                Modifier.horizontalScroll(vm.xmCatRow1Scroll),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                vm.xmHomeCategories.take(9).forEach { cat ->
-                    HomeCategoryPill(cat.name, active = cat.id == vm.xmHomeCategory.id) {
+            // 两排横滑分类胶囊（2026-12-29 用户「保持原来的」撤图标格恢复）：
+            // 18 个真分类前 9 一排、后 9 一排（热门推荐/排行榜/男频女频/题材/频道）
+            HomeCategoryPillRow(
+                vm.xmHomeCategories.take(9).map { cat ->
+                    HomeCatEntry(cat.name, cat.id == vm.xmHomeCategory.id) {
                         vm.selectXmHomeCategory(cat)
                     }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(
-                Modifier.horizontalScroll(vm.xmCatRow2Scroll),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                vm.xmHomeCategories.drop(9).forEach { cat ->
-                    HomeCategoryPill(cat.name, active = cat.id == vm.xmHomeCategory.id) {
+                },
+                vm.xmCatRow1Scroll,
+            )
+            Spacer(Modifier.height(10.dp))
+            HomeCategoryPillRow(
+                vm.xmHomeCategories.drop(9).map { cat ->
+                    HomeCatEntry(cat.name, cat.id == vm.xmHomeCategory.id) {
                         vm.selectXmHomeCategory(cat)
                     }
-                }
-            }
+                },
+                vm.xmCatRow2Scroll,
+            )
             if (vm.ximalayaAccount.loggedIn && vm.xmHomeUpdates.isNotEmpty()) {
                 Spacer(Modifier.height(24.dp))
                 HomeSectionHead("订阅更新") { vm.openSubscribeTab(0) }
@@ -999,7 +1044,30 @@ internal fun sourceIconColors(source: InstalledSource): List<Color> {
     return palettes[idx]
 }
 
-/** 分类胶囊（照参考图）：白底细边、选中浅砖红底+砖红字+砖红边 */
+/** 首页分类胶囊一项：真分类名+选中态+点选动作 */
+private class HomeCatEntry(
+    val label: String,
+    val active: Boolean,
+    val onClick: () -> Unit,
+)
+
+/**
+ * 两排横滑分类胶囊（原样，2026-12-29 用户「保持原来的」撤图标格恢复）：
+ * 白底描边胶囊横滑，选中浅砖红底+砖红边+砖红字，未选中深字；
+ * 横滑位置存 VM，进详情返回不回位。
+ */
+@Composable
+private fun HomeCategoryPillRow(entries: List<HomeCatEntry>, scrollState: ScrollState) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(scrollState),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        entries.forEach { entry ->
+            HomeCategoryPill(entry.label, entry.active, entry.onClick)
+        }
+    }
+}
+
 @Composable
 private fun HomeCategoryPill(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
@@ -1007,15 +1075,15 @@ private fun HomeCategoryPill(label: String, active: Boolean, onClick: () -> Unit
             .background(if (active) Palette.AccentSoft else Palette.Surface)
             .border(
                 1.dp,
-                if (active) Palette.Accent.copy(alpha = 0.55f) else Palette.HomeOutline,
+                if (active) Palette.Accent else Palette.HomeOutline,
                 RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
     ) {
         Text(
             label,
-            fontSize = 12.sp, lineHeight = 16.sp,
+            fontSize = 14.sp, lineHeight = 18.sp,
             color = if (active) Palette.AccentText else Palette.Text,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
@@ -1135,9 +1203,8 @@ internal fun homeDefaultCategoryOf(
 }
 
 /**
- * 两排胶囊分类拆分：频道类（推荐/小说/相声评书等）进第一排，
- * 其余题材/榜单类进第二排；每个真分类只出现一次，不编造二级分类。
- * 题材类为空时第二排隐藏（调用方判定）。
+ * 分类胶囊两排拆分：频道类（推荐/小说/相声评书等）在前，
+ * 其余题材/榜单类在后；每个真分类只出现一次，不编造二级分类。
  */
 internal fun homeCategoryRows(
     categories: List<DiscoverCategory>,
@@ -1148,7 +1215,7 @@ internal fun homeCategoryRows(
         "健康", "情感生活", "曲艺戏曲", "娱乐", "音乐", "外语", "二次元", "广播电台",
         "影视原声", "免费", "完结",
     )
-    // 第一排顺序照参考图：热门推荐（默认分类）后紧跟男频/女频，再小说/相声评书等
+    // 频道类顺序：热门推荐（默认分类）后紧跟男频/女频，再小说/相声评书等
     val channelOrder = listOf(
         "推荐", "热门推荐", "热门", "男频小说", "女频小说", "男频", "女频",
         "小说", "情节", "相声评书", "历史", "财经", "商业财经", "儿童", "英语",
@@ -1159,12 +1226,12 @@ internal fun homeCategoryRows(
     val channel = categories.filter { it.name in channelNames }
         .sortedBy { channelOrder.indexOf(it.name).takeIf { i -> i >= 0 } ?: channelOrder.size }
     val genre = categories.filter { it.name !in channelNames }
-    // 全是频道类或全是题材类时不拆：单排全显，避免一排空着
+    // 全是频道类或全是题材类时不拆：原序全显
     return if (channel.isEmpty() || genre.isEmpty()) categories to emptyList()
     else channel to genre
 }
 
-/** 题材胶囊短名：去「小说」后缀贴合参考图短胶囊（都市小说->都市），去完太短则原样 */
+/** 分类胶囊短名：去「小说」后缀（都市小说->都市），去完太短则原样 */
 internal fun homeGenreLabel(name: String): String =
     name.removeSuffix("小说").takeIf { it.length >= 2 } ?: name
 

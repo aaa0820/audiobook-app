@@ -12,7 +12,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,7 +36,8 @@ import javax.crypto.spec.SecretKeySpec
  *  - prelude 注入 module/exports/require/env/console/process/URL 最小集，
  *    axios 同步实现转 __hostCall http（复用 SourceHttp.executeOptions，
  *    明文 http 按请求 host 放行——MusicFree 插件无白名单概念，
- *    插件由用户自己添加，与 MusicFree 本体行为一致）
+ *    插件由用户自己添加，与 MusicFree 本体行为一致；但内网地址
+ *    仍由 SyncHttpBridge 的 DNS 过滤拦截，probe 导入探测禁联网）
  *  - require 库：axios 必备（get/post/request/create/defaults/interceptors/
  *    CancelToken 最小集）；crypto-js 子集（MD5/SHA/AES/DES/3DES/Hmac/PBKDF2，
  *    enc Utf8/Hex/Base64/Latin1，宿主 javax.crypto 实现）；cheerio load 子集
@@ -425,13 +425,20 @@ object MusicFreeEngine {
             userVariables.forEach { (key, value) -> put(key, value) }
         }.toString()
         val invokeCode = buildInvokeCode(args.toString(), userVariablesJson)
-        val session = HostSession(source)
-        val resultJson = withTimeoutOrNull(budgetMs) {
+        // probe（导入探测、尚未启用）禁网络 host 函数：插件顶层代码
+        // 在导入时不许联网（防未启用就打内网/外发请求），只读元信息
+        val session = HostSession(source, allowNetwork = entry != "probe")
+        // 超时/取消打断在途同步 HTTP（见 ActiveCallRegistry），
+        // 不让卡死请求占满 musicfree 单线程队列整个预算
+        val registry = ActiveCallRegistry()
+        val resultJson = withTimeoutCancellingCalls(registry, budgetMs) {
             withContext(dispatcher) {
-                runOnInstance(
-                    cacheKey, env, script, invokeCode, session,
-                    sourceName, entry, budgetMs,
-                )
+                SyncHttpBridge.withCallRegistrySuspend(registry) {
+                    runOnInstance(
+                        cacheKey, env, script, invokeCode, session,
+                        sourceName, entry, budgetMs,
+                    )
+                }
             }
         } ?: throw IllegalStateException(timeoutMessage(sourceName, entry, budgetMs))
         val trimmed = resultJson.trim()
@@ -741,7 +748,13 @@ object MusicFreeEngine {
                             ),
                         )
                     }
-                    if (timers == 0) delay(10L)
+                    // 有未到期定时器时睡到到期（封顶 100ms 复查），
+                    // 不忙轮询空转烧 CPU；到期/无定时器保持原节奏
+                    val nextTimerInMs = poll.optLong("nextTimerInMs", -1L)
+                    when {
+                        timers == 0 -> delay(10L)
+                        nextTimerInMs > 0 -> delay(minOf(nextTimerInMs, 100L))
+                    }
                 }
             }
         }
@@ -785,7 +798,10 @@ object MusicFreeEngine {
 
     /* ---------------- 宿主函数（http / crypto / cheerio / random） ---------------- */
 
-    private class HostSession(private val source: InstalledSource?) {
+    private class HostSession(
+        private val source: InstalledSource?,
+        private val allowNetwork: Boolean = true,
+    ) {
         private var nextDocId = 1
         private val cheerioDocs = mutableMapOf<Int, CheerioDoc>()
 
@@ -819,6 +835,11 @@ object MusicFreeEngine {
         }
 
         private fun http(config: JSONObject): String {
+            if (!allowNetwork) {
+                throw IllegalStateException(
+                    "插件导入探测阶段不允许联网，启用后才会发请求",
+                )
+            }
             val options = MusicFreeEngine.axiosToHttpOptions(config)
             val url = options.optString("url")
             val host = MusicFreeEngine.hostOf(url)
@@ -828,7 +849,12 @@ object MusicFreeEngine {
                 allowedHttpHosts = if (host.isEmpty()) emptyList() else listOf(host),
             )
             // 归属源 key 传下去：付费计数 HTTP 层按真实 vsaa 请求计（见 PaidCallCounter）
-            val response = SourceHttp.executeOptions(module, options, source?.key ?: "")
+            // 每插件独立 Cookie jar（只回放该插件自己收到过的 Cookie，
+            // 拿不到别的源/喜马账号的登录 Cookie）
+            val response = SourceHttp.executeOptions(
+                module, options, source?.key ?: "",
+                unrestrictedCookieJar = true,
+            )
             return JSONObject()
                 .put("status", response.status)
                 .put("headers", JSONObject(response.headers))
@@ -1837,7 +1863,7 @@ var process = {
   cwd: function () { return "/"; },
   nextTick: function (fn) {
     var args = Array.prototype.slice.call(arguments, 1);
-    __mfTimers.push({ id: ++__mfTimerSeq, fn: fn, args: args, interval: false, runs: 0 });
+    __mfTimers.push({ id: ++__mfTimerSeq, fn: fn, args: args, interval: false, runs: 0, periodMs: 0, dueAt: 0 });
   }
 };
 var __dirname = "";
@@ -1849,7 +1875,15 @@ var __mfTimerSeq = 0;
 function __mfAddTimer(fn, ms, args, interval) {
   var id = ++__mfTimerSeq;
   if (typeof fn === "function") {
-    __mfTimers.push({ id: id, fn: fn, args: args, interval: !!interval, runs: 0 });
+    // ms 必须生效：原先忽略延迟、每轮轮询立即执行，插件用
+    // setTimeout 做退避/限速时会变成无延迟连打请求（付费源扣分）
+    var delayMs = Number(ms);
+    if (!(delayMs > 0)) delayMs = 0;
+    if (delayMs > 600000) delayMs = 600000;
+    __mfTimers.push({
+      id: id, fn: fn, args: args, interval: !!interval, runs: 0,
+      periodMs: delayMs, dueAt: Date.now() + delayMs
+    });
   }
   return id;
 }
@@ -1869,14 +1903,29 @@ function clearTimeout(id) { __mfClearTimer(id); }
 function clearInterval(id) { __mfClearTimer(id); }
 function clearImmediate(id) { __mfClearTimer(id); }
 function __mfRunTimers() {
+  var now = Date.now();
   var queue = __mfTimers;
   __mfTimers = [];
   for (var i = 0; i < queue.length; i++) {
     var t = queue[i];
+    if (t.dueAt > now) { __mfTimers.push(t); continue; }
     t.runs++;
     try { t.fn.apply(null, t.args); } catch (e) { /* 定时器回调出错不拖垮入口 */ }
-    if (t.interval && t.runs < 1000) __mfTimers.push(t);
+    if (t.interval && t.runs < 1000) {
+      // 按周期重排（落后太多直接从现在起算，不连环补跑）
+      t.dueAt = Math.max(t.dueAt + t.periodMs, Date.now() + t.periodMs);
+      __mfTimers.push(t);
+    }
   }
+}
+function __mfNextTimerInMs() {
+  if (!__mfTimers.length) return -1;
+  var now = Date.now();
+  var next = Infinity;
+  for (var i = 0; i < __mfTimers.length; i++) {
+    if (__mfTimers[i].dueAt < next) next = __mfTimers[i].dueAt;
+  }
+  return Math.max(0, next - now);
 }
 
 /* ---------------- 入口结果状态（Kotlin 轮询） ---------------- */
@@ -1888,7 +1937,8 @@ function __mfPoll() {
     value: __mfState.value,
     error: __mfState.error,
     hostCalls: __mfHostCalls,
-    timers: __mfTimers.length
+    timers: __mfTimers.length,
+    nextTimerInMs: __mfNextTimerInMs()
   });
 }
 

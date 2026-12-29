@@ -235,7 +235,7 @@ class PlaybackServiceAuditTest {
         map.put("k6", 6)
         assertEquals(3, map.get("k3"))
         val prefetch = src("player/Prefetch.kt")
-        assertTrue(prefetch.contains("headersByHostPath"))
+        assertTrue(prefetch.contains("HeaderRegistry"))
         assertFalse(prefetch.contains("headersByHost["))
         assertTrue(prefetch.contains("MAX_HEADER_ENTRIES = 300"))
     }

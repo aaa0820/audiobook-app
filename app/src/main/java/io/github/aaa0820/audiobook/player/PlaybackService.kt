@@ -129,6 +129,12 @@ class PlaybackService : MediaSessionService() {
     /** 恢复失败连续跳集数（上限 2，防卡死连跳整本） */
     private var consecutiveRecoverySkips = 0
     // 集尾 giveUp 账本：同集计数+间隔放大封顶，不无限补推进
+    // 服务端断点落盘账本（界面被清时看门狗自己写 shelf/history）
+    private var lastProgressPersistAtMs = 0L
+    private var lastPersistedMediaId: String? = null
+    private var lastPersistedPositionSec = -1
+    private var listenedSincePersistSec = 0
+    @Volatile private var progressPersistInFlight = false
     private var giveUpMediaId: String? = null
     private var giveUpRounds = 0
     private var giveUpNextRetryAtMs = 0L
@@ -651,10 +657,116 @@ class PlaybackService : MediaSessionService() {
         })
     }
 
+    /**
+     * 服务端断点落盘：原先进度只靠 VM flushProgress（播放中每 5 秒），
+     * 界面被系统清掉后服务连播几小时，shelf/history 断点停在界面
+     * 被清那一刻，进程再被杀就回退到旧集旧位置。界面不在
+     * （endedHandler 已注销）时看门狗每 15 秒自己落盘，暂停时
+     * 位置变化补落一次；界面在时不写——收听秒数 VM 在记，
+     * 两边都写会把 listenedSec 双记。口径与 VM flushProgress 一致：
+     * 书架只更新已有行，历史按「书+天」累加实际收听秒数。
+     */
+    private fun persistProgressIfUiGone(snapshot: QueueSnapshot?, now: Long) {
+        if (PlaybackQueueBridge.hasEndedCollector()) {
+            // 界面在：VM 负责落盘与收听计数，服务账本清零不双记
+            listenedSincePersistSec = 0
+            return
+        }
+        if (snapshot == null || snapshot.shelfKey.isEmpty()) return
+        val mediaId = player.currentMediaItem?.mediaId ?: return
+        if (mediaId != snapshot.currentMediaId) return
+        if (player.isPlaying) listenedSincePersistSec++
+        val positionSec = (player.currentPosition / 1000L).toInt().coerceAtLeast(0)
+        val due = serviceProgressPersistDue(
+            nowMs = now,
+            lastPersistAtMs = lastProgressPersistAtMs,
+            intervalMs = PROGRESS_PERSIST_INTERVAL_MS,
+            isPlaying = player.isPlaying,
+            positionSec = positionSec,
+            lastPersistedPositionSec = lastPersistedPositionSec,
+            sameMedia = mediaId == lastPersistedMediaId,
+        )
+        if (!due || progressPersistInFlight) return
+        val chapter = snapshot.chapters.getOrNull(snapshot.chapterIndex)
+        val durationSec = when {
+            player.duration > 0 -> (player.duration / 1000L).toInt()
+            else -> chapter?.durationSec ?: 0
+        }
+        val chapterCount = maxOf(snapshot.knownTotal, snapshot.chapters.size)
+        val listenedDelta = listenedSincePersistSec
+        listenedSincePersistSec = 0
+        lastProgressPersistAtMs = now
+        lastPersistedMediaId = mediaId
+        lastPersistedPositionSec = positionSec
+        progressPersistInFlight = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                val db = io.github.aaa0820.audiobook.data.AppDatabase
+                    .get(this@PlaybackService)
+                db.shelfDao().get(snapshot.shelfKey)?.let { existing ->
+                    db.shelfDao().upsert(
+                        existing.copy(
+                            sourceKey = snapshot.sourceKey,
+                            bookUrl = snapshot.bookUrl,
+                            urlAsIs = snapshot.urlAsIs,
+                            sourceName = snapshot.sourceName,
+                            chapterCount = chapterCount,
+                            chapterIndex = snapshot.chapterIndex,
+                            chapterTitle = chapter?.title ?: existing.chapterTitle,
+                            durationSec = durationSec,
+                            positionSec = positionSec,
+                            progress = bookProgressFraction(
+                                snapshot.chapterIndex, positionSec,
+                                durationSec, chapterCount,
+                            ),
+                            updatedAt = now,
+                        ),
+                    )
+                }
+                val day = java.time.LocalDate.now().toEpochDay()
+                val historyKey = "${snapshot.shelfKey}|$day"
+                val old = db.historyDao().get(historyKey)
+                if (old != null || listenedDelta > 0) {
+                    db.historyDao().upsert(
+                        io.github.aaa0820.audiobook.data.HistoryEntity(
+                            key = historyKey,
+                            bookKey = snapshot.shelfKey,
+                            dayEpoch = day,
+                            sourceKey = snapshot.sourceKey,
+                            bookUrl = snapshot.bookUrl,
+                            urlAsIs = snapshot.urlAsIs,
+                            title = snapshot.bookTitle,
+                            author = snapshot.author,
+                            narrator = snapshot.narrator,
+                            sourceName = snapshot.sourceName,
+                            coverUrl = snapshot.coverUrl,
+                            coverColor = snapshot.coverColor,
+                            chapterCount = chapterCount,
+                            chapterIndex = snapshot.chapterIndex,
+                            chapterTitle = chapter?.title ?: "",
+                            durationSec = durationSec,
+                            positionSec = positionSec,
+                            progress = chapterProgressFraction(
+                                positionSec, durationSec,
+                            ),
+                            listenedSec = (old?.listenedSec ?: 0) + listenedDelta,
+                            updatedAt = now,
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                DiagLog.log("progressPersist failed ${t.message}")
+            } finally {
+                progressPersistInFlight = false
+            }
+        }
+    }
+
     private fun keepPlayingTick() {
         if (!::player.isInitialized || player.mediaItemCount == 0) return
         val now = System.currentTimeMillis()
         val snapshot = PlaybackQueueBridge.snapshot
+        persistProgressIfUiGone(snapshot, now)
 
         // ---- 恢复账本清账：真出声累计满 60 秒才清 ----
         // 装载成功/刚出声几秒又报错不算真恢复，不刷回封顶额度；
@@ -1870,6 +1982,8 @@ class PlaybackService : MediaSessionService() {
             introGuardTargetSec = 0
         }
         const val TRANSITION_TIMEOUT_MS = 30_000L
+        /** 界面不在时服务端断点落盘间隔（播放中） */
+        const val PROGRESS_PERSIST_INTERVAL_MS = 15_000L
         const val ACTION_PREV_CHAPTER = "io.github.aaa0820.audiobook.PREV_CHAPTER"
         const val ACTION_NEXT_CHAPTER = "io.github.aaa0820.audiobook.NEXT_CHAPTER"
         const val ACTION_SEEK_BACK_15 = "io.github.aaa0820.audiobook.SEEK_BACK_15"
@@ -2166,42 +2280,53 @@ private class ArtworkBitmapLoader : BitmapLoader {
     private fun fetchBitmap(url: String): Bitmap {
         val uri = Uri.parse(url)
         val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 8_000
-        conn.readTimeout = 8_000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty(
-            "User-Agent",
-            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
-        )
-        conn.setRequestProperty("Accept", "image/*")
-        uri.scheme?.let { scheme ->
-            uri.host?.let { host -> conn.setRequestProperty("Referer", "$scheme://$host/") }
-        }
-        if (conn.responseCode !in 200..299) {
-            throw IllegalStateException("封面 HTTP ${conn.responseCode}")
-        }
-        val bytes = conn.inputStream.use { input ->
-            val out = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                out.write(buf, 0, n)
-                if (out.size() > MAX_ARTWORK_BYTES) {
-                    throw IllegalStateException("封面过大")
-                }
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+            )
+            conn.setRequestProperty("Accept", "image/*")
+            uri.scheme?.let { scheme ->
+                uri.host?.let { host -> conn.setRequestProperty("Referer", "$scheme://$host/") }
             }
-            out.toByteArray()
+            if (conn.responseCode !in 200..299) {
+                // 读掉 errorStream 再断开：不读直接抛，连接池里留半截
+                // 响应，后续同 host 拉图要等连接回收/复用失败重试
+                runCatching {
+                    conn.errorStream?.use { it.readBytes() }
+                }
+                throw IllegalStateException("封面 HTTP ${conn.responseCode}")
+            }
+            val bytes = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > MAX_ARTWORK_BYTES) {
+                        throw IllegalStateException("封面过大")
+                    }
+                }
+                out.toByteArray()
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+            return BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            ) ?: throw IllegalStateException("封面解码失败")
+        } finally {
+            // 成功读完 body 本可复用连接，但封面拉取低频且候选链
+            // 会连试多址，统一 disconnect 不留悬空连接
+            conn.disconnect()
         }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
-        return BitmapFactory.decodeByteArray(
-            bytes, 0, bytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: throw IllegalStateException("封面解码失败")
     }
 }
 

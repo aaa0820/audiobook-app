@@ -158,10 +158,10 @@ fun AppRoot(vm: AppViewModel) {
                 Screen.XimalayaAuthor -> XimalayaAuthorScreen(vm, padding)
             }
         }
-        // 首页换源胶囊悬浮层（2026-12-29 用户录屏+「悬浮，不固定在一个地方」）：
+        // 首页换源胶囊+右上角喜马账号头像悬浮层（2026-12-29 用户录屏+「悬浮，不固定在一个地方」）：
         // 在 Haze source 之外渲染（同底栏），滚动时一直悬浮、内容从毛玻璃下过
         if (vm.screen == Screen.Home) {
-            Box(Modifier.align(Alignment.TopStart).zIndex(1f)) {
+            Box(Modifier.align(Alignment.TopStart).fillMaxWidth().zIndex(1f)) {
                 HomeSourceCapsuleOverlay(vm, hazeState)
             }
         }

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.aaa0820.audiobook.source.InstalledSource
 import io.github.aaa0820.audiobook.source.hostOfUrl
+import io.github.aaa0820.audiobook.source.registrableDomainApprox
 import io.github.aaa0820.audiobook.source.subscriptionIdOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,204 @@ internal fun mergeCookieHeaders(base: String?, override: String?): String? {
     return merged.joinToString("; ").ifEmpty { null }
 }
 
+/**
+ * Cookie 隔离作用域（2026-12-29 安全审查线A）：
+ * 旧版全局 jar 只按域名匹配，任意源脚本请求喜马等站点就能带上
+ * 登录 Cookie 调已登录接口、任意 Set-Cookie 还能污染全局 jar。
+ * 现按 sourceKey 分 jar：源只能拿到自己 jar 里的 Cookie，且
+ * yqp 源只注入其声明域名（baseUrl/login/allowedHttpHosts）；
+ * MusicFree 无声明域名，用每插件独立 jar（只回放该插件自己
+ * 收到过的 Cookie）。喜马账号 Cookie 单独作用域，只给声明了
+ * ximalaya.com 的源；旧版全局 Cookie 进 legacy 作用域，只给
+ * 声明了对应域名的源（迁移兼容，用户重新登录后即被清掉）。
+ */
+internal const val COOKIE_SCOPE_LEGACY = "__legacy__"
+internal const val COOKIE_SCOPE_XIMALAYA = "__ximalaya_account__"
+
+/** host 是否落在声明域名内（含子域与同可注册域的兄弟子域，如 passport/api） */
+internal fun cookieHostInDomains(host: String, domains: List<String>): Boolean {
+    val h = host.trim().lowercase().removePrefix(".")
+    if (h.isEmpty()) return false
+    return domains.any { raw ->
+        val d = raw.trim().lowercase().removePrefix(".")
+        d.isNotEmpty() && (h == d || h.endsWith(".$d") || d.endsWith(".$h") ||
+            registrableDomainApprox(h) == registrableDomainApprox(d))
+    }
+}
+
+/** 作用域编进 DataStore key：转义 % 与分隔符 |（sourceKey 可能含任意字符） */
+internal fun encodeCookieScope(scope: String): String =
+    scope.replace("%", "%25").replace("|", "%7C")
+
+internal fun decodeCookieScope(encoded: String): String =
+    encoded.replace("%7C", "|").replace("%25", "%")
+
+/**
+ * 分作用域 Cookie jar（纯逻辑可单测，落盘由 SourceData 负责）。
+ * allowedDomains=null 表示 MusicFree 独立 jar（不限域名、只回放
+ * 自己收到的）；非 null 表示 yqp 声明域名限制（空列表=无声明，
+ * 一律不注入/不回存）。
+ */
+internal class ScopedCookieJar {
+    // scope -> (domain -> cookies)
+    private val byScope = mutableMapOf<String, MutableMap<String, MutableList<Cookie>>>()
+
+    // (scope, domain)：允许音频请求带该作用域 Cookie 的登记
+    val audioDomains = mutableSetOf<Pair<String, String>>()
+
+    fun load(scope: String, domain: String, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        byScope.getOrPut(scope) { mutableMapOf() }[domain] = cookies.toMutableList()
+    }
+
+    fun cookiesOf(scope: String, domain: String): List<Cookie> =
+        byScope[scope]?.get(domain)?.toList() ?: emptyList()
+
+    /** 整域替换（加密失败回滚用；空列表即删该域，不动 legacy/音频登记） */
+    fun replace(scope: String, domain: String, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) {
+            byScope[scope]?.remove(domain)
+            if (byScope[scope]?.isEmpty() == true) byScope.remove(scope)
+        } else {
+            byScope.getOrPut(scope) { mutableMapOf() }[domain] =
+                cookies.toMutableList()
+        }
+    }
+
+    /** 写入（登录提取/响应回存共用）：返回被触及的 (scope, domain) 供落盘 */
+    fun put(scope: String, cookies: List<Cookie>): List<Pair<String, String>> {
+        if (scope.isBlank() || cookies.isEmpty()) return emptyList()
+        val jar = byScope.getOrPut(scope) { mutableMapOf() }
+        cookies.groupBy { it.domain }.forEach { (domain, list) ->
+            val existing = jar.getOrPut(domain) { mutableListOf() }
+            list.forEach { cookie ->
+                existing.removeAll { it.name == cookie.name && it.path == cookie.path }
+                existing.add(cookie)
+            }
+        }
+        return cookies.map { scope to it.domain }.distinct()
+    }
+
+    /**
+     * 响应 Set-Cookie 回存：只进请求源自己的 jar；yqp 源只收声明
+     * 域名内的 Cookie（防任意站点往 jar 里塞别的域名的 Cookie，
+     * 也防源借第三方站点污染自己登录域的会话）。
+     */
+    fun putFromResponse(
+        scope: String,
+        allowedDomains: List<String>?,
+        cookies: List<Cookie>,
+    ): List<Pair<String, String>> {
+        if (scope.isBlank()) return emptyList()
+        val accepted = if (allowedDomains == null) {
+            cookies
+        } else {
+            cookies.filter { cookieHostInDomains(it.domain, allowedDomains) }
+        }
+        return put(scope, accepted)
+    }
+
+    /**
+     * 请求注入：只给请求源自己 jar 的 Cookie（域名/路径/过期仍按
+     * OkHttp matches）；yqp 源额外要求请求 host 在声明域名内，
+     * 并可叠加 legacy（旧全局迁移）与喜马账号作用域——两者都只
+     * 对声明了对应域名的源开放。同名同域同路径后者覆盖：legacy
+     * 最旧、源自己其次、喜马账号最新。
+     */
+    fun cookiesFor(
+        scope: String,
+        url: HttpUrl,
+        allowedDomains: List<String>?,
+    ): List<Cookie> {
+        if (scope.isBlank()) return emptyList()
+        pruneExpired()
+        if (allowedDomains != null &&
+            !cookieHostInDomains(url.host, allowedDomains)
+        ) {
+            return emptyList()
+        }
+        val out = linkedMapOf<String, Cookie>()
+        fun addFrom(fromScope: String) {
+            byScope[fromScope]?.values?.flatten()
+                ?.filter { it.matches(url) }
+                ?.forEach { out["${it.name}|${it.domain}|${it.path}"] = it }
+        }
+        if (allowedDomains != null) addFrom(COOKIE_SCOPE_LEGACY)
+        addFrom(scope)
+        if (allowedDomains != null &&
+            cookieHostInDomains("ximalaya.com", allowedDomains) &&
+            cookieHostInDomains(url.host, listOf("ximalaya.com"))
+        ) {
+            addFrom(COOKIE_SCOPE_XIMALAYA)
+        }
+        return out.values.toList()
+    }
+
+    /** 音频 Cookie 头：只查登记过 applyTo=audio 的 (scope, domain) */
+    fun audioCookieHeader(host: String): String? {
+        pruneExpired()
+        val scopes = audioDomains
+            .filter { (_, domain) -> host == domain || host.endsWith(".$domain") }
+            .map { it.first }
+            // legacy 最旧先放，同名被后来的作用域覆盖
+            .sortedBy { if (it == COOKIE_SCOPE_LEGACY) 0 else 1 }
+        if (scopes.isEmpty()) return null
+        val url = HttpUrl.Builder().scheme("https").host(host).build()
+        val byName = linkedMapOf<String, Cookie>()
+        scopes.forEach { scope ->
+            byScope[scope]?.values?.flatten()
+                ?.filter { it.matches(url) }
+                ?.forEach { byName[it.name] = it }
+        }
+        if (byName.isEmpty()) return null
+        return byName.values.joinToString("; ") { "${it.name}=${it.value}" }
+    }
+
+    /**
+     * 退出登录清理：清该作用域 + legacy 在声明域名下的 Cookie 与
+     * 音频登记（别的源 jar 不动）。返回被清的 (scope, domain)。
+     */
+    fun clear(scope: String, domains: List<String>): List<Pair<String, String>> {
+        val cleans = domains.map { it.trim().lowercase().removePrefix(".") }
+            .filter { it.isNotEmpty() }
+        val removed = mutableListOf<Pair<String, String>>()
+        listOf(scope, COOKIE_SCOPE_LEGACY).distinct().forEach { fromScope ->
+            val jar = byScope[fromScope] ?: return@forEach
+            jar.keys.filter { stored ->
+                cleans.any { clean ->
+                    stored == clean || stored.endsWith(".$clean") ||
+                        clean.endsWith(".$stored")
+                }
+            }.forEach { domain ->
+                jar.remove(domain)
+                removed += fromScope to domain
+            }
+            if (jar.isEmpty()) byScope.remove(fromScope)
+        }
+        audioDomains.removeAll { (entryScope, domain) ->
+            domain in cleans &&
+                (entryScope == scope || entryScope == COOKIE_SCOPE_LEGACY)
+        }
+        return removed
+    }
+
+    /** 登录 Cookie 新落盘后清掉同域名 legacy 旧值，免得新旧叠加 */
+    fun clearLegacyDomains(domains: Collection<String>): List<Pair<String, String>> {
+        val jar = byScope[COOKIE_SCOPE_LEGACY] ?: return emptyList()
+        val removed = domains.filter { jar.remove(it) != null }
+            .map { COOKIE_SCOPE_LEGACY to it }
+        if (jar.isEmpty()) byScope.remove(COOKIE_SCOPE_LEGACY)
+        return removed
+    }
+
+    fun pruneExpired() {
+        val now = System.currentTimeMillis()
+        byScope.values.forEach { jar ->
+            jar.values.forEach { list -> list.removeAll { it.expiresAt <= now } }
+        }
+    }
+}
+
 /** 设置项 key 名是否像密钥（与 MusicFree userVariables 判定同口径） */
 internal fun isSecretLikeSettingKey(key: String): Boolean {
     val hay = key.lowercase()
@@ -98,12 +297,10 @@ object SourceData {
 
     // sourceKey -> (settingKey -> value)
     private val settingValues = mutableMapOf<String, MutableMap<String, String>>()
-    // domain（去前导点） -> cookies
-    private val cookiesByDomain = mutableMapOf<String, MutableList<Cookie>>()
+    // 分作用域 Cookie jar（scope=sourceKey/喜马账号/legacy，见 ScopedCookieJar）
+    private val cookieJar = ScopedCookieJar()
     // sourceKey -> nickname（空串=已登录无昵称）
     private val accountNicknames = mutableMapOf<String, String>()
-    // 允许音频请求带 Cookie 的域名（x-rumi login.applyTo 含 audio 时登记）
-    private val audioCookieDomains = mutableSetOf<String>()
     // MusicFree 订阅：id -> (名称, 完整链接, 上次同步时间)；链接只在内存与加密区，
     // 不进 Room、不进备份、不写日志、不进界面（界面只拿 MusicFreeSubscription）
     private data class StoredSubscription(
@@ -125,6 +322,10 @@ object SourceData {
         // 只含名称/域名/同步时间）分开存，载入时按 id 合并
         val subUrls = mutableMapOf<String, String>()
         val subMetas = mutableMapOf<String, JSONObject>()
+        // 解密失败计数（设置密钥/Cookie/订阅链接）：原先静默丢弃，
+        // 用户只看到「登录掉了/密钥没了」无从判断；密文保留在
+        // DataStore 不删（密钥恢复后还能解），只记环节与条数
+        var decryptFailures = 0
         prefs.asMap().forEach { (key, value) ->
             val name = key.name
             val text = value as? String ?: return@forEach
@@ -134,15 +335,25 @@ object SourceData {
                     val sourceKey = rest.substringBeforeLast('|')
                     val settingKey = rest.substringAfterLast('|')
                     val plain = if (text.startsWith("enc:")) {
-                        SecretBox.decrypt(text.removePrefix("enc:")) ?: return@forEach
+                        SecretBox.decrypt(text.removePrefix("enc:"))
+                            ?: run { decryptFailures++; return@forEach }
                     } else {
                         text
                     }
                     settingValues.getOrPut(sourceKey) { mutableMapOf() }[settingKey] = plain
                 }
-                name.startsWith("cookie|") -> {
-                    val domain = name.removePrefix("cookie|")
-                    val plain = SecretBox.decrypt(text) ?: return@forEach
+                name.startsWith("cookie2|") || name.startsWith("cookie|") -> {
+                    // cookie2|<scope>|<domain> 分作用域；旧版 cookie|<domain>
+                    // 全局 jar 迁移进 legacy，只对声明该域名的源开放
+                    val rest = name.substringAfter('|')
+                    val cookieScope = if (name.startsWith("cookie2|")) {
+                        decodeCookieScope(rest.substringBefore('|'))
+                    } else {
+                        COOKIE_SCOPE_LEGACY
+                    }
+                    val domain = rest.substringAfterLast('|')
+                    val plain = SecretBox.decrypt(text)
+                        ?: run { decryptFailures++; return@forEach }
                     val arr = runCatching { JSONArray(plain) }.getOrNull() ?: return@forEach
                     val list = mutableListOf<Cookie>()
                     for (i in 0 until arr.length()) {
@@ -161,7 +372,7 @@ object SourceData {
                                 .build()
                         }
                     }
-                    if (list.isNotEmpty()) cookiesByDomain[domain] = list
+                    cookieJar.load(cookieScope, domain, list)
                 }
                 name.startsWith("acct|") -> accountNicknames[name.removePrefix("acct|")] = text
                 name.startsWith("mfsubmeta|") -> {
@@ -170,12 +381,24 @@ object SourceData {
                     }
                 }
                 name.startsWith("mfsub|") -> {
-                    SecretBox.decrypt(text)?.let {
-                        subUrls[name.removePrefix("mfsub|")] = it
+                    val plain = SecretBox.decrypt(text)
+                    if (plain == null) {
+                        decryptFailures++
+                    } else {
+                        subUrls[name.removePrefix("mfsub|")] = plain
                     }
                 }
                 name == "audioCookieDomains" -> {
-                    audioCookieDomains += text.split(',').filter { it.isNotEmpty() }
+                    // 新格式 <encodedScope>@<domain>；旧版纯域名归 legacy
+                    text.split(',').filter { it.isNotEmpty() }.forEach { entry ->
+                        if ('@' in entry) {
+                            cookieJar.audioDomains +=
+                                decodeCookieScope(entry.substringBefore('@')) to
+                                entry.substringAfter('@')
+                        } else {
+                            cookieJar.audioDomains += COOKIE_SCOPE_LEGACY to entry
+                        }
+                    }
                 }
             }
         }
@@ -188,7 +411,7 @@ object SourceData {
                 lastSyncAt = meta?.optLong("lastSyncAt") ?: 0L,
             )
         }
-        pruneExpiredCookies()
+        cookieJar.pruneExpired()
     }
 
     /* ---------------- 源设置项 ---------------- */
@@ -273,74 +496,89 @@ object SourceData {
         }
     }
 
-    /* ---------------- Cookie ---------------- */
+    /* ---------------- Cookie（分作用域隔离，见 ScopedCookieJar） ---------------- */
 
+    /**
+     * 登录提取的 Cookie 落盘到该作用域自己的 jar（scope=sourceKey，
+     * 喜马账号用 COOKIE_SCOPE_XIMALAYA）；同域名 legacy 旧值一并清掉。
+     * 加密失败回滚该域名内存 Cookie 并记日志，不让内存/盘上分叉。
+     */
     @Synchronized
-    fun saveCookies(cookies: List<Cookie>) {
-        cookies.groupBy { it.domain }.forEach { (domain, list) ->
-            val previous = cookiesByDomain[domain]?.toList()
-            val existing = cookiesByDomain.getOrPut(domain) { mutableListOf() }
-            list.forEach { cookie ->
-                existing.removeAll { it.name == cookie.name && it.path == cookie.path }
-                existing.add(cookie)
-            }
-            if (!persistCookies(domain)) {
-                // 加密失败回滚该域名内存 Cookie 并记日志，不让内存/盘上分叉
-                if (previous == null) {
-                    cookiesByDomain.remove(domain)
-                } else {
-                    cookiesByDomain[domain] = previous.toMutableList()
-                }
+    fun saveCookies(cookieScope: String, cookies: List<Cookie>) {
+        if (cookieScope.isBlank() || cookies.isEmpty()) return
+        val previous = cookies.map { it.domain }.distinct()
+            .associateWith { cookieJar.cookiesOf(cookieScope, it) }
+        var allPersisted = true
+        cookieJar.put(cookieScope, cookies).forEach { (scopeKey, domain) ->
+            if (!persistCookies(scopeKey, domain)) {
+                allPersisted = false
+                cookieJar.replace(cookieScope, domain, previous[domain] ?: emptyList())
                 logPersistFailure("cookie encrypt")
             }
         }
-    }
-
-    @Synchronized
-    fun cookiesFor(url: HttpUrl): List<Cookie> {
-        pruneExpiredCookies()
-        return cookiesByDomain.values.flatten().filter { it.matches(url) }
-    }
-
-    /** 音频请求 Cookie 头：仅 applyTo 含 audio 登记过的域名 */
-    @Synchronized
-    fun audioCookieHeader(host: String): String? {
-        val allowed = audioCookieDomains.any { domain ->
-            host == domain || host.endsWith(".$domain")
+        // 新 Cookie 落盘成功才清 legacy 旧值，失败时旧登录态还能用
+        if (allPersisted) {
+            cookieJar.clearLegacyDomains(cookies.map { it.domain }.distinct())
+                .forEach { (scopeKey, domain) -> persistCookies(scopeKey, domain) }
         }
-        if (!allowed) return null
-        val url = HttpUrl.Builder().scheme("https").host(host).build()
-        val cookies = cookiesFor(url)
-        if (cookies.isEmpty()) return null
-        return cookies.joinToString("; ") { "${it.name}=${it.value}" }
     }
 
+    /** 响应 Set-Cookie 回存：只进请求源自己的 jar，yqp 只收声明域名内 */
     @Synchronized
-    fun registerAudioCookieDomains(domains: List<String>) {
-        audioCookieDomains += domains.map { it.removePrefix(".") }
-        persist("audioCookieDomains", audioCookieDomains.joinToString(","))
-    }
-
-    /** 退出登录：清该源声明域名下的 Cookie 与账号状态 */
-    @Synchronized
-    fun clearCookiesFor(domains: List<String>) {
-        val cleans = domains.map { it.removePrefix(".") }
-        val hit = cookiesByDomain.keys.filter { stored ->
-            cleans.any { clean ->
-                stored == clean || stored.endsWith(".$clean") || clean.endsWith(".$stored")
+    fun saveResponseCookies(
+        cookieScope: String,
+        allowedDomains: List<String>?,
+        cookies: List<Cookie>,
+    ) {
+        cookieJar.putFromResponse(cookieScope, allowedDomains, cookies)
+            .forEach { (scopeKey, domain) ->
+                if (!persistCookies(scopeKey, domain)) {
+                    logPersistFailure("cookie encrypt")
+                }
             }
-        }
-        hit.forEach { domain ->
-            cookiesByDomain.remove(domain)
+    }
+
+    /**
+     * 请求注入的 Cookie：只给请求源自己 jar 的（yqp 限声明域名，
+     * MusicFree allowedDomains=null 为每插件独立 jar）。
+     */
+    @Synchronized
+    fun cookiesFor(
+        cookieScope: String,
+        url: HttpUrl,
+        allowedDomains: List<String>?,
+    ): List<Cookie> = cookieJar.cookiesFor(cookieScope, url, allowedDomains)
+
+    /** 音频请求 Cookie 头：仅 applyTo 含 audio 登记过的 (scope, 域名) */
+    @Synchronized
+    fun audioCookieHeader(host: String): String? = cookieJar.audioCookieHeader(host)
+
+    @Synchronized
+    fun registerAudioCookieDomains(cookieScope: String, domains: List<String>) {
+        domains.map { it.trim().lowercase().removePrefix(".") }
+            .filter { it.isNotEmpty() }
+            .forEach { cookieJar.audioDomains += cookieScope to it }
+        persistAudioCookieDomains()
+    }
+
+    /** 退出登录：清该作用域（+legacy）在声明域名下的 Cookie 与音频登记 */
+    @Synchronized
+    fun clearCookies(cookieScope: String, domains: List<String>) {
+        cookieJar.clear(cookieScope, domains).forEach { (scopeKey, domain) ->
+            persistCookies(scopeKey, domain)
+            // 旧版全局 key 同步删，免得重启又迁移回 legacy
             persist("cookie|$domain", null)
         }
-        audioCookieDomains.removeAll { domain -> cleans.any { it == domain } }
-        persist("audioCookieDomains", audioCookieDomains.joinToString(","))
+        persistAudioCookieDomains()
     }
 
-    private fun pruneExpiredCookies() {
-        val now = System.currentTimeMillis()
-        cookiesByDomain.values.forEach { list -> list.removeAll { it.expiresAt <= now } }
+    private fun persistAudioCookieDomains() {
+        persist(
+            "audioCookieDomains",
+            cookieJar.audioDomains.joinToString(",") { (scopeKey, domain) ->
+                "${encodeCookieScope(scopeKey)}@$domain"
+            },
+        )
     }
 
     /* ---------------- MusicFree 订阅（链接加密存，不进备份） ---------------- */
@@ -413,10 +651,13 @@ object SourceData {
     }
 
     /** 返回是否已安排落盘；加密失败返回 false 供调用方回滚内存 */
-    private fun persistCookies(domain: String): Boolean {
-        val list = cookiesByDomain[domain].orEmpty()
+    private fun persistCookies(cookieScope: String, domain: String): Boolean {
+        val list = cookieJar.cookiesOf(cookieScope, domain)
+        val key = "cookie2|${encodeCookieScope(cookieScope)}|$domain"
         if (list.isEmpty()) {
-            persist("cookie|$domain", null)
+            persist(key, null)
+            // legacy 作用域清空时旧版全局 key 一并删
+            if (cookieScope == COOKIE_SCOPE_LEGACY) persist("cookie|$domain", null)
             return true
         }
         val arr = JSONArray()
@@ -433,7 +674,7 @@ object SourceData {
             )
         }
         val encrypted = SecretBox.encrypt(arr.toString()) ?: return false
-        persist("cookie|$domain", encrypted)
+        persist(key, encrypted)
         return true
     }
 

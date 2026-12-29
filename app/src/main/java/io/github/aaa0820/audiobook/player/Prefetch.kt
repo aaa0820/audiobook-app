@@ -146,22 +146,10 @@ object PrefetchCache {
      */
     const val MAX_HEADER_ENTRIES = 300
 
-    private val headersByUrl =
-        BoundedMap<String, Map<String, String>>(MAX_HEADER_ENTRIES)
-    /**
-     * 同 host+path 兜底：签名查询串变化时仍带防盗链头。
-     * 原先按 host 兜底，同 CDN 域名下别的源/别的书请求也会
-     * 带上这份头（Cookie/Referer 串源），收紧到 host+path。
-     */
-    private val headersByHostPath =
-        BoundedMap<String, Map<String, String>>(MAX_HEADER_ENTRIES)
+    private val headerRegistry = HeaderRegistry(MAX_HEADER_ENTRIES)
 
     fun registerHeaders(url: String, headers: Map<String, String>) {
-        if (headers.isEmpty()) return
-        // 按 OkHttp 规范化形态存：源给的地址常含未编码中文/空格，
-        // 请求时 request.url 已百分号编码，原文精确匹配会未命中（有听网教训）
-        headersByUrl.put(canonicalHeaderKey(url), headers)
-        headerHostPathKey(url)?.let { headersByHostPath.put(it, headers) }
+        headerRegistry.register(url, headers)
     }
 
     private fun cacheDir(context: Context) = File(context.cacheDir, "prefetch-cache")
@@ -220,9 +208,7 @@ object PrefetchCache {
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request()
-                val headers = headersByUrl.get(request.url.toString())
-                    ?: headerHostPathKey(request.url.toString())
-                        ?.let { headersByHostPath.get(it) }
+                val headers = headerRegistry.lookup(request.url.toString())
                 // 登录 Cookie：applyTo 含 audio 的源，音频请求对匹配域名带 Cookie
                 val cookie = io.github.aaa0820.audiobook.data.SourceData
                     .audioCookieHeader(request.url.host).takeIf { request.url.isHttps }
@@ -371,6 +357,9 @@ data class ResolvedAudio(
 class PrefetchManager(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var scheduleJob: Job? = null
+    /** 最近一次调度的仅 Wi-Fi 设置：网络变化回调据此暂停/恢复预下载 */
+    @Volatile private var wifiOnlyPrefetch = false
+    @Volatile private var networkCallbackRegistered = false
     // 地址表进程内共享：界面与服务各有一个 PrefetchManager 实例，
     // 原先各存一份、落盘文件后写覆盖先写，服务兜底连播时读到的是
     // 自己那份旧快照（界面刚预解析的下一集地址看不见，兜底白等重试）
@@ -569,6 +558,49 @@ class PrefetchManager(private val context: Context) {
     }
 
     /**
+     * 网络变化监听（仅 Wi-Fi 预缓冲开时注册一次）：原先 wifi 只在
+     * 入队时采样一次，下载中途切 4G（出门/路由器掉线）预下载照样
+     * 用流量下完几集。切走 Wi-Fi 时给预取任务 setStopReason 暂停
+     * （手动下载不在 activeKeys、不受影响），Wi-Fi 回来清 stopReason
+     * 自动续下；已下部分留在缓存里不重下。
+     */
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(
+            network: android.net.Network,
+            caps: NetworkCapabilities,
+        ) {
+            applyWifiGate()
+        }
+
+        override fun onLost(network: android.net.Network) {
+            applyWifiGate()
+        }
+    }
+
+    private fun ensureNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun applyWifiGate() {
+        if (!wifiOnlyPrefetch || activeKeys.isEmpty()) return
+        val wifi = isWifi()
+        activeKeys.forEach { key ->
+            runCatching {
+                downloadManager.setStopReason(
+                    key,
+                    if (wifi) Download.STOP_REASON_NONE else STOP_REASON_WIFI_LOST,
+                )
+            }
+        }
+        DiagLog.log("prefetch wifiGate wifi=$wifi keys=${activeKeys.size}")
+    }
+
+    /**
      * 预取 [fromChapter] 后面 [count] 集。换书/跳集时再次调用即取消
      * 不在新范围内的未完成预取；count=0 表示关预缓冲（全取消）。
      * [provider] 是源 resolveAudio（第二阶段注入），未注入时不做事。
@@ -584,6 +616,16 @@ class PrefetchManager(private val context: Context) {
             io.github.aaa0820.audiobook.data.AudioQuality.Standard,
     ) {
         scheduleJob?.cancel()
+        wifiOnlyPrefetch = wifiOnly
+        if (wifiOnly) {
+            ensureNetworkCallback()
+        } else if (activeKeys.isNotEmpty()) {
+            // 关掉仅 Wi-Fi：之前被 Wi-Fi 门暂停的预取立即恢复
+            // （activeKeys 空时不碰 downloadManager，免无谓初始化）
+            activeKeys.forEach { key ->
+                runCatching { downloadManager.setStopReason(key, Download.STOP_REASON_NONE) }
+            }
+        }
         val wanted = (1..count)
             .map { fromChapter + it }
             .filter { it <= lastChapterIndex }
@@ -608,7 +650,6 @@ class PrefetchManager(private val context: Context) {
             // 让当前集先起播攒缓冲：预取的取址（源 JS 单线程串行）与下载
             // 都不跟点集抢前几秒；一集几分钟，晚 3 秒预取无影响
             kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
-            val wifi = isWifi()
             for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
                 // 点集取消调度后不再预取下一集（原先 runCatching 吞
                 // CancellationException，取消后还会逐集取址/加下载）
@@ -635,7 +676,9 @@ class PrefetchManager(private val context: Context) {
                 putResolved(key, audio)
                 // 已手动下载/下载中：不重复 addDownload 冲掉其状态
                 if (key in manualKeys) continue
-                if (wifiOnly && !wifi) {
+                // 每集入队前重查网络：取址要几秒~几十秒，采样一次的
+                // wifi 结论到入队时可能已切 4G（中途切换另有回调暂停）
+                if (wifiOnly && !isWifi()) {
                     // 流量保护：只预取地址，不下音频
                     emitState(key, PrefetchState(PrefetchStatus.AddressOnly))
                     continue
@@ -993,6 +1036,9 @@ class PrefetchManager(private val context: Context) {
         /** 直链有效期假设 10 分钟，临播超过则刷新校验 */
         const val ADDRESS_TTL_MS = 10 * 60 * 1000L
 
+        /** 仅 Wi-Fi 预缓冲被网络变化暂停的 stopReason（应用自定义） */
+        const val STOP_REASON_WIFI_LOST = 1001
+
         /** 预取启动延迟：当前集先起播，预取不抢取址队列与带宽 */
         const val PREFETCH_START_DELAY_MS = 3_000L
 
@@ -1018,6 +1064,47 @@ internal fun canonicalHeaderKey(url: String): String =
 
 
 /**
+ * 请求头注册表：精确 URL 优先，host+path 兜底（签名查询串变化
+ * 仍带防盗链头）。注册表键不含 sourceKey——同 CDN 同 path 不同
+ * 源给不同头（Referer/Cookie 不同）时，后注册的会覆盖兜底表，
+ * 先播的那源续拉就串上别源的头吃 403。故同一 host+path 出现
+ * 两份不同头时标记歧义、停用该 path 的兜底（精确 URL 仍命中，
+ * 签名变化的新地址注册时自带头精确命中，不受影响）；同源同头
+ * 重复注册不误判。纯逻辑可单测。
+ */
+internal class HeaderRegistry(maxEntries: Int) {
+    private val byUrl = BoundedMap<String, Map<String, String>>(maxEntries)
+    private val byHostPath = BoundedMap<String, Map<String, String>>(maxEntries)
+    private val ambiguousHostPaths = BoundedMap<String, Unit>(maxEntries)
+
+    @Synchronized
+    fun register(url: String, headers: Map<String, String>) {
+        if (headers.isEmpty()) return
+        // 按 OkHttp 规范化形态存：源给的地址常含未编码中文/空格，
+        // 请求时 request.url 已百分号编码，原文精确匹配会未命中（有听网教训）
+        byUrl.put(canonicalHeaderKey(url), headers)
+        val hostPath = headerHostPathKey(url) ?: return
+        if (ambiguousHostPaths.get(hostPath) != null) return
+        val existing = byHostPath.get(hostPath)
+        when {
+            existing == null -> byHostPath.put(hostPath, headers)
+            existing != headers -> {
+                byHostPath.remove(hostPath)
+                ambiguousHostPaths.put(hostPath, Unit)
+            }
+        }
+    }
+
+    @Synchronized
+    fun lookup(url: String): Map<String, String>? {
+        byUrl.get(canonicalHeaderKey(url))?.let { return it }
+        val hostPath = headerHostPathKey(url) ?: return null
+        if (ambiguousHostPaths.get(hostPath) != null) return null
+        return byHostPath.get(hostPath)
+    }
+}
+
+/**
  * 有界 LRU 表（请求头注册表限容）：access-order LinkedHashMap，
  * 超上限淘汰最久未用；读写同步，OkHttp 拦截器线程与注册
  * 线程并发安全。纯逻辑可单测。
@@ -1036,6 +1123,11 @@ internal class BoundedMap<K, V>(private val maxEntries: Int) {
 
     @Synchronized
     fun get(key: K): V? = map[key]
+
+    @Synchronized
+    fun remove(key: K) {
+        map.remove(key)
+    }
 
     @Synchronized
     fun size(): Int = map.size
