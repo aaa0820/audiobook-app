@@ -61,7 +61,9 @@ class AdvanceResolveFailTest {
         assertTrue(vm.contains("autoSwitch try source="))
         // 换成后取消剩余搜索，不白占 JS 队列
         assertTrue(vm.contains("searchJobs.forEach { it.cancel() }"))
-        // 旧的等全部搜完写法不再回来
-        assertFalse(vm.contains("}.mapNotNull { it.await() }"))
+        // 旧的等全部搜完写法不再回来（只查自动换源函数内；
+        // 详情手动换源要列全候选，等全部搜完是另一回事）
+        val autoSwitch = vm.substringAfter("private fun handlePlaybackFailure")
+        assertFalse(autoSwitch.contains("}.mapNotNull { it.await() }"))
     }
 }
