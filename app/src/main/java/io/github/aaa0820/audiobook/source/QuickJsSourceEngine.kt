@@ -182,9 +182,17 @@ class QuickJsSourceEngine : SourceEngine {
             )
     }
 
-    /** 入口总预算：details 多页抓章最慢给 180s，其余 90s（联调实测见类注释） */
-    private fun timeoutBudgetMs(entry: String): Long =
-        if (entry == "details") 180_000L else 90_000L
+    /**
+     * 入口总预算：details 多页抓章最慢给 180s，resolveAudio 只给 30s，
+     * 其余 90s。取址多是单请求，源站卡死时原先等满单请求 45s
+     * callTimeout 才失败换源（2026-12-30 428 集连播干等 45s），
+     * 30s 足够慢站正常返回、卡死早点失败走自动换源
+     */
+    private fun timeoutBudgetMs(entry: String): Long = when (entry) {
+        "details" -> 180_000L
+        "resolveAudio" -> 30_000L
+        else -> 90_000L
+    }
 
     /**
      * 执行一次 JS 入口，返回入口结果的 JSON 字符串；脚本没有该入口抛中文错。

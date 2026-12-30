@@ -111,6 +111,15 @@ object PlaybackQueueBridge {
         addressResolver = null
     }
 
+    /**
+     * 已删历史墓碑（界面删正在播的书历史时写）：界面被清后服务
+     * 落盘不许把同集历史写回来复活；进下一集/显式点播解除。
+     */
+    @Volatile
+    var deletedHistoryShelfKey: String? = null
+    @Volatile
+    var deletedHistoryChapter: Int = -1
+
     fun hasEndedCollector(): Boolean = endedHandler != null
 }
 

@@ -301,7 +301,9 @@ object MusicFreeEngine {
                 .put("item", item)
                 .put("qualities", org.json.JSONArray(qualities)),
             entry = "resolveAudio",
-            budgetMs = DEFAULT_BUDGET_MS,
+            // 取址 30s 封顶与 yqp 同口径：源站卡死早点失败换源，
+            // 不等满 90s 预算连播干等（音质记忆命中后通常单请求）
+            budgetMs = RESOLVE_BUDGET_MS,
         )
         val url = result.stringOrEmpty("url").trim()
         if (url.isEmpty()) {
@@ -1803,6 +1805,7 @@ object MusicFreeEngine {
     private const val MAX_SCRIPT_BYTES = 1024 * 1024
     private const val DEFAULT_BUDGET_MS = 90_000L
     private const val DETAILS_BUDGET_MS = 180_000L
+    private const val RESOLVE_BUDGET_MS = 30_000L
     private const val PROBE_BUDGET_MS = 30_000L
     private const val MAX_NO_PROGRESS_POLLS = 80
     private const val ENV_PLACEHOLDER = "__MF_ENV_JSON__"

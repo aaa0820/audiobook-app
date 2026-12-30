@@ -256,4 +256,22 @@ object KeepPlaying {
      */
     fun introPendingShouldCancel(wantPlaying: Boolean): Boolean =
         !wantPlaying
+
+    /** 集尾过渡期续期上限：30s×6=3 分钟，够取址失败+换源全程 */
+    const val TRANSITION_MAX_RENEWALS = 6
+
+    /**
+     * 集尾过渡期（保持前台+唤醒锁）要不要续期：界面接管推进时
+     * 解析下一集/自动换源可能超过 30s，原先只认服务兜底/错误
+     * 恢复任务、界面在解析就到点退前台（2026-12-30 日志
+     * transition timeout 后取址才失败），后台可能被系统冻结
+     * 断连播。意图还在且停在集尾就续期，封顶防界面真死了
+     * 常驻耗电；用户暂停（意图停）不续。
+     */
+    fun transitionRenewDue(
+        wantPlaying: Boolean,
+        ended: Boolean,
+        renewalsAlready: Int,
+    ): Boolean = wantPlaying && ended &&
+        renewalsAlready < TRANSITION_MAX_RENEWALS
 }

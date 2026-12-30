@@ -277,6 +277,62 @@ internal fun mergedHistoryRowsForSwitch(
     }.sortedBy { it.dayEpoch }
 }
 
+/**
+ * 历史同书身份组键：换源/认领等路径可能留下同书多身份行
+ * （原书 coverKey 一行、新源 id 一行，2026-12-30 真机历史两条
+ * 同书同集、点 × 无反应）。书名清洗后+演播归一作组键，
+ * 同名不同演播不误并。
+ */
+internal fun historyIdentityGroupKey(row: HistoryEntity): String {
+    val narrator = row.narrator.trim()
+        .removePrefix("有声的").removeSuffix("演播").trim()
+    return cleanBookTitle(row.title).lowercase() + "|" + narrator.lowercase()
+}
+
+/**
+ * 历史重复身份合并计划（纯函数可单测）：同组多 bookKey 时逐天
+ * 合并到统一身份一行——优先正在播书的 coverKey，其次已是
+ * coverKey 身份的行（bookKey != sourceKey|bookUrl），最后最新行。
+ * 返回 (合并后行, 待删旧 bookKey 集)；无重复返回空计划。
+ * listenedSec 同日相加，断点取最新行。
+ */
+internal fun planDuplicateHistoryMerge(
+    rows: List<HistoryEntity>,
+    preferredBookKey: String? = null,
+): Pair<List<HistoryEntity>, Set<String>> {
+    val merged = mutableListOf<HistoryEntity>()
+    val deleteKeys = mutableSetOf<String>()
+    rows.groupBy { historyIdentityGroupKey(it) }.values.forEach { group ->
+        val bookKeys = group.map { it.bookKey }.distinct()
+        if (bookKeys.size < 2) return@forEach
+        val canonical = when {
+            preferredBookKey != null && preferredBookKey in bookKeys ->
+                preferredBookKey
+            else -> group.filter { it.bookKey != "${it.sourceKey}|${it.bookUrl}" }
+                .maxByOrNull { it.updatedAt }?.bookKey
+                ?: group.maxByOrNull { it.updatedAt }?.bookKey
+                ?: return@forEach
+        }
+        deleteKeys += bookKeys.filter { it != canonical }
+        group.groupBy { it.dayEpoch }.forEach { (day, dayRows) ->
+            val base = dayRows.maxByOrNull { it.updatedAt } ?: dayRows.first()
+            merged += base.copy(
+                key = "$canonical|$day",
+                bookKey = canonical,
+                listenedSec = dayRows.sumOf { it.listenedSec },
+            )
+        }
+    }
+    return merged to deleteKeys
+}
+
+/** 历史展示去重：同组只显最新一行（DB 合并完成前也不出两条） */
+internal fun dedupeHistoryForDisplay(
+    rows: List<HistoryEntity>,
+): List<HistoryEntity> = rows.groupBy { historyIdentityGroupKey(it) }
+    .values.map { group -> group.maxByOrNull { it.updatedAt } ?: group.first() }
+    .sortedByDescending { it.updatedAt }
+
 /** 缓冲转圈延迟：已缓冲集 prepare 通常在此内 READY，不闪转圈；真等才显示 */
 const val BUFFERING_SPINNER_DELAY_MS = 450L
 
@@ -630,13 +686,87 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 历史全部行（书+天一行），统计按此汇总 */
     val history = mutableStateListOf<HistoryEntity>()
 
-    /** 历史列表展示：按书取最新一行，updatedAt 降序（历史变更时才重算，重组不重复分组排序） */
-    private var historyBooksCache: List<HistoryEntity> = emptyList()
-    val historyBooks: List<HistoryEntity> get() = historyBooksCache
+    /**
+     * 历史列表展示：同书去重取最新一行，updatedAt 降序。
+     * 必须是 Compose 状态：原先普通 var，DB Flow 更新了缓存却
+     * 不触发重组，点 × 删掉界面纹丝不动、进度也冻住
+     * （2026-12-30 真机「点不了」）。
+     */
+    var historyBooks by mutableStateOf<List<HistoryEntity>>(emptyList())
+        private set
 
-    /** 删一条播放历史（该书全部集记录） */
+    /**
+     * 已删历史墓碑：bookKey -> 删除时集号。正在播的书删历史后，
+     * flushProgress 每 5 秒会把行写回来复活；同集期间不写历史，
+     * 进下一集或用户显式点播才恢复记录。
+     */
+    private val deletedHistoryTombstones = mutableMapOf<String, Int>()
+    private var historyMergeInFlight = false
+
+    /** 删一条播放历史：同书全部身份行一并删，正在播同集不复活 */
     fun deleteHistory(bookKey: String) {
-        viewModelScope.launch { db.historyDao().deleteByBook(bookKey) }
+        val group = history.filter {
+            it.bookKey == bookKey ||
+                historyIdentityGroupKey(it) ==
+                history.firstOrNull { r -> r.bookKey == bookKey }
+                    ?.let { historyIdentityGroupKey(it) }
+        }
+        val keys = (group.map { it.bookKey } + bookKey).distinct()
+        val playingThisBook = playerBook?.let { pb ->
+            group.any { historyIdentityGroupKey(it) ==
+                cleanBookTitle(pb.title).lowercase() + "|" +
+                pb.narrator.trim().removePrefix("有声的")
+                    .removeSuffix("演播").trim().lowercase() } ||
+                pb.coverKey in keys || pb.id in keys
+        } == true
+        val chapter = if (playingThisBook) {
+            player.chapterIndex
+        } else {
+            group.maxByOrNull { it.updatedAt }?.chapterIndex ?: -1
+        }
+        keys.forEach { deletedHistoryTombstones[it] = chapter }
+        playerBook?.let {
+            if (playingThisBook) {
+                deletedHistoryTombstones[it.coverKey] = chapter
+                io.github.aaa0820.audiobook.player.PlaybackQueueBridge
+                    .deletedHistoryShelfKey = it.coverKey
+                io.github.aaa0820.audiobook.player.PlaybackQueueBridge
+                    .deletedHistoryChapter = chapter
+            }
+        }
+        // 界面先行移除，不等 DB Flow 回来才有反应
+        historyBooks = historyBooks.filter { it.bookKey !in keys }
+        viewModelScope.launch {
+            keys.forEach { db.historyDao().deleteByBook(it) }
+        }
+    }
+
+    /** 同书多身份行落盘合并（展示去重之外的真合并，防越积越多） */
+    private fun mergeDuplicateHistory(rows: List<HistoryEntity>) {
+        if (historyMergeInFlight) return
+        val (merged, deleteKeys) = planDuplicateHistoryMerge(
+            rows, playerBook?.coverKey,
+        )
+        if (merged.isEmpty() || deleteKeys.isEmpty()) return
+        historyMergeInFlight = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    db.withTransaction {
+                        deleteKeys.forEach { db.historyDao().deleteByBook(it) }
+                        merged.forEach { db.historyDao().upsert(it) }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                io.github.aaa0820.audiobook.player.DiagLog.log(
+                    "historyMerge failed err=${t.message}",
+                )
+            } finally {
+                historyMergeInFlight = false
+            }
+        }
     }
 
     fun isInShelf(bookId: String): Boolean {
@@ -750,9 +880,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             db.historyDao().observeHistory().collect { rows ->
                 history.clear(); history.addAll(rows)
                 migrateMusicFreeLegacyIds(emptyList(), rows)
-                historyBooksCache = rows.groupBy { it.bookKey }
-                    .map { (_, r) -> r.maxBy { it.updatedAt } }
-                    .sortedByDescending { it.updatedAt }
+                historyBooks = dedupeHistoryForDisplay(rows)
+                mergeDuplicateHistory(rows)
                 rows.forEach { bookCache[it.bookKey] = it.toBook() }
                 restoreLastPlayed(rows)
             }
@@ -5694,6 +5823,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chapters: List<Chapter>? = null,
     ) {
         failureRetryJob?.cancel()
+        // 用户显式点播：解除删历史墓碑，重新记录
+        deletedHistoryTombstones.remove(book.coverKey)
+        deletedHistoryTombstones.remove(book.id)
+        io.github.aaa0820.audiobook.player.PlaybackQueueBridge
+            .deletedHistoryShelfKey = null
         bookCache[book.id] = book
         if (childLockedNow()) {
             // 先停正在播的旧书并按旧书落盘，再切到点的书，
@@ -5716,6 +5850,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen != Screen.Player) playerOrigin = screen
         if (!collapseTo(Screen.Player)) screen = Screen.Player
         val previousPlayerBookId = playerBook?.id
+        val previousCoverKey = playerBook?.coverKey
+        val previousPlayerBook = playerBook
         playerBook = book
         // 服务里有未认领的媒体（界面被清期间兜底连播）：先认领落盘
         // 真实进度，再按用户点的集决策，不拿旧断点覆盖已听完的进度
@@ -5727,10 +5863,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 同一集已装在播放器里（暂停/播完后重点）：直接 seek+resume，
         // 不重走取址+setMediaItem+prepare 把已缓冲的内存缓冲全丢掉重攒
-        val sameKey = mediaKey(book.id, chapterIndex)
+        // 同书异身份（历史行 id=coverKey、正在播 id=新源 id）：
+        // 已装载的就是这集，走快路径不重走取址像点不了
+        val sameBookLoaded = mediaKeyLoaded != null &&
+            player.chapterIndex == chapterIndex &&
+            (book.id == previousPlayerBookId ||
+                book.coverKey == previousCoverKey ||
+                book.id == previousCoverKey)
+        val sameKey = if (sameBookLoaded) {
+            mediaKeyLoaded!!
+        } else {
+            mediaKey(book.id, chapterIndex)
+        }
         if (playerError == null && !playerLoading &&
             mediaKeyLoaded == sameKey && controller.currentMediaId == sameKey
         ) {
+            // 同书异身份快路径保留正在播的书身份，tick/mediaKey 不串
+            if (sameBookLoaded && previousPlayerBook != null) {
+                playerBook = previousPlayerBook
+            }
             val controllerPosSec = (controller.positionMs / 1000).toInt()
             val startSec = when {
                 // 书架/历史断点比播放器真实位置旧一大截（服务连播后
@@ -5752,7 +5903,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ensurePlayerChapters()
             }
             player = player.copy(
-                bookId = book.id, chapterIndex = chapterIndex,
+                bookId = playerBook?.id ?: book.id,
+                chapterIndex = chapterIndex,
                 positionSec = startSec.toFloat(), playing = true, volume = 1f,
             )
             controller.setVolume(1f)
@@ -6198,31 +6350,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerError = "这一集播放失败，正在换源…"
         switchJob?.cancel()
         switchJob = viewModelScope.launch {
-            // 并发搜其他源同名书
-            val found = kotlinx.coroutines.coroutineScope {
-                others.map { source ->
-                    async {
-                        switchTriedSources.add(source.key)
-                        countPaidCall(source)
-                        val books = try {
-                            kotlinx.coroutines.withTimeoutOrNull(30_000) {
-                                engine.search(source, book.title, 1)
-                            }
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (t: Throwable) {
-                            null
-                        }.orEmpty()
+            // 并发搜其他源同名书，搜到一个试一个（竞速到达）：
+            // 原先等全部源搜完才逐个试，源 JS 单线程串行、慢源
+            // 搜索要等满 30s 超时，已搜到的候选也干等
+            // （2026-12-30 428 集取址失败后换源又等 35s 才出声）。
+            // 候选试播的详情/取址是 High 优先级，插队到排队中的
+            // 搜索前面；换成后取消剩余搜索，不再白占 JS 队列
+            val arrivals =
+                kotlinx.coroutines.channels.Channel<SwitchCandidate?>(
+                    kotlinx.coroutines.channels.Channel.UNLIMITED,
+                )
+            others.forEach { switchTriedSources.add(it.key) }
+            val searchJobs = others.map { source ->
+                async {
+                    countPaidCall(source)
+                    val books = try {
+                        kotlinx.coroutines.withTimeoutOrNull(30_000) {
+                            engine.search(source, book.title, 1)
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        null
+                    }.orEmpty()
+                    arrivals.trySend(
                         matchSameBook(books, book)?.let {
                             SwitchCandidate(source.key, source.name, it)
-                        }
-                    }
-                }.mapNotNull { it.await() }
+                        },
+                    )
+                }
             }
-            if (switchForKey != contextKey) { switchingSource = false; return@launch }
             var switched = false
-            for (candidate in found) {
+            var remaining = others.size
+            while (remaining > 0 && !switched) {
+                val candidate = arrivals.receive()
+                remaining--
+                if (candidate == null) continue
+                if (switchForKey != contextKey) break
                 currentCoroutineContext().ensureActive()
+                io.github.aaa0820.audiobook.player.DiagLog.log(
+                    "autoSwitch try source=${candidate.sourceName} " +
+                        "remaining=$remaining",
+                )
                 val ok = try {
                     val (fullBook, chapters, _) = fetchDetail(candidate.book)
                     val idx = matchChapterIndex(
@@ -6232,12 +6401,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         false
                     } else {
                         // 只换音频来源：封面/书名保留原书，借封面/超分缓存不重置
-                        val switched = keepOriginalDisplay(original.book, fullBook)
-                        startChapter(switched, chapters, idx, resumePos)
+                        val switchedBook =
+                            keepOriginalDisplay(original.book, fullBook)
+                        startChapter(switchedBook, chapters, idx, resumePos)
                         // 书架/历史身份随自动换源一并迁移统一 coverKey，
                         // 否则书架源字段停在旧源、旧 id 行与 coverKey 行分叉
                         migrateSwitchIdentity(
-                            original.book, switched, chapters, idx, resumePos,
+                            original.book, switchedBook, chapters, idx, resumePos,
                         )
                         true
                     }
@@ -6251,9 +6421,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     showSkipNotice("已换到「${candidate.sourceName}」继续播放") {
                         undoSourceSwitch()
                     }
-                    break
                 }
             }
+            searchJobs.forEach { it.cancel() }
+            if (switchForKey != contextKey) { switchingSource = false; return@launch }
             // 已被用户切集取消：不许把原书状态恢复覆盖新集
             currentCoroutineContext().ensureActive()
             switchingSource = false
@@ -6720,7 +6891,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val day = LocalDate.now().toEpochDay()
             val key = "${book.coverKey}|$day"
             val old = db.historyDao().get(key)
-            if (old != null || listenedDelta > 0 || markPlayed) {
+            // 删历史墓碑：同集不写回（删了又复活像点不了），
+            // 进下一集解除、恢复记录
+            val tombstoneChapter = deletedHistoryTombstones[book.coverKey]
+            val historyDeleted = tombstoneChapter != null &&
+                tombstoneChapter == chapterIndex
+            if (tombstoneChapter != null && !historyDeleted) {
+                deletedHistoryTombstones.remove(book.coverKey)
+            }
+            if (!historyDeleted &&
+                (old != null || listenedDelta > 0 || markPlayed)
+            ) {
                 db.historyDao().upsert(
                     HistoryEntity(
                         key = key,

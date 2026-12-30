@@ -650,7 +650,10 @@ class PrefetchManager(private val context: Context) {
             // 让当前集先起播攒缓冲：预取的取址（源 JS 单线程串行）与下载
             // 都不跟点集抢前几秒；一集几分钟，晚 3 秒预取无影响
             kotlinx.coroutines.delay(PREFETCH_START_DELAY_MS)
-            for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
+            // 预取一集：地址拿到（或已全缓冲）返回 true，取址失败 false。
+            // 失败必须留诊断日志：原先静默 continue，2026-12-30 日志里
+            // 428 集预取没备好毫无痕迹，集尾才发现、连播干等取址+换源
+            suspend fun prefetchOne(index: Int): Boolean {
                 // 点集取消调度后不再预取下一集（原先 runCatching 吞
                 // CancellationException，取消后还会逐集取址/加下载）
                 currentCoroutineContext().ensureActive()
@@ -659,29 +662,36 @@ class PrefetchManager(private val context: Context) {
                 // 重复取址会堵住用户点集的取址排队）
                 if (cachedAudio(bookId, index, quality) != null) {
                     emitState(key, PrefetchState(PrefetchStatus.Cached, 100f))
-                    continue
+                    return true
                 }
                 // 预取取址明确低优先级（只此一处）：排队中的预取不堵
                 // 点集 High 取址，注入方不用再包装一层
+                var resolveError: String? = null
                 val audio = peekResolved(bookId, index, ADDRESS_TTL_MS, quality)
                     ?: try {
                         withContext(JsPriority.Low) { provider(bookId, index) }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (t: Throwable) {
+                        resolveError = t.message
                         null
                     }
-                    ?: continue
+                if (audio == null) {
+                    DiagLog.log(
+                        "prefetch resolve fail idx=$index err=${resolveError ?: "null"}",
+                    )
+                    return false
+                }
                 currentCoroutineContext().ensureActive()
                 putResolved(key, audio)
                 // 已手动下载/下载中：不重复 addDownload 冲掉其状态
-                if (key in manualKeys) continue
+                if (key in manualKeys) return true
                 // 每集入队前重查网络：取址要几秒~几十秒，采样一次的
                 // wifi 结论到入队时可能已切 4G（中途切换另有回调暂停）
                 if (wifiOnly && !isWifi()) {
                     // 流量保护：只预取地址，不下音频
                     emitState(key, PrefetchState(PrefetchStatus.AddressOnly))
-                    continue
+                    return true
                 }
                 activeKeys.add(key)
                 emitState(key, PrefetchState(PrefetchStatus.Downloading, 0f))
@@ -694,6 +704,28 @@ class PrefetchManager(private val context: Context) {
                     )
                 }.onFailure {
                     emitState(key, PrefetchState(PrefetchStatus.Failed))
+                }
+                return true
+            }
+            var nextReady = true
+            for (index in (fromChapter + 1)..minOf(fromChapter + count, lastChapterIndex)) {
+                val ok = prefetchOne(index)
+                if (index == fromChapter + 1) nextReady = ok
+            }
+            // 下一集取址失败在本集播完前退避重试（只重试紧邻下一集，
+            // 不逐集重试堵 JS 队列）：原先失败就放弃、集尾推进时才
+            // 重新取址，源站卡死一次连播就干等满 HTTP 超时再换源。
+            // 调度被点集/切集取消时 delay 随之取消，不复活
+            if (!nextReady && fromChapter + 1 <= lastChapterIndex) {
+                for ((round, retryDelayMs) in
+                    NEXT_EPISODE_RETRY_DELAYS_MS.withIndex()) {
+                    kotlinx.coroutines.delay(retryDelayMs)
+                    currentCoroutineContext().ensureActive()
+                    DiagLog.log(
+                        "prefetch resolve retry idx=${fromChapter + 1} " +
+                            "round=${round + 1}",
+                    )
+                    if (prefetchOne(fromChapter + 1)) break
                 }
             }
         }
@@ -1005,15 +1037,25 @@ class PrefetchManager(private val context: Context) {
         ) {
             return cached.audio
         }
+        // 取址失败留日志并区分有没有过期旧地址兜底：原先异常被吞成
+        // null、上层只报「拿不到播放地址」，分不清源站卡死还是真失效
+        var providerError: String? = null
         val audio = provider?.let {
             try {
                 it(bookId, chapterIndex)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                providerError = t.message
                 null
             }
-        } ?: return cached?.audio
+        } ?: run {
+            DiagLog.log(
+                "freshAudio fail idx=$chapterIndex " +
+                    "err=${providerError ?: "null"} stale=${cached != null}",
+            )
+            return cached?.audio
+        }
         putResolved(key, audio)
         return audio
     }
@@ -1041,6 +1083,9 @@ class PrefetchManager(private val context: Context) {
 
         /** 预取启动延迟：当前集先起播，预取不抢取址队列与带宽 */
         const val PREFETCH_START_DELAY_MS = 3_000L
+
+        /** 下一集预取取址失败的退避重试间隔（在本集时长内补备地址） */
+        val NEXT_EPISODE_RETRY_DELAYS_MS = listOf(60_000L, 180_000L)
 
         /** 落盘地址上限条数（约 100 本书×3 集，文件几十 KB） */
         const val RESOLVED_DISK_MAX_ENTRIES = 300

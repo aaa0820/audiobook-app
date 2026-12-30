@@ -726,7 +726,19 @@ class PlaybackService : MediaSessionService() {
                 val day = java.time.LocalDate.now().toEpochDay()
                 val historyKey = "${snapshot.shelfKey}|$day"
                 val old = db.historyDao().get(historyKey)
-                if (old != null || listenedDelta > 0) {
+                // 删历史墓碑：同集不写回，进下一集解除
+                val historyDeleted =
+                    PlaybackQueueBridge.deletedHistoryShelfKey ==
+                        snapshot.shelfKey &&
+                        PlaybackQueueBridge.deletedHistoryChapter ==
+                        snapshot.chapterIndex
+                if (!historyDeleted &&
+                    PlaybackQueueBridge.deletedHistoryShelfKey ==
+                    snapshot.shelfKey
+                ) {
+                    PlaybackQueueBridge.deletedHistoryShelfKey = null
+                }
+                if (!historyDeleted && (old != null || listenedDelta > 0)) {
                     db.historyDao().upsert(
                         io.github.aaa0820.audiobook.data.HistoryEntity(
                             key = historyKey,
@@ -1678,12 +1690,21 @@ class PlaybackService : MediaSessionService() {
         transitionTimeoutJob?.cancel()
         transitionTimeoutJob = scope.launch {
             // 解析退避拉长后 30 秒可能还没解析完：兜底/恢复任务
-            // 还在跑就续期保持前台，不让系统冻结解析断连播
+            // 还在跑、或界面接管推进仍停在集尾解析/换源，就续期
+            // 保持前台，不让系统冻结解析断连播（封顶见
+            // KeepPlaying.transitionRenewDue）
+            var renewals = 0
             while (true) {
                 delay(TRANSITION_TIMEOUT_MS)
                 if (fallbackJob?.isActive == true ||
-                    errorRecoveryJob?.isActive == true
+                    errorRecoveryJob?.isActive == true ||
+                    KeepPlaying.transitionRenewDue(
+                        wantPlaying,
+                        player.playbackState == Player.STATE_ENDED,
+                        renewals,
+                    )
                 ) {
+                    renewals++
                     runCatching {
                         transitionWakeLock?.acquire(TRANSITION_TIMEOUT_MS)
                     }
